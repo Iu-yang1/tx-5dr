@@ -225,9 +225,26 @@ pub async fn navigate_main_to_embedded(app: &AppHandle, origin: String) -> Resul
 
     if let Some(main_win) = app.get_webview_window("main") {
         let parsed: tauri::Url = auth_url.parse().map_err(|e| format!("invalid_url:{e}"))?;
-        let _ = main_win.navigate(parsed);
+        main_win.navigate(parsed).map_err(|e| format!("navigate_main_failed:{e}"))?;
     }
     Ok(())
+}
+
+// Explicit user recovery: reuse a healthy radio server, only start it again
+// when Supervisor reports an unavailable embedded station.
+pub async fn recover_main_window(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut info = state.supervisor.get_json("/embedded/status").await?;
+    if info.get("status").and_then(Value::as_str) != Some("ready") {
+        info = state.supervisor.post_json("/embedded/start", json!({})).await?;
+    }
+    if info.get("status").and_then(Value::as_str) != Some("ready") {
+        return Err("embedded_station_not_ready".to_string());
+    }
+    let origin = info.get("webUrl").and_then(Value::as_str)
+        .ok_or_else(|| "station_origin_unavailable".to_string())?.to_string();
+    ensure_main_window_visible(app).await?;
+    navigate_main_to_embedded(app, origin).await
 }
 
 pub async fn ensure_main_window_visible(app: &AppHandle) -> Result<(), String> {
