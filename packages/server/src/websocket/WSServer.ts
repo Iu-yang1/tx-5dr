@@ -23,10 +23,16 @@ import type {
   SystemStatus,
   WSLogbookHealthChangedMessage,
   WSLogbookWriteFailedMessage,
+  FrequencyState,
 } from '@tx5dr/contracts';
 import { FT8MessageParser, WSMessageHandler } from '@tx5dr/core';
 import { getBandFromFrequency } from '@tx5dr/core';
 import type { QueuedStrategyMutationResult } from '@tx5dr/plugin-api';
+import {
+  OperatorTargetCommandService,
+  getCallRejectionMessageKey,
+  getQueueRejectionMessageKey,
+} from './OperatorTargetCommandService.js';
 import type { DigitalRadioEngine } from '../DigitalRadioEngine.js';
 import type { ProcessMonitor } from '../services/ProcessMonitor.js';
 import { RadioError, RadioErrorCode } from '../utils/errors/RadioError.js';
@@ -37,6 +43,7 @@ import { PluginUserActionPayloadSchema } from '@tx5dr/contracts';
 import { buildAbility, emptyAbility, canWithData, type AppAbility } from '../auth/ability.js';
 import { ConfigManager } from '../config/config-manager.js';
 import { createLogger } from '../utils/logger.js';
+import { SERVER_BUILD_INFO } from '../generated/buildInfo.js';
 import { bootstrapCoordinator } from '../services/BootstrapCoordinator.js';
 import { SpectrumCoordinator } from '../spectrum/SpectrumCoordinator.js';
 import { SpectrumSessionCoordinator } from '../spectrum/SpectrumSessionCoordinator.js';
@@ -416,10 +423,18 @@ export class WSServer extends WSMessageHandler {
     return WSServer.instance;
   }
 
-  constructor(digitalRadioEngine: DigitalRadioEngine, processMonitor?: ProcessMonitor) {
+  /** Shared with the logbook socket, so both channels take targets alike. */
+  private targetCommands: OperatorTargetCommandService;
+
+  constructor(
+    digitalRadioEngine: DigitalRadioEngine,
+    processMonitor?: ProcessMonitor,
+    targetCommands: OperatorTargetCommandService = new OperatorTargetCommandService(digitalRadioEngine),
+  ) {
     super();
     WSServer.instance = this;
     this.digitalRadioEngine = digitalRadioEngine;
+    this.targetCommands = targetCommands;
     if (processMonitor) {
       this.processMonitor = processMonitor;
       processMonitor.setBroadcastCallback((snapshot) => {
@@ -1687,72 +1702,19 @@ export class WSServer extends WSMessageHandler {
         selectedFrameMessage: selectedFrame?.message ?? null,
         selectedFrameSlotStartMs: selectedFrame?.slotStartMs ?? null,
       });
-      const operator = this.digitalRadioEngine.operatorManager.getOperator(operatorId);
-      if (!operator) {
-        throw new Error(`Operator ${operatorId} does not exist`);
-      }
-      const currentMode = this.digitalRadioEngine.getStatus().currentMode;
-      const lastMessage = selectedFrame
-        ? {
-            message: {
-              message: selectedFrame.message,
-              snr: selectedFrame.snr,
-              dt: selectedFrame.dt,
-              freq: selectedFrame.freq,
-              confidence: 1,
-            } as FrameMessage,
-            slotInfo: {
-              id: `manual-${selectedFrame.slotStartMs}`,
-              startMs: selectedFrame.slotStartMs,
-              phaseMs: 0,
-              driftMs: 0,
-              cycleNumber: Math.floor(selectedFrame.slotStartMs / currentMode.slotMs) % 2,
-              utcSeconds: Math.floor(selectedFrame.slotStartMs / 1000),
-              mode: currentMode.name,
-            } as SlotInfo,
-          }
-        : this.digitalRadioEngine.getSlotPackManager().getLastMessageFromCallsign(callsign, operatorId);
-      const result = await this.digitalRadioEngine.pluginManager.requestCall(operatorId, callsign, lastMessage, {
-        submitCurrentFrame: true,
-        source: 'operator-edit',
-        reason: 'UI requestCall updated operator context',
-      });
+      const result = await this.targetCommands.requestCall(operatorId, callsign, selectedFrame);
       if (result?.outcome === 'rejected') {
         this.sendToConnection(connectionId, WSMessageType.ERROR, {
           message: `operator_call_rejected:${result.reason}`,
-          userMessageKey: `radio:operator.callRejection.${result.reason}`,
+          userMessageKey: getCallRejectionMessageKey(result.reason),
           code: 'OPERATOR_CALL_REJECTED',
           severity: 'warning',
           context: { command: 'operatorRequestCall', operatorId },
         });
       }
-      this.digitalRadioEngine.operatorManager.emitOperatorStatusUpdate(operatorId);
     } catch (error) {
       this.handleCommandError(error, 'operatorRequestCall');
     }
-  }
-
-  private buildSelectedFrameLastMessage(selectedFrame: any): { message: FrameMessage; slotInfo: SlotInfo } | undefined {
-    if (!selectedFrame) return undefined;
-    const currentMode = this.digitalRadioEngine.getStatus().currentMode;
-    return {
-      message: {
-        message: selectedFrame.message,
-        snr: selectedFrame.snr,
-        dt: selectedFrame.dt,
-        freq: selectedFrame.freq,
-        confidence: 1,
-      } as FrameMessage,
-      slotInfo: {
-        id: `manual-${selectedFrame.slotStartMs}`,
-        startMs: selectedFrame.slotStartMs,
-        phaseMs: 0,
-        driftMs: 0,
-        cycleNumber: Math.floor(selectedFrame.slotStartMs / currentMode.slotMs) % 2,
-        utcSeconds: Math.floor(selectedFrame.slotStartMs / 1000),
-        mode: currentMode.name,
-      } as SlotInfo,
-    };
   }
 
   private handleQueueMutationRejection(
@@ -1761,17 +1723,9 @@ export class WSServer extends WSMessageHandler {
     result: QueuedStrategyMutationResult,
   ): boolean {
     if (result.outcome !== 'rejected') return false;
-    const messageKey = result.reason ? {
-      queue_full: 'queueFull',
-      invalid_target: 'invalidTarget',
-      entry_not_found: 'entryNotFound',
-      entry_not_retryable: 'entryNotRetryable',
-      active_entry: 'activeEntry',
-      version_conflict: 'versionConflict',
-    }[result.reason] : undefined;
     this.sendToConnection(connectionId, WSMessageType.ERROR, {
       message: result.reason ?? 'queue_command_rejected',
-      userMessageKey: messageKey ? `radio:operator.queueErrors.${messageKey}` : undefined,
+      userMessageKey: getQueueRejectionMessageKey(result.reason),
       code: RadioErrorCode.INVALID_OPERATION,
       context: { command },
       details: { queue: result.snapshot },
@@ -1787,12 +1741,7 @@ export class WSServer extends WSMessageHandler {
         callsign,
         startIfIdle: startIfIdle === true,
       });
-      const result = await this.digitalRadioEngine.pluginManager.enqueueQueueTarget(operatorId, {
-        callsign,
-        lastMessage: this.buildSelectedFrameLastMessage(selectedFrame),
-      }, {
-        startIfIdle: startIfIdle === true,
-      });
+      const result = await this.targetCommands.enqueue(operatorId, callsign, selectedFrame, startIfIdle === true);
       this.handleQueueMutationRejection(connectionId, 'operatorQueueEnqueue', result);
     } catch (error) {
       this.handleCommandError(error, 'operatorQueueEnqueue');
@@ -2350,6 +2299,11 @@ export class WSServer extends WSMessageHandler {
     } catch (error) {
       logger.error('failed to send cw decoder status', error);
     }
+  }
+
+  /** The frequency a newly connected client is told, as for the main socket. */
+  getCurrentFrequencyState(): FrequencyState | null {
+    return this.buildInitialFrequencyState(this.digitalRadioEngine.getStatus());
   }
 
   private buildInitialFrequencyState(status: SystemStatus): {
@@ -3281,9 +3235,13 @@ export class WSServer extends WSMessageHandler {
       await this.digitalRadioEngine.startTuneTone(payload);
     } catch (error) {
       logger.error('startTuneTone failed', error);
+      // The tune status carries the failure; the tuner panel shows it once.
       const message = error instanceof Error ? error.message : String(error);
-      this.sendToConnection(connectionId, WSMessageType.TUNE_TONE_STATUS_CHANGED,
-        this.digitalRadioEngine.getTuneToneStatus(message, 'start'));
+      this.sendToConnection(
+        connectionId,
+        WSMessageType.TUNE_TONE_STATUS_CHANGED,
+        this.digitalRadioEngine.getTuneToneStatus(message, 'start'),
+      );
     }
   }
 
@@ -3473,7 +3431,8 @@ export class WSServer extends WSMessageHandler {
 
       // 3. 发送握手完成消息
       connection.send('serverHandshakeComplete', {
-        serverVersion: '1.0.0',
+        serverVersion: SERVER_BUILD_INFO.version,
+        sourceSha: SERVER_BUILD_INFO.commit,
         supportedFeatures: [
           'operatorFiltering',
           'handshakeProtocol',
