@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
+import { stageForkRuntime, verifyForkRuntimeFiles } from './tauri-fork-runtime.mjs';
 import {
   DEV_ONLY_OPTIONAL_EXTERNALS,
   auditPackagedApp,
@@ -843,6 +844,7 @@ function signMacosStagedBinaries(appRoot, stageRoot, arch) {
   const runtimeFiles = [
     ...findFilesByExt(path.join(appRoot, 'node_modules'), '.dylib'),
     ...findFilesByExt(path.join(appRoot, 'node_modules'), '.node'),
+    ...findFilesByExt(path.join(appRoot, 'packages', 'mfsk-native'), '.node'),
   ];
   const nodeBin = path.join(stageRoot, 'bin', `darwin-${arch}`, 'node');
   if (fs.existsSync(nodeBin)) runtimeFiles.push(nodeBin);
@@ -896,6 +898,8 @@ async function main() {
   const externalsInfo = await resolveRuntimeExternals(platform, arch);
   const { metafiles, serverWorkers } = await bundleRuntimeWorkspaces(appRoot, externalsInfo.externalNpmNames);
   copyAllowlistedNodeModules(appRoot, externalsInfo, platform, arch);
+  stageForkRuntime(PROJECT_ROOT, appRoot);
+  verifyForkRuntimeFiles(appRoot);
   stageExtraResources(STAGE_ROOT, platform, arch);
 
   if (platform === 'darwin') {

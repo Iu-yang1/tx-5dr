@@ -62,15 +62,14 @@ export function buildChildRuntimeEnv({
     ...currentEnv,
     NODE_ENV: 'production',
     APP_RESOURCES: resourcesRoot,
+    TX5DR_MFSK_NATIVE_PATH: path.join(resourcesRoot, 'app', 'packages', 'mfsk-native', 'mfsk-native.node'),
     NODE_PATH: path.join(resourcesRoot, 'app', 'node_modules'),
   } as NodeJS.ProcessEnv;
 
   if (platform === 'win32') {
     baseEnv.PATH = buildWindowsChildPath(resourcesRoot, triplet, currentEnv.PATH || '');
   } else if (platform === 'darwin') {
-    const wsjtxPrebuildDir = path.join(resourcesRoot, 'app', 'node_modules', 'wsjtx-lib', 'prebuilds', triplet);
     baseEnv.DYLD_LIBRARY_PATH = joinPathList([
-      wsjtxPrebuildDir,
       nativeDir,
       currentEnv.DYLD_LIBRARY_PATH,
     ], ':');

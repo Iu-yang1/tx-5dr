@@ -1,0 +1,37 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+export const FORK_RUNTIME_FILES = [
+  'packages/mfsk-native/mfsk-native.node',
+  'packages/client-tools/src/n1mm-entry-agent.py',
+  'packages/client-tools/src/n1mm-winkey-proxy.py',
+];
+
+export function verifyForkRuntimeFiles(appRoot) {
+  for (const relative of FORK_RUNTIME_FILES) {
+    const file = path.join(appRoot, relative);
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile() || fs.statSync(file).size === 0) {
+      throw new Error('Missing or empty fork runtime file: ' + relative);
+    }
+  }
+}
+
+export function stageForkRuntime(projectRoot, appRoot) {
+  verifyForkRuntimeFiles(projectRoot);
+  for (const relative of FORK_RUNTIME_FILES) {
+    const destination = path.join(appRoot, relative);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(path.join(projectRoot, relative), destination);
+  }
+}
+
+export function verifyPackagedMfsk(appRoot, nodeBin, env = process.env) {
+  verifyForkRuntimeFiles(appRoot);
+  const addon = path.resolve(appRoot, FORK_RUNTIME_FILES[0]);
+  const script = "const a=require(process.argv[1]); const modes=a.supportedModes();"
+    + "for(const m of ['FT8','FT4','WSPR','Q65-60B','MSK144','JTTY']){if(!modes.includes(m))throw Error('Missing mode '+m);}"
+    + "if(!a.codecVersion().startsWith('mfsk-core/0.16.1;'))throw Error('Unexpected codec ABI '+a.codecVersion());"
+    + "process.stdout.write(a.codecVersion());";
+  return execFileSync(nodeBin, ['-e', script, addon], { env, encoding: 'utf8', timeout: 30000 });
+}

@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { isAbsolute } from 'node:path';
 import type { DigitalCodecMode } from '@tx5dr/contracts';
 
 /**
@@ -7,8 +8,16 @@ import type { DigitalCodecMode } from '@tx5dr/contracts';
  * wsjtx-lib or declare any mode available to the physical radio runtime.
  * Call it inside a codec worker, never synchronously on an audio/UI thread.
  */
-export const MFSK_NATIVE_MODULE_PATH = fileURLToPath(
-  new URL('../../../mfsk-native/mfsk-native.node', import.meta.url)
+export function resolveMfskNativeModulePath(moduleUrl: string, packagedPath?: string): string {
+  if (packagedPath) {
+    if (!isAbsolute(packagedPath)) throw new Error('TX5DR_MFSK_NATIVE_PATH must be absolute');
+    return packagedPath;
+  }
+  return fileURLToPath(new URL('../../../mfsk-native/mfsk-native.node', moduleUrl));
+}
+
+export const MFSK_NATIVE_MODULE_PATH = resolveMfskNativeModulePath(
+  import.meta.url, process.env.TX5DR_MFSK_NATIVE_PATH,
 );
 
 export interface MfskNativeRow {

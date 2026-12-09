@@ -232,6 +232,9 @@ async function main() {
 
     const requiredPaths = [
       nodeBin,
+      path.join(appRoot, 'packages', 'mfsk-native', 'mfsk-native.node'),
+      path.join(appRoot, 'packages', 'client-tools', 'src', 'n1mm-entry-agent.py'),
+      path.join(appRoot, 'packages', 'client-tools', 'src', 'n1mm-winkey-proxy.py'),
       path.join(resourcesDir, 'models', 'deepcw', 'model.onnx'),
       path.join(resourcesDir, 'models', 'deepcw', 'model.onnx.json'),
       path.join(appRoot, 'packages', 'desktop-supervisor', 'dist', 'index.js'),

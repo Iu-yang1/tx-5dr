@@ -24,9 +24,10 @@ describe('native runtime child environment', () => {
     ].join(':'));
     expect(env.LD_LIBRARY_PATH).not.toContain('wsjtx-lib');
     expect(env.NODE_PATH).toBe(path.join(RESOURCES_ROOT, 'app', 'node_modules'));
+    expect(env.TX5DR_MFSK_NATIVE_PATH).toBe(path.join(RESOURCES_ROOT, 'app', 'packages', 'mfsk-native', 'mfsk-native.node'));
   });
 
-  it('keeps wsjtx-lib prebuilds on macOS DYLD_LIBRARY_PATH for dylib lookup', () => {
+  it('does not add comparison-only wsjtx-lib paths on macOS', () => {
     const env = buildChildRuntimeEnv({
       platform: 'darwin',
       resourcesRoot: RESOURCES_ROOT,
@@ -35,7 +36,6 @@ describe('native runtime child environment', () => {
     });
 
     expect(env.DYLD_LIBRARY_PATH).toBe([
-      path.join(RESOURCES_ROOT, 'app', 'node_modules', 'wsjtx-lib', 'prebuilds', 'darwin-arm64'),
       path.join(RESOURCES_ROOT, 'native'),
       '/opt/local/lib',
     ].join(':'));

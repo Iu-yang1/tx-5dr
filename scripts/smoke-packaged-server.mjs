@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
+import { verifyPackagedMfsk } from './tauri-fork-runtime.mjs';
 import { once } from 'node:events';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -364,6 +365,8 @@ try {
   }
 
   if (isDesktopApp) {
+    const codecVersion = verifyPackagedMfsk(root, node, runtimeEnv);
+    process.stdout.write('Packaged native six-mode codec verified: ' + codecVersion + '\n');
     // Run the packaged native module preflight script directly from the isolated bundle
     const preflightOut = execFileSync(node, [path.join(root, 'packages/server/dist/scripts/check-native-modules.js')], {
       cwd: root,
