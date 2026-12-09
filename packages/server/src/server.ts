@@ -36,6 +36,12 @@ import {
   authorizeLogbookConnectionParams,
   resolveLogbookConnectionParams,
 } from './websocket/LogbookWSServer.js';
+import { LiveDecodeFeed } from './websocket/LiveDecodeFeed.js';
+import { LIVE_CLOSE_CODES, LiveWSServer, denyLiveSocket, type LiveAccessDecision } from './websocket/LiveWSServer.js';
+import { OperatorScopedSlotPackProjectionService } from './websocket/OperatorScopedSlotPackProjectionService.js';
+import { OperatorTargetCommandService } from './websocket/OperatorTargetCommandService.js';
+import { buildAbility, canWithData } from './auth/ability.js';
+import { getPSKReporterReceptionService } from './services/pskreporterReception/index.js';
 import { DeviceUiWSServer } from './device-ui/DeviceUiWSServer.js';
 import { deviceUiRoutes } from './device-ui/routes.js';
 import { voiceRoutes } from './routes/voice.js';
@@ -523,8 +529,66 @@ export async function createServer() {
   bootLogger.info('realtime audio transport manager started');
 
   // 初始化WebSocket服务器（集成业务逻辑）
-  const wsServer = new WSServer(digitalRadioEngine, processMonitor);
-  const logbookWsServer = new LogbookWSServer(digitalRadioEngine);
+  // One target command path for the main socket and the live map.
+  const targetCommands = new OperatorTargetCommandService(digitalRadioEngine);
+  const wsServer = new WSServer(digitalRadioEngine, processMonitor, targetCommands);
+  const pskreporterReception = getPSKReporterReceptionService();
+  const liveSlotPackProjection = new OperatorScopedSlotPackProjectionService({
+    callsignTracker: digitalRadioEngine.callsignTracker,
+    logManager: digitalRadioEngine.operatorManager.getLogManager(),
+  });
+  const liveDecodeFeed = new LiveDecodeFeed({
+    projectSlotPack: (slotPack, operatorId) => liveSlotPackProjection.projectSlotPack(slotPack, operatorId),
+    getOperatorLogBookId: (operatorId) => digitalRadioEngine.operatorManager.getLogManager().getOperatorLogBookId(operatorId),
+    getStationCallsigns: () => digitalRadioEngine.operatorManager.getOperatorsStatus()
+      .flatMap(op => digitalRadioEngine.operatorManager.getOperator(op.id)?.config.myCallsign ?? []),
+    getActiveSlotPacks: () => digitalRadioEngine.getActiveSlotPacks(),
+  });
+  // Live map access, from the token's current grants each time: revoked,
+  // expired or narrowed tokens take effect at the next slot.
+  const resolveLiveAccess = (tokenId: string | undefined): LiveAccessDecision => {
+    if (!authManager.isAuthEnabled()) return { allowed: true, operatorIds: null };
+    if (!tokenId || !authManager.isTokenStillValid(tokenId)) {
+      return { allowed: false, code: LIVE_CLOSE_CODES.unauthenticated, reason: 'Token invalid' };
+    }
+    const permissions = authManager.getTokenCurrentPermissions(tokenId);
+    if (!permissions) return { allowed: false, code: LIVE_CLOSE_CODES.unauthenticated, reason: 'Token invalid' };
+    if (!AuthManager.hasMinRole(permissions.role, UserRole.OPERATOR)) {
+      return { allowed: false, code: LIVE_CLOSE_CODES.forbidden, reason: 'Operator role or above required' };
+    }
+    return {
+      allowed: true,
+      operatorIds: permissions.role === UserRole.ADMIN ? null : Array.from(new Set(permissions.operatorIds)),
+    };
+  };
+  const liveWsServer = new LiveWSServer(digitalRadioEngine, {
+    access: {
+      resolve: resolveLiveAccess,
+      // The same CASL rule as the main socket's operator commands.
+      canManageOperator: (tokenId, operatorId) => {
+        if (!authManager.isAuthEnabled()) return true;
+        if (!tokenId || !authManager.isTokenStillValid(tokenId)) return false;
+        const permissions = authManager.getTokenCurrentPermissions(tokenId);
+        if (!permissions) return false;
+        const ability = buildAbility({
+          role: permissions.role,
+          operatorIds: permissions.operatorIds,
+          permissionGrants: permissions.permissionGrants,
+        });
+        return canWithData(ability, 'manage', 'Operator', { id: operatorId });
+      },
+    },
+    feed: liveDecodeFeed,
+    reception: pskreporterReception,
+    targetCommands: {
+      selectTarget: (operatorId, callsign, selectedFrame) => targetCommands.selectTarget(operatorId, callsign, selectedFrame),
+    },
+    getFrequencyState: () => wsServer.getCurrentFrequencyState(),
+  });
+  const logbookWsServer = new LogbookWSServer(
+    digitalRadioEngine,
+    (tokenId) => !authManager.isAuthEnabled() || authManager.isTokenStillValid(tokenId),
+  );
   const deviceUiWsServer = new DeviceUiWSServer(digitalRadioEngine, deviceServiceAuthManager);
   fastify.log.info('WebSocket server initialized');
 
@@ -842,11 +906,42 @@ export async function createServer() {
       }
 
       fastify.log.info(`Logbook WS client connected: operatorId=${operatorId || ''}, logBookId=${connectionParams.logBookId || ''}`);
-      logbookWsServer.addConnection(socket, authorization.params);
+      logbookWsServer.addConnection(socket, { ...authorization.params, tokenId: decoded.tokenId });
     } catch (e) {
       fastify.log.warn('Logbook WS connection parameter parsing failed, rejecting');
       socket.close(4002, 'Invalid connection parameters');
     }
+  });
+
+  // The live map's socket. Browsers cannot send an Authorization header on a
+  // WebSocket, so the JWT comes as ?token=; the token itself is never logged.
+  fastify.get('/api/ws/live', { websocket: true }, async (socket: WebSocket, req: FastifyRequest) => {
+    if (!acceptBrowserWebSocket(socket, req).allowed) return;
+    let tokenId: string | undefined;
+    if (authManager.isAuthEnabled()) {
+      let jwtToken: string | null = null;
+      try {
+        jwtToken = new URL(req.url, 'http://localhost').searchParams.get('token');
+      } catch {
+        socket.close(4002, 'Invalid connection parameters');
+        return;
+      }
+      if (!jwtToken) {
+        fastify.log.warn('Live WS connection missing token, rejecting');
+        denyLiveSocket(socket, LIVE_CLOSE_CODES.unauthenticated, 'Unauthenticated');
+        return;
+      }
+      try {
+        tokenId = fastify.jwt.verify<import('@tx5dr/contracts').JWTPayload>(jwtToken).tokenId;
+      } catch {
+        fastify.log.warn('Live WS JWT verification failed');
+        denyLiveSocket(socket, LIVE_CLOSE_CODES.unauthenticated, 'Token invalid');
+        return;
+      }
+    }
+    // Role, revocation and operator scope are checked by the server itself,
+    // at connect time and again every slot.
+    liveWsServer.addConnection(socket as never, { tokenId });
   });
 
   // Device UI 专用 WebSocket：使用 device JWT，独立于普通浏览器 WSServer/clientHandshake。
@@ -860,6 +955,8 @@ export async function createServer() {
     processMonitor.stop();
     wsServer.cleanup();
     logbookWsServer.cleanup();
+    liveWsServer.cleanup();
+    pskreporterReception.stop();
     deviceUiWsServer.cleanup();
   });
 

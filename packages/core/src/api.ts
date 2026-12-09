@@ -5,6 +5,7 @@ import {
   IncompleteQsoHealthResponseSchema,
   IncompleteQsoCommitResponseSchema, IncompleteQsoDismissResponseSchema,
   IncompleteQsoRetrySyncResponseSchema,
+  StationIdentitySchema,
 } from '@tx5dr/contracts';
 
 const logger = createLogger('API');
@@ -36,8 +37,6 @@ import type {
   LogbookRestorePreflightResponse,
   LogbookUnsavedQsoRetryResponse,
   LogbookUnsavedQsoDiscardResponse,
-  CreateLogbookBackupRequest,
-  PrepareLogbookRestoreRequest,
   RestoreLogbookRequest,
   LogbookConditionalMutationHeaders,
   LogbookIdempotentMutationHeaders,
@@ -67,6 +66,7 @@ import type {
   SetDdsFrequencyResponse,
   HamlibConfig,
   PSKReporterConfig,
+  PSKReporterReceptionConfig,
   PSKReporterStatus,
   ProfileListResponse,
   ProfileActionResponse,
@@ -127,6 +127,7 @@ import type {
   SystemUpdateStatus,
   BootstrapStatus,
   BootstrapPhaseId,
+  StationIdentity,
 } from '@tx5dr/contracts';
 import { sanitizeCallsignInput, sanitizeGridInput } from '@tx5dr/contracts';
 
@@ -1667,7 +1668,8 @@ export const api = {
 
   async createLogbookBackup(
     id: string,
-    request: CreateLogbookBackupRequest & LogbookIdempotentMutationHeaders,
+    // The request body is empty (CreateLogbookBackupRequest is a strict `{}`); only headers vary.
+    request: LogbookIdempotentMutationHeaders,
     apiBase?: string,
   ): Promise<LogbookBackupStatusResponse> {
     return apiRequest<LogbookBackupStatusResponse>(
@@ -1687,7 +1689,8 @@ export const api = {
 
   async prepareLogbookRestore(
     id: string,
-    request: PrepareLogbookRestoreRequest & LogbookConditionalMutationHeaders,
+    // The request body is empty (PrepareLogbookRestoreRequest is a strict `{}`); only headers vary.
+    request: LogbookConditionalMutationHeaders,
     apiBase?: string,
   ): Promise<LogbookRestorePreflightResponse> {
     return apiRequest<LogbookRestorePreflightResponse>(
@@ -2075,6 +2078,31 @@ export const api = {
     );
   },
 
+  /** Reception feedback setting (reports of other stations hearing this station). */
+  async getPSKReporterReceptionConfig(
+    apiBase?: string,
+  ): Promise<{ success: boolean; data: PSKReporterReceptionConfig }> {
+    return apiRequest<{ success: boolean; data: PSKReporterReceptionConfig }>(
+      '/pskreporter/reception/config',
+      undefined,
+      apiBase
+    );
+  },
+
+  async updatePSKReporterReceptionConfig(
+    config: Partial<PSKReporterReceptionConfig>,
+    apiBase?: string
+  ): Promise<{ success: boolean; data: PSKReporterReceptionConfig }> {
+    return apiRequest<{ success: boolean; data: PSKReporterReceptionConfig }>(
+      '/pskreporter/reception/config',
+      {
+        method: 'PUT',
+        body: JSON.stringify(config),
+      },
+      apiBase
+    );
+  },
+
   // ========== rigctld 桥接 API ==========
 
   /** Read the current rigctld bridge status (config + running state + clients). */
@@ -2310,6 +2338,11 @@ export const api = {
   },
 
   // ========== 电台站基础信息 ==========
+
+  /** Public build identity of the connected station (no authentication). */
+  async getStationIdentity(apiBase?: string): Promise<StationIdentity> {
+    return StationIdentitySchema.parse(await apiRequest<unknown>('/station/identity', undefined, apiBase));
+  },
 
   async getStationInfo(apiBase?: string): Promise<StationInfoResponse> {
     return apiRequest<StationInfoResponse>('/station/info', undefined, apiBase);
@@ -2974,6 +3007,8 @@ export const {
   ,getPSKReporterConfig
   ,updatePSKReporterConfig
   ,getPSKReporterStatus
+  ,getPSKReporterReceptionConfig
+  ,updatePSKReporterReceptionConfig
   // rigctld bridge 函数
   ,getRigctldStatus
   ,updateRigctldConfig
