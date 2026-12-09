@@ -4,7 +4,7 @@ import { addToast } from '@heroui/toast';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faWaveSquare } from '@fortawesome/free-solid-svg-icons';
 import { useTranslation } from 'react-i18next';
-import { WSMessageType } from '@tx5dr/contracts';
+import { WSMessageType, type TuneMethod, type TuneToneErrorStage, type TuneToneStatus } from '@tx5dr/contracts';
 import { CapabilityControl } from '../CapabilityRegistry';
 import type { CapabilityComponentProps } from '../control-types';
 import { BooleanCapability } from './BooleanCapability';
@@ -43,7 +43,37 @@ export function TunerCapabilityControl(props: CapabilityComponentProps) {
   </span>;
 }
 
-/** The existing tone-tune workflow remains a dedicated operation beside the shared capability controls. */
+/** The radio's own TUNE uses its tune power; the audio tone uses the normal drive. */
+const TUNE_TEXT: Record<TuneMethod, { title: string; description: string; start: string; stop: string }> = {
+  'audio-tone': {
+    title: 'radio:tuner.externalTitle',
+    description: 'radio:tuner.externalDescription',
+    start: 'radio:tuner.startToneTune',
+    stop: 'radio:tuner.stopToneTune',
+  },
+  'radio-tune': {
+    title: 'radio:tuner.radioTuneTitle',
+    description: 'radio:tuner.radioTuneDescription',
+    start: 'radio:tuner.startRadioTune',
+    stop: 'radio:tuner.stopRadioTune',
+  },
+};
+
+const TUNE_ERROR_TITLE: Record<TuneToneErrorStage, string> = {
+  start: 'radio:tuner.errorTitle.start',
+  run: 'radio:tuner.errorTitle.run',
+  stop: 'radio:tuner.errorTitle.stop',
+};
+
+/** Server tune errors that have a localized explanation; others are shown as sent. */
+const TUNE_ERROR_TEXT: Record<string, string> = {
+  'radio not connected': 'radio:tuner.error.radioNotConnected',
+  'transmitter is busy': 'radio:tuner.error.transmitterBusy',
+  'PTT release unconfirmed': 'radio:tuner.error.pttReleaseUnconfirmed',
+  'playback interrupted': 'radio:tuner.error.playbackInterrupted',
+};
+
+/** The manual tune workflow remains a dedicated operation beside the shared capability controls. */
 export function TunerCapabilitySurface() {
   const { t } = useTranslation();
   const canControl = useCan('execute', 'RadioControl');
@@ -54,9 +84,14 @@ export function TunerCapabilitySurface() {
   const tuneState = useCapabilityState('tuner_tune');
   const switchDescriptor = useCapabilityDescriptor('tuner_switch');
   const tuneDescriptor = useCapabilityDescriptor('tuner_tune');
+  const tunePowerState = useCapabilityState('tune_power');
+  const tunePowerDescriptor = useCapabilityDescriptor('tune_power');
+  const method = tuneToneStatus.method;
+  const text = TUNE_TEXT[method];
   const [now, setNow] = useState(Date.now());
   const active = tuneToneStatus.active;
-  const releasePending = tuneToneStatus.releasePending === true;
+  // A stop whose PTT release was not confirmed can be retried from here.
+  const releasePending = !active && tuneToneStatus.releasePending === true;
   const busy = pttStatus.isTransmitting && !active && !releasePending;
   const elapsed = tuneToneStatus.startedAt ? Math.max(0, Math.floor((now - tuneToneStatus.startedAt) / 1000)) : 0;
   useEffect(() => {
@@ -64,15 +99,19 @@ export function TunerCapabilitySurface() {
     const id = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(id);
   }, [active]);
+  // Each status message is a new object, so a repeated failure toasts again.
+  const lastToastedStatus = useRef<TuneToneStatus | null>(null);
   useEffect(() => {
-    if (!tuneToneStatus.error) return;
-    const titleKey = tuneToneStatus.errorStage === 'stop'
-      ? 'radio:tuner.toneStopFailed'
-      : tuneToneStatus.errorStage === 'run'
-        ? 'radio:tuner.toneRunFailed'
-        : 'radio:tuner.toneStartFailed';
-    addToast({ title: t(titleKey), description: tuneToneStatus.error, color: 'danger', timeout: 5000 });
-  }, [t, tuneToneStatus.error, tuneToneStatus.errorStage]);
+    if (!tuneToneStatus.error || lastToastedStatus.current === tuneToneStatus) return;
+    lastToastedStatus.current = tuneToneStatus;
+    const textKey = TUNE_ERROR_TEXT[tuneToneStatus.error];
+    addToast({
+      title: t(TUNE_ERROR_TITLE[tuneToneStatus.errorStage ?? 'run']),
+      description: textKey ? t(textKey) : tuneToneStatus.error,
+      color: 'danger',
+      timeout: 5000,
+    });
+  }, [t, tuneToneStatus]);
   if (!canControl) return null;
   const handleTone = () => {
     const wsClient = connection.state.radioService?.wsClientInstance;
@@ -91,15 +130,20 @@ export function TunerCapabilitySurface() {
       {!switchState?.supported && !tuneState?.supported && <p className="text-xs text-default-500">{t('radio:tuner.builtInUnsupported')}</p>}
     </section>
     <section className="space-y-2 border-t border-divider pt-3">
-      <div className="text-sm font-medium">{t('radio:tuner.externalTitle')}</div>
-      <p className="text-xs text-default-500">{t('radio:tuner.externalDescription')}</p>
+      <div className="text-sm font-medium">{t(text.title)}</div>
+      <p className="text-xs text-default-500">{t(text.description)}</p>
+      {method === 'radio-tune' && tunePowerDescriptor && tunePowerState?.supported && (
+        <div className="cap-item"><CapabilityControl descriptor={tunePowerDescriptor} state={tunePowerState} /></div>
+      )}
       <Button size="sm" variant={active || releasePending ? 'solid' : 'flat'} color="danger" onPress={handleTone}
         isDisabled={!connection.state.isConnected || busy} className="w-full font-medium"
         startContent={<FontAwesomeIcon icon={faWaveSquare} className="text-xs" />}>
-        {releasePending ? t('radio:tuner.retryStop') : active ? t('radio:tuner.stopToneTune', { seconds: elapsed }) : t('radio:tuner.startToneTune')}
+        {active
+          ? t(text.stop, { seconds: elapsed })
+          : releasePending ? t('radio:tuner.retryStop') : t(text.start)}
       </Button>
+      {busy && <p className="text-xs text-warning-600">{t('radio:tuner.tuneBusy')}</p>}
       {releasePending && <p role="alert" className="text-xs text-danger-600">{t('radio:tuner.releasePendingHint')}</p>}
-      {busy && <p className="text-xs text-warning-600">{t('radio:tuner.toneBusy')}</p>}
     </section>
   </div>;
 }

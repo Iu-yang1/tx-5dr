@@ -6,6 +6,7 @@ import {
   resolveRadioToolbarIcon,
   resolveRadioToolbarTone,
 } from '../RadioControlPluginToolbar';
+import { loadPluginIconPacks } from '../../../plugins/pluginIcons';
 
 function buildPlugin(overrides: Partial<PluginStatus> = {}): PluginStatus {
   return {
@@ -58,7 +59,9 @@ function getEntries(params: {
 }
 
 describe('RadioControlPluginToolbar helpers', () => {
-  it('resolves FontAwesome Free solid and brands icons with fallback', () => {
+  it('resolves FontAwesome Free solid and brands icons with fallback', async () => {
+    expect(resolveRadioToolbarIcon('arrows-rotate').iconName).toBe('puzzle-piece');
+    await loadPluginIconPacks();
     expect(resolveRadioToolbarIcon('arrows-rotate').iconName).toBe('arrows-rotate');
     expect(resolveRadioToolbarIcon('satellite-dish').iconName).toBe('satellite-dish');
     expect(resolveRadioToolbarIcon('solid:tower-broadcast').iconName).toBe('tower-broadcast');
