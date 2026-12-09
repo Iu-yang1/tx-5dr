@@ -100,6 +100,29 @@ describe('Windows SerialLoom provider',()=>{
     await expect(provider.apply({channel:'cat',action:'start'},N1MMInterfaceConfigSchema.parse({cat:{enabled:true}}))).rejects.toThrow('COM7 instead of COM22');
     expect((await provider.status()).connections[0].com).toBe('COM7');
   });
+  it('repairs an owned bridge on explicit Start using the documented renumber command',async()=>{
+    const hub={spec:{id:'cat',name:'TX-5DR N1MM CAT',kind:'bridge',master:{spec:{kind:'virtual',port:'COM7'},created:true},members:[{spec:{kind:'tcpClient',address:'127.0.0.1:4533'},created:false}]},status:{running:true,endpoints:[]}};
+    const invoke=vi.fn(async(request:Record<string,unknown>)=>{
+      if(request.command==='listHubs')return [hub];
+      if(request.command==='renameVirtualPort'){hub.spec.master.spec.port=String(request.newName);return {};}
+      throw new Error('unexpected command');
+    });
+    const provider=new SerialLoomProvider(invoke,'win32');
+    const config=N1MMInterfaceConfigSchema.parse({cat:{enabled:true}});
+    const state=await provider.apply({channel:'cat',action:'start'},config);
+    expect(state.connections[0].com).toBe('COM22');
+    expect(invoke).toHaveBeenCalledWith({command:'renameVirtualPort',name:'COM7',newName:'COM22'});
+    expect(invoke.mock.calls.filter(([r])=>r.command==='createHub')).toHaveLength(0);
+  });
+  it('preserves provider permission errors with actionable helper recovery and no retry',async()=>{
+    const invoke=vi.fn(async(request:Record<string,unknown>)=>{
+      if(request.command==='listHubs')return [];
+      throw new Error('opening the COM port database failed (error 0x5). Administrator rights are required.');
+    });
+    const provider=new SerialLoomProvider(invoke,'win32');
+    await expect(provider.apply({channel:'cat',action:'start'},N1MMInterfaceConfigSchema.parse({cat:{enabled:true}}))).rejects.toThrow('install or repair SerialLoom Helper');
+    expect(invoke.mock.calls.filter(([r])=>r.command==='createHub')).toHaveLength(1);
+  });
   it('does not touch a name collision or a non-Windows host',async()=>{
     const invoke=vi.fn(async()=>[{spec:{id:'other',name:'TX-5DR N1MM CAT',kind:'split',master:{spec:{kind:'serial'},created:false},members:[]},status:{running:true,endpoints:[]}}]);
     const config=N1MMInterfaceConfigSchema.parse({cat:{enabled:true}});

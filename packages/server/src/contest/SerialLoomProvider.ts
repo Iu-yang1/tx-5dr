@@ -20,12 +20,19 @@ async function invokeCli(request:Record<string,unknown>):Promise<unknown>{
   // USB creation and renumbering each have a 20 s upstream enumeration window.
   // Keep mutations alive through those windows and helper/device restart latency;
   // allow additional time for the CLI's own connection/startup handshake.
-  const mutating=request.command==='createHub'||request.command==='startHub'||request.command==='stopHub'||request.command==='deleteHub';
+  const mutating=request.command==='createHub'||request.command==='startHub'||request.command==='stopHub'||request.command==='deleteHub'||request.command==='renameVirtualPort';
   const responseTimeout=mutating?120:10;
   const {stdout}=await execute(exe,['--timeout',String(responseTimeout),'send',JSON.stringify(request)],{windowsHide:true,timeout:(responseTimeout+45)*1000,maxBuffer:1024*1024});
   const response=z.object({ok:z.boolean(),result:z.unknown().optional(),error:z.string().optional()}).parse(JSON.parse(stdout));
   if(!response.ok)throw new Error(response.error??'SerialLoom request failed');
   return response.result;
+}
+function permissionError(error:unknown):Error{
+  const message=error instanceof Error?error.message:String(error);
+  if(/administrator rights|access (?:is )?denied|error 0x0*5\b|serialloom helper/i.test(message)){
+    return new Error(message+'; in SerialLoom Settings > Administrator permission install or repair SerialLoom Helper, enable Automation, and run both applications in the same signed-in Windows account. Retry Start after checking the existing COM bridge.',{cause:error});
+  }
+  return error instanceof Error?error:new Error(message);
 }
 function owned(hub:Hub,channel:Channel){
   return hub.spec.name===name(channel)&&hub.spec.kind==='bridge'&&hub.spec.master.created&&hub.spec.master.spec.kind==='virtual'&&hub.spec.members.length===1&&hub.spec.members[0].spec.kind==='tcpClient';
@@ -48,14 +55,15 @@ export class SerialLoomProvider{
     }catch(error){return {supported:true,available:false,connections:[],error:String(error)};}
   }
   apply(action:N1MMVirtualSerialAction,config:N1MMInterfaceConfig):Promise<N1MMVirtualSerialStatus>{
-    const result=this.mutationTail.then(()=>this.applySerial(action,config));
+    const result=this.mutationTail.then(()=>this.applySerial(action,config)).catch(error=>{throw permissionError(error);});
     this.mutationTail=result.catch(()=>undefined);
     return result;
   }
   private async applySerial(action:N1MMVirtualSerialAction,config:N1MMInterfaceConfig):Promise<N1MMVirtualSerialStatus>{
     if(this.platform!=='win32')throw new Error('Virtual COM provider requires Windows');
     const channel=action.channel;
-    const matches=(await this.hubs()).filter(h=>h.spec.name===name(channel));
+    const hubs=await this.hubs();
+    const matches=hubs.filter(h=>h.spec.name===name(channel));
     if(matches.length>1||matches.some(h=>!owned(h,channel)))throw new Error('SerialLoom connection name conflict; inspect provider');
     const current=matches[0];
     if(action.action==='start'){
@@ -64,8 +72,18 @@ export class SerialLoomProvider{
       const host=settings.host==='0.0.0.0'||settings.host==='::'?'127.0.0.1':settings.host;
       const address=(host.includes(':')?'['+host+']':host)+':'+settings.port;
       if(current){
-        if(current.spec.master.spec.port!==settings.com||current.spec.members[0].spec.address!==address)throw new Error('Remove the previous TX-5DR virtual connection before changing its COM or TCP endpoint');
-        if(!current.status.running)await this.invoke({command:'startHub',id:current.spec.id});
+        if(current.spec.members[0].spec.address!==address)throw new Error('Remove the previous TX-5DR virtual connection before changing its TCP endpoint');
+        const actual=current.spec.master.spec.port??'';
+        if(actual.toUpperCase()!==settings.com.toUpperCase()){
+          // Explicit Start can repair an owned bridge left on the automatically
+          // assigned COM number. The provider performs the privileged renumber.
+          // Never rename a shared port or one that is not a concrete COM device.
+          if(!/^COM[1-9]\d*$/i.test(actual)||hubs.some(h=>h.spec.id!==current.spec.id&&[h.spec.master,...h.spec.members].some(e=>e.spec.port?.toUpperCase()===actual.toUpperCase())))throw new Error('Cannot renumber a missing or shared SerialLoom COM port');
+          await this.invoke({command:'renameVirtualPort',name:actual,newName:settings.com});
+          const repaired=(await this.hubs()).find(h=>h.spec.id===current.spec.id&&owned(h,channel));
+          if(!repaired||repaired.spec.master.spec.port?.toUpperCase()!==settings.com.toUpperCase())throw new Error('SerialLoom did not confirm COM renumbering');
+          if(!repaired.status.running)await this.invoke({command:'startHub',id:repaired.spec.id});
+        }else if(!current.status.running)await this.invoke({command:'startHub',id:current.spec.id});
       }else{
         await this.invoke({command:'createHub',request:{name:name(channel),kind:'bridge',master:{kind:'newVirtual',name:settings.com},members:[{kind:'tcpClient',address}],autostart:false,start:true}});
       }
@@ -76,7 +94,7 @@ export class SerialLoomProvider{
     if(action.action==='start'){
       const connection=status.connections.find(item=>item.channel===channel);
       if(!status.available||!connection||!connection.running)throw new Error('SerialLoom did not start the requested bridge: '+(status.error??name(channel)));
-      if(connection.com.toUpperCase()!==config[channel].com.toUpperCase())throw new Error('SerialLoom assigned '+connection.com+' instead of '+config[channel].com+'; inspect the virtual port in SerialLoom or remove the bridge and choose a free COM number');
+      if(connection.com.toUpperCase()!==config[channel].com.toUpperCase())throw new Error('SerialLoom assigned '+connection.com+' instead of '+config[channel].com+'; check SerialLoom Helper and retry Start to renumber this bridge, or choose a free COM number');
     }
     return status;
   }
