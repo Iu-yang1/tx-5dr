@@ -31,7 +31,7 @@ export function verifyPackagedMfsk(appRoot, nodeBin, env = process.env) {
   const addon = path.resolve(appRoot, FORK_RUNTIME_FILES[0]);
   const script = "const a=require(process.argv[1]); const modes=a.supportedModes();"
     + "for(const m of ['FT8','FT4','WSPR','Q65-60B','MSK144','JTTY']){if(!modes.includes(m))throw Error('Missing mode '+m);}"
-    + "if(!a.codecVersion().startsWith('mfsk-core/0.16.1;'))throw Error('Unexpected codec ABI '+a.codecVersion());"
+    + "if(!a.codecVersion().startsWith('mfsk-core/0.17.0;'))throw Error('Unexpected codec ABI '+a.codecVersion());"
     + "process.stdout.write(a.codecVersion());";
   return execFileSync(nodeBin, ['-e', script, addon], { env, encoding: 'utf8', timeout: 30000 });
 }

@@ -171,6 +171,7 @@ async function main() {
   const platform = args.platform || process.platform;
   const arch = args.arch || process.arch;
   const triplet = `${platform}-${arch}`;
+  if (platform !== process.platform || arch !== process.arch) throw new Error('Desktop native bundle must be built on the target platform/architecture');
   const skipChecks = args['skip-checks'] === 'true';
   const keepMetadata = args['keep-metadata'] === 'true';
   const channel = args.channel || 'release';
@@ -203,6 +204,7 @@ async function main() {
     }
     run(process.execPath, prepArgs, { env: { ...process.env, TZ: 'UTC' } });
 
+    run(process.execPath, ['scripts/build-mfsk-native.mjs']);
     run('yarn', ['build'], { env: { ...process.env, NODE_ENV: 'production' } });
     run(process.execPath, ['scripts/verify-app-build-identity.mjs', '--distribution', 'app']);
     run(process.execPath, ['scripts/prepare-app-resources.mjs', '--platform', platform, '--arch', arch]);

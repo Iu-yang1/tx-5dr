@@ -211,7 +211,7 @@ async function resolveRuntimeExternals(platform, arch) {
   const checkNativePath = path.join(PROJECT_ROOT, 'packages', 'server', 'dist', 'scripts', 'check-native-modules.js');
   const checkNativeMod = await import(pathToFileURL(checkNativePath).href);
   const preflightNativeModules = Array.isArray(checkNativeMod.NATIVE_MODULES)
-    ? checkNativeMod.NATIVE_MODULES
+    ? checkNativeMod.NATIVE_MODULES.filter(name => name !== 'mfsk-native')
     : [];
 
   const graph = new Map(); // realDir -> { name, realDir, directNative, children: Set<realDir> }
@@ -332,7 +332,7 @@ function discoverServerWorkerEntries() {
       if (entry.isDirectory()) {
         if (entry.name === '__tests__' || entry.name === 'fixtures') continue;
         walk(fullPath);
-      } else if (entry.name.endsWith('-worker-entry.ts')) {
+      } else if ((/-worker-entry\.ts$/.test(entry.name) || /^mfsk-(live|sim|tx)-worker\.ts$/.test(entry.name))) {
         const relTs = path.relative(serverSrc, fullPath);
         const relJs = relTs.replace(/\.ts$/, '.js');
         const distPath = path.join(serverDist, relJs);

@@ -1,0 +1,20 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('../packages/mfsk-native/', import.meta.url));
+const manifest = path.join(root, 'Cargo.toml');
+const target = path.join(root, 'target');
+const artifact = { win32: 'tx5dr_mfsk_native.dll', darwin: 'libtx5dr_mfsk_native.dylib', linux: 'libtx5dr_mfsk_native.so' }[process.platform];
+if (!artifact) throw new Error('Unsupported native platform: ' + process.platform);
+const env = { ...process.env, CARGO_TARGET_DIR: target };
+// Native Node and Rust must target the same ABI. Do not silently reuse a foreign addon.
+const rust = execFileSync('rustc', ['-vV'], { encoding: 'utf8' });
+const triple = rust.match(/^host: (.+)$/m)?.[1] ?? '';
+const prefix = { x64: 'x86_64-', arm64: 'aarch64-' }[process.arch];
+if (!prefix || !triple.startsWith(prefix)) throw new Error('Rust/Node target mismatch: ' + triple + ' / ' + process.arch);
+const cargoArgs = ['--manifest-path', manifest, '--release'];
+execFileSync('cargo', ['check', ...cargoArgs, '--all-targets'], { env, stdio: 'inherit' });
+execFileSync('cargo', ['build', ...cargoArgs], { env, stdio: 'inherit' });
+fs.copyFileSync(path.join(target, 'release', artifact), path.join(root, 'mfsk-native.node'));
+execFileSync(process.execPath, [path.join(root, 'smoke.cjs')], { stdio: 'inherit', env });

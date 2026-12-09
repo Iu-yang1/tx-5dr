@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
-import { MFSK_NATIVE_MODULE_PATH } from '../decode/MfskNativeAdapter.js';
+import { validateNativeModule, MFSK_NATIVE_MODULE_PATH } from '../decode/MfskNativeAdapter.js';
 
 const loadNative=createRequire(import.meta.url);
 
@@ -49,7 +49,11 @@ function defaultWriteLine(line: string): void {
 
 export async function runNativeModulePreflight({
   importer = (moduleName: string) => moduleName==='mfsk-native'
-    ? Promise.resolve(loadNative(MFSK_NATIVE_MODULE_PATH)) : import(moduleName),
+    ? Promise.resolve().then(() => {
+      const result = validateNativeModule(loadNative(MFSK_NATIVE_MODULE_PATH));
+      if (!result.ready) throw new Error(result.reason);
+      return result.module;
+    }) : import(moduleName),
   writeLine = defaultWriteLine,
 }: {
   importer?: NativeModuleImporter;
