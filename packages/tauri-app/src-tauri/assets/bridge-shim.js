@@ -187,7 +187,7 @@
     });
   }
 
-  const api = {};
+  const api = { getApiBase: () => '/api', isEmbedded: () => effectiveKind === 'embedded' };
 
   if (effectiveKind !== 'shell' && BOOT.version > 0) {
     api.bridge = Object.freeze({
@@ -352,6 +352,16 @@
   }
 
   if (has('desktopRemoteAccess')) {
+    api.publicTunnel = {
+      getStatus: () => invoke('bridge_public_tunnel_get_status'),
+      save: (update) => invoke('bridge_public_tunnel_save', { update }),
+      start: () => invoke('bridge_public_tunnel_start'),
+      stop: () => invoke('bridge_public_tunnel_stop'),
+      openFolder: async () => {
+        const status = await invoke('bridge_public_tunnel_get_status');
+        return invoke('bridge_shell_open_path', { path: status.configDir });
+      },
+    };
     api.remoteAccess = {
       getPreset: () => invoke('bridge_remote_access_get_preset'),
       applyPreset: (preset) => invoke('bridge_remote_access_apply_preset', { preset }),

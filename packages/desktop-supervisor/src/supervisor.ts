@@ -52,6 +52,7 @@ import {
 import { isPrepareShutdownSuccess } from './prepareShutdown.js';
 import { RemoteGatewaySupervisor, RemoteGatewayStartError } from './remoteGatewayProcess.js';
 import { registerSensitiveLogValue } from './sensitiveLog.js';
+import { PublicTunnelManager, type PublicTunnelUpdate } from './publicTunnel.js';
 import { awaitServerReadyWithCleanup } from './serverStartupCleanup.js';
 import { DesktopSettingsStore, type DesktopSettings } from './settingsStore.js';
 import {
@@ -151,6 +152,8 @@ export class DesktopSupervisor {
   readonly settingsStore: DesktopSettingsStore;
   readonly startupLogs: StartupLogHub;
   readonly updateFeed: DesktopUpdateFeed;
+  private readonly publicTunnel: PublicTunnelManager;
+  private tunnelMutation: Promise<unknown> = Promise.resolve();
 
   private serverProcess: ChildProcess | null = null;
   private webProcess: ChildProcess | null = null;
@@ -179,6 +182,7 @@ export class DesktopSupervisor {
   constructor(private readonly options: SupervisorOptions) {
     registerSensitiveLogValue(this.internalShutdownToken);
     this.settingsStore = new DesktopSettingsStore(getAppConfigDir());
+    this.publicTunnel = new PublicTunnelManager(getAppConfigDir());
     this.startupLogs = new StartupLogHub(getAppLogsDir());
 
     this.browserLoginAuth = new BrowserLoginAuthService({
@@ -450,6 +454,10 @@ export class DesktopSupervisor {
     });
     this.broadcastStationsState();
     this.emit({ type: 'embeddedReady', payload: this.getEmbeddedInfo() });
+    void this.publicTunnel.status().then(status => {
+      if (status.settings.autoStart && this.getRemoteAccessPreset() === 'public' && !this.shuttingDown) return this.startPublicTunnel();
+      return undefined;
+    }).catch(error => logger.warn('Optional FRP autostart failed', { message: String(error) }));
   }
 
   private async runNativeModuleCheck(): Promise<NativeModuleCheckResult> {
@@ -640,7 +648,7 @@ export class DesktopSupervisor {
     const httpsEnable = settings.remoteAccessPreset !== 'local' && httpsCfg.enabled && Boolean(httpsCfg.certPath && httpsCfg.keyPath);
     const devWebPort = Number(process.env.TX5DR_WEB_DEV_PORT || process.env.WEB_PORT || DEFAULT_WEB_HTTP_PORT);
     const devGatewayPort = Number(process.env.TX5DR_APP_GATEWAY_PORT || (devWebPort + 1));
-    const requestedPort = this.options.externalDevServer ? devGatewayPort : DEFAULT_WEB_HTTP_PORT;
+    const requestedPort = this.selectedWebPort || (this.options.externalDevServer ? devGatewayPort : DEFAULT_WEB_HTTP_PORT);
 
     const env: Record<string, string> = {
       PORT: String(requestedPort),
@@ -658,6 +666,15 @@ export class DesktopSupervisor {
       TX5DR_WEB_LISTEN_HOST: listenHost,
     };
 
+    if (settings.remoteAccessPreset === 'public') {
+      try {
+        const config = JSON.parse(fs.readFileSync(path.join(getAppConfigDir(), 'public-tunnel', 'settings.json'), 'utf8')) as { publicHost?: string };
+        if (typeof config.publicHost === 'string' && /^[a-zA-Z0-9.-]+$/.test(config.publicHost)) {
+          env.TX5DR_TRUST_LOOPBACK_FORWARD_HEADERS = '1';
+          env.TX5DR_PUBLIC_EDGE_HOST = config.publicHost.toLowerCase();
+        }
+      } catch { /* no configured public edge */ }
+    }
     if (this.options.externalDevServer) {
       env.DEV_WEB_TARGET = `http://127.0.0.1:${devWebPort}`;
     }
@@ -826,6 +843,7 @@ export class DesktopSupervisor {
 
   async stopAllChildren(): Promise<ChildShutdownResult[]> {
     const results: ChildShutdownResult[] = [];
+    await this.stopPublicTunnel().catch(error => logger.warn('FRP stop failed', { message: String(error) }));
     for (const [stationId, gateway] of this.remoteGateways) {
       await gateway.stop().catch(() => undefined);
       this.remoteGateways.delete(stationId);
@@ -1040,6 +1058,43 @@ export class DesktopSupervisor {
     return this.persistDesktopHttpsConfig(next);
   }
 
+  private serializeTunnel<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.tunnelMutation.then(fn);
+    this.tunnelMutation = result.catch(() => undefined);
+    return result;
+  }
+
+  getPublicTunnelStatus() { return this.publicTunnel.status(); }
+
+  savePublicTunnel(update: PublicTunnelUpdate) {
+    return this.serializeTunnel(async () => {
+      const before = await this.publicTunnel.status();
+      const status = await this.publicTunnel.save(update);
+      if (before.settings.publicHost !== status.settings.publicHost && this.webProcess && this.selectedServerPort) {
+        await this.restartWebGateway();
+      }
+      return status;
+    });
+  }
+
+  startPublicTunnel() {
+    return this.serializeTunnel(async () => {
+      if (this.shuttingDown || this.getRemoteAccessPreset() !== 'public') throw new Error('tunnel_requires_public_preset');
+      if (this.embeddedStatus !== 'ready' || !this.selectedServerPort || !this.selectedWebPort || !this.webProcess || hasChildExited(this.webProcess)) {
+        throw new Error('tunnel_web_gateway_not_ready');
+      }
+      const auth = await this.requestBackendJson('/api/auth/status');
+      if (auth.statusCode !== 200 || (auth.body as { enabled?: unknown } | null)?.enabled !== true) {
+        throw new Error('tunnel_public_authentication_required');
+      }
+      // Re-check after the asynchronous authentication probe.
+      if (this.shuttingDown || this.getRemoteAccessPreset() !== 'public') throw new Error('tunnel_requires_public_preset');
+      return this.publicTunnel.start(this.selectedWebPort);
+    });
+  }
+
+  stopPublicTunnel() { return this.serializeTunnel(() => this.publicTunnel.stop()); }
+
   getRemoteAccessPreset(): RemoteAccessPreset {
     return this.settingsStore.load().remoteAccessPreset;
   }
@@ -1057,8 +1112,9 @@ export class DesktopSupervisor {
         redirectExternalHttp: preset !== 'local',
       }),
     };
-    this.settingsStore.save(next);
+    if (!this.settingsStore.save(next)) throw new Error('failed_to_persist_remote_access_preset');
     try {
+      if (preset !== 'public') await this.stopPublicTunnel();
       if (preset !== 'local' && next.desktopHttps.mode === 'self-signed') {
         const ensured = await ensureDefaultSelfSignedCertificate({
           configDir: getAppConfigDir(),

@@ -184,3 +184,8 @@ export * from './schema/digital-codec.schema.js';
 
 // Shared station-wide native decoder preferences
 export * from './schema/native-decode-preferences.schema.js';
+
+// Tauri desktop station bridge and live map contracts.
+export * from './schema/live.schema.js';
+export * from './schema/station-identity.schema.js';
+export * from './schema/desktop-stations.schema.js';

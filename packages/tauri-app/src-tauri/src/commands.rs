@@ -593,6 +593,30 @@ pub async fn bridge_remote_access_get_preset(
 }
 
 #[tauri::command]
+pub async fn bridge_public_tunnel_get_status(state: State<'_, AppState>, window: WebviewWindow) -> Result<Value, String> {
+    require_authorized(&state, &window, Capability::DesktopRemoteAccess)?;
+    state.supervisor.get_json("/public-tunnel/status").await
+}
+
+#[tauri::command]
+pub async fn bridge_public_tunnel_save(state: State<'_, AppState>, window: WebviewWindow, update: Value) -> Result<Value, String> {
+    require_authorized(&state, &window, Capability::DesktopRemoteAccess)?;
+    state.supervisor.post_json("/public-tunnel/save", update).await
+}
+
+#[tauri::command]
+pub async fn bridge_public_tunnel_start(state: State<'_, AppState>, window: WebviewWindow) -> Result<Value, String> {
+    require_authorized(&state, &window, Capability::DesktopRemoteAccess)?;
+    state.supervisor.post_json("/public-tunnel/start", json!({})).await
+}
+
+#[tauri::command]
+pub async fn bridge_public_tunnel_stop(state: State<'_, AppState>, window: WebviewWindow) -> Result<Value, String> {
+    require_authorized(&state, &window, Capability::DesktopRemoteAccess)?;
+    state.supervisor.post_json("/public-tunnel/stop", json!({})).await
+}
+
+#[tauri::command]
 pub async fn bridge_remote_access_apply_preset(
     state: State<'_, AppState>,
     window: WebviewWindow,

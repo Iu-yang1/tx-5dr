@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { DesktopHttpsMode, RemoteAccessPreset } from '@tx5dr/contracts';
+import { PublicTunnelUpdateSchema } from '@tx5dr/contracts';
 import { getAppCacheDir, getAppConfigDir, getAppDataDir, getAppLogsDir } from './appPaths.js';
 import { registerSensitiveLogValue } from './sensitiveLog.js';
 import { DesktopSupervisor } from './supervisor.js';
@@ -203,6 +204,27 @@ export async function startControlServer(
 
     if (method === 'POST' && pathname === '/https/disable') {
       sendJson(res, 200, await supervisor.disableHttps());
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/public-tunnel/status') {
+      sendJson(res, 200, await supervisor.getPublicTunnelStatus());
+      return;
+    }
+    if (method === 'POST' && pathname === '/public-tunnel/save') {
+      const body = await readJsonBody(req);
+      const parsed = PublicTunnelUpdateSchema.parse(body);
+      // Zod defaults in optional fields must not reset omitted stored settings.
+      const update = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(body, key)));
+      sendJson(res, 200, await supervisor.savePublicTunnel(update));
+      return;
+    }
+    if (method === 'POST' && pathname === '/public-tunnel/start') {
+      sendJson(res, 200, await supervisor.startPublicTunnel());
+      return;
+    }
+    if (method === 'POST' && pathname === '/public-tunnel/stop') {
+      sendJson(res, 200, await supervisor.stopPublicTunnel());
       return;
     }
 

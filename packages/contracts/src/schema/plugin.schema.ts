@@ -743,6 +743,7 @@ export type PluginSystemSnapshot = z.infer<typeof PluginSystemSnapshotSchema>;
 // ===== 插件宿主运行时信息 =====
 
 export const PluginDistributionSchema = z.enum([
+  'app',
   'electron',
   'docker',
   'android-bridge',
