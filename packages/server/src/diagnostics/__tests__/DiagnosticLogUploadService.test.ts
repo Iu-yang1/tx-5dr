@@ -73,6 +73,15 @@ describe('DiagnosticLogUploadService', () => {
     expect(result.sources[0].availableToMs).toBe(Date.parse('2026-08-21T00:30:00.000Z'));
   });
 
+  it('lists desktop supervisor and legacy desktop logs independently', async () => {
+    const { logs, temporary } = await createDirectories();
+    await writeFile(join(logs, 'app.log'), '[2026-08-21T00:30:00.000Z] supervisor\n');
+    await writeFile(join(logs, 'app.old.log'), '[2026-08-21T00:00:00.000Z] rotated\n');
+    await writeFile(join(logs, 'electron-main.log'), '[2026-08-21T00:10:00.000Z] legacy\n');
+    const service = new DiagnosticLogUploadService({ getLogsDir: async () => logs, getGatewayContext: async () => gatewayContext, getTemporaryRoot: async () => temporary });
+    expect((await service.listSources()).sources).toMatchObject([{ id: 'app', fileCount: 2 }, { id: 'electron-main', fileCount: 1 }]);
+  });
+
   it('merges rotated logs by timestamp, keeps stack lines, redacts again, and cleans the 0600 temp file', async () => {
     const { logs, temporary } = await createDirectories();
     const registeredSecret = 'registered-secret-value';

@@ -480,11 +480,13 @@
     "receiptCopyFailed": "Copy failed, select it manually",
     "sources": {
       "server": "TX-5DR server",
+      "app": "Desktop Supervisor",
       "electron-main": "Desktop app",
       "client-tools": "Browser gateway"
     },
     "sourceDescriptions": {
       "server": "Best for operation, decoding, radio connection, and most runtime problems",
+      "app": "Startup, process lifecycle, updates, and desktop runtime diagnostics",
       "electron-main": "Best for startup, window, update, and desktop app problems",
       "client-tools": "Best for browser access and local proxy problems"
     },

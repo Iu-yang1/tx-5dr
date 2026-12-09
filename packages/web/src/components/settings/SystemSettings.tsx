@@ -263,6 +263,8 @@ function getCpuProfileRuntimeLabel(
   t: TFunction,
 ): string {
   switch (distribution) {
+    case 'app':
+      return t('system.cpuProfile.runtime.app', 'Desktop app');
     case 'electron':
       return t('system.cpuProfile.runtime.electron', 'Electron');
     case 'docker':
@@ -289,6 +291,7 @@ function getCpuProfileRecommendedAction(
     : 'system.cpuProfile.recommended.start';
 
   switch (distribution) {
+    case 'app':
     case 'electron':
       return t(`${keyBase}.electron`, fallback || 'Restart app');
     case 'docker':
@@ -1088,7 +1091,7 @@ export const SystemSettings = forwardRef<
           });
           backendUpdated = true;
 
-          const isElectronManaged = remoteAccessNetwork?.runtimeManagement === 'electron'
+          const isElectronManaged = ['app', 'electron'].includes(String(remoteAccessNetwork?.runtimeManagement))
             && Boolean(window.electronAPI?.remoteAccess);
           if (isElectronManaged && remoteAccessToSave.preset !== originalRemoteAccessSettings.preset) {
             await window.electronAPI!.remoteAccess!.applyPreset(remoteAccessToSave.preset);
@@ -1293,7 +1296,7 @@ export const SystemSettings = forwardRef<
           : cpuProfileStatus.recommendedStartAction,
       )
     : null;
-  const isCpuProfileElectronFlow = cpuProfileStatus?.distribution === 'electron' && Boolean(window.electronAPI?.app?.restart);
+  const isCpuProfileElectronFlow = ['app', 'electron'].includes(String(cpuProfileStatus?.distribution)) && Boolean(window.electronAPI?.app?.restart);
 
   // PSKReporter 配置更新辅助函数
   const updatePskrConfig = (updates: Partial<PSKReporterConfig>) => {

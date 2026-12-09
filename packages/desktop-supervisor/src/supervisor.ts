@@ -420,8 +420,9 @@ export class DesktopSupervisor {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error('Embedded server failed to start', { message });
+      await this.cleanupFailedEmbeddedStartup();
       this.setStartupError(
-        message.includes('EADDRINUSE') || message.includes('BackendPortExhausted') ? 'port_conflict' : 'server_timeout',
+        message.includes('child_start_failed') ? 'child_start_failed' : message.includes('EADDRINUSE') || message.includes('BackendPortExhausted') ? 'port_conflict' : 'server_timeout',
         message,
       );
       return;
@@ -434,7 +435,8 @@ export class DesktopSupervisor {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error('Web gateway failed to start', { message });
-      this.setStartupError('web_timeout', message);
+      await this.cleanupFailedEmbeddedStartup();
+      this.setStartupError(message.includes('child_start_failed') ? 'child_start_failed' : 'web_timeout', message);
       return;
     }
 
@@ -442,6 +444,7 @@ export class DesktopSupervisor {
     const webUrl = this.getWebUrl();
     const ok = await waitForUrl(webUrl, 15_000, 200);
     if (!ok) {
+      await this.cleanupFailedEmbeddedStartup();
       this.setStartupError('web_timeout', `Web gateway did not answer at ${webUrl}`);
       return;
     }
@@ -601,6 +604,7 @@ export class DesktopSupervisor {
       this.wireChildLogging('server', child);
 
       try {
+        await this.waitForChildSpawn(child);
         const ready = await awaitServerReadyWithCleanup({
           waitForServerReady: () => waitForServerReadyWithProbe({
             readyFile,
@@ -697,6 +701,7 @@ export class DesktopSupervisor {
     });
     this.webProcess = child;
     this.wireChildLogging('client-tools', child);
+    await this.waitForChildSpawn(child);
 
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
@@ -715,6 +720,27 @@ export class DesktopSupervisor {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     throw new Error('Timed out waiting for web gateway ready file');
+  }
+
+  private waitForChildSpawn(child: ChildProcess): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const onSpawn = () => { child.off('error', onError); resolve(); };
+      const onError = (error: Error) => { child.off('spawn', onSpawn); reject(new Error('child_start_failed: ' + error.message)); };
+      child.once('spawn', onSpawn);
+      child.once('error', onError);
+    });
+  }
+
+  private async cleanupFailedEmbeddedStartup(): Promise<void> {
+    if (this.webProcess) {
+      await this.killProcess(this.webProcess, 'client-tools', { softTimeoutMs: 1000, forceTimeoutMs: 400 });
+      this.webProcess = null;
+    }
+    if (this.serverProcess) {
+      await this.prepareEmbeddedServerShutdown('startup-failed').catch(() => false);
+      await this.killProcess(this.serverProcess, 'server', { softTimeoutMs: 5000, forceTimeoutMs: 1000 });
+      this.serverProcess = null;
+    }
   }
 
   private readWebGatewayReadyFile(expectedPid?: number): WebGatewayReadyState | null {

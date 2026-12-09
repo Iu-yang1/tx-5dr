@@ -480,11 +480,13 @@
     "receiptCopyFailed": "复制失败，请手动选择",
     "sources": {
       "server": "TX-5DR 服务端",
+      "app": "桌面运行管理器",
       "electron-main": "桌面应用",
       "client-tools": "浏览器网关"
     },
     "sourceDescriptions": {
       "server": "适合排查操作、解码、电台连接和大多数运行问题",
+      "app": "适合排查启动、进程生命周期、更新和桌面运行时问题",
       "electron-main": "适合排查启动、窗口、更新和桌面应用问题",
       "client-tools": "适合排查浏览器访问和本地代理问题"
     },

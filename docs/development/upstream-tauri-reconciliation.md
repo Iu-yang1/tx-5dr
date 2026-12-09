@@ -132,3 +132,11 @@ Every staged file was selected by matching the fork's mode and object ID against
 - Reconcile desktop bridge and supervisor; preserve HTTPS, authentication, PTT release, process lifecycle, memory recovery, and public tunnel functions.
 - Package native codecs, DeepCW assets and N1MM client tools for Windows, Linux and macOS. Validate real COM plus station tests.
 - Reconcile CI and distribution without touching the existing release channel. No publication from this staging branch.
+
+## 2026-12-10 additional reconciliation
+
+- MFSK fork candidate merge: `8ce588da3c77178eb0e599236870852bccd5fe6b` (0.17.0); pinned in native manifest and ABI guards. No promotion of the fork main branch.
+- Public FRP tunnel management migrated to Desktop Supervisor and authenticated Tauri bridge; app and legacy Electron diagnostics remain distinguishable.
+- Plugin #90 correlated results, localization and regression cases staged.
+- MFSK worker paths, real isolated IPC and actual installer payload extraction added; Windows x64, macOS x64/arm64, Linux x64/arm64 acceptance workflow is nonpublishing.
+- The original both-side list above is historical; not a current conflict count. Full semantic reconciliation, Yarn immutable install, Rust compilation, GUI/PTT release, physical radio/SerialLoom and installer verification remain unproven. No CI or release was triggered by these staging commits.

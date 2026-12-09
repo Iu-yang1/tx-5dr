@@ -15,7 +15,7 @@ interface ShortcutRegistrationStatus {
 interface ShortcutCommandPayload {
   actionId: ShortcutActionId;
   accelerator?: string;
-  source: 'electron';
+  source: 'electron' | 'app';
 }
 
 interface ShortcutRecordedPayload {
