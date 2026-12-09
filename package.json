@@ -23,10 +23,10 @@
     "make:mac:x64": "electron-builder --config electron-builder.config.cjs --mac --x64 --publish never",
     "make:win": "electron-builder --config electron-builder.config.cjs --win --x64 --publish never",
     "make:mac:unsigned": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config electron-builder.config.cjs --mac --arm64 --publish never",
-    "start": "yarn workspace @tx5dr/electron-main start",
+    "start": "yarn workspace @tx5dr/tauri-app dev",
     "build:package": "yarn build && yarn package",
     "build:make": "yarn build && yarn make",
-    "clean": "node scripts/clean-paths.mjs out packages/*/dist",
+    "clean": "node scripts/clean-paths.mjs out packages/*/dist packages/tauri-app/src-tauri/staged-resources",
     "dev:link-marketplace-plugins": "node scripts/link-marketplace-plugins.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:versions": "node scripts/check-version-consistency.mjs",
@@ -41,14 +41,19 @@
     "make:autoupdate": "electron-builder --config electron-builder.config.cjs --publish never",
     "make:linux": "electron-builder --config electron-builder.config.cjs --linux --publish never",
     "test:tci-controls-integration": "yarn workspace @tx5dr/server exec vitest run --root ../.. scripts/tests/tci-controls.integration.test.ts",
-    "test:station": "node scripts/station-test.mjs"
+    "test:station": "node scripts/station-test.mjs",
+    "dev:app": "node scripts/dev-runtime.js app",
+    "app": "yarn workspace @tx5dr/tauri-app dev",
+    "package:app": "node scripts/build-app-local-ci.mjs --skip-checks",
+    "package:app:ci": "node scripts/build-app-local-ci.mjs"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",
     "electron": "^45.3.2",
     "electron-builder": "26.18.1",
     "png-to-ico": "^2.1.8",
-    "turbo": "^2.11.11"
+    "turbo": "^2.11.11",
+    "esbuild": "^0.25.0"
   },
   "packageManager": "yarn@4.12.0",
   "optionalDependencies": {

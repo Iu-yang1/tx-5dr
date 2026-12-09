@@ -7,7 +7,7 @@ export interface BuildInfo {
   buildTimestamp: string;
 }
 
-// Electron Main is CommonJS; runtime require preserves the package export
+// Desktop Supervisor is CommonJS; runtime require preserves the package export
 // boundary without creating a second generated build identity.
 const canonicalBuildInfo = require('@tx5dr/server/build-info.json') as Omit<BuildInfo, 'tag'>;
 const hostBuildInfo = canonicalBuildInfo;

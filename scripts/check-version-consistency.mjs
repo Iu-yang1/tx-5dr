@@ -35,6 +35,8 @@ const hostPackages = [
   'packages/client-tools',
   'packages/electron-main',
   'packages/electron-preload',
+  'packages/desktop-supervisor',
+  'packages/tauri-app',
   'packages/server',
   'packages/shared-config',
   'packages/web',
@@ -43,6 +45,13 @@ for (const packagePath of hostPackages) {
   const manifest = await readPackage(packagePath);
   assertVersion(manifest.version, hostVersion, manifest.name);
 }
+
+const tauriConfig = JSON.parse(await fs.readFile(
+  path.join(projectRoot, 'packages/tauri-app/src-tauri/tauri.conf.json'), 'utf8',
+));
+assertVersion(tauriConfig.version, hostVersion, 'Tauri bundle base');
+const cargoManifest = await fs.readFile(path.join(projectRoot, 'packages/tauri-app/src-tauri/Cargo.toml'), 'utf8');
+assertVersion(cargoManifest.match(/^version = "([^"]+)"$/m)?.[1], hostVersion, 'Tauri Cargo base');
 
 const pluginApiPackage = await readPackage('packages/plugin-api');
 const pluginApiVersion = pluginApiPackage.version;
