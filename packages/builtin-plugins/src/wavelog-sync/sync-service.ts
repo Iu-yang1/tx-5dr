@@ -161,11 +161,6 @@ export class WavelogSyncService {
   private serial<T>(callsign: string, action: () => Promise<T>): Promise<T> {
     return this.gate.run(callsign, action, true);
   }
-  /** An unfinished session owns pending receipts that a config change would orphan. */
-  hasUnfinishedSession(callsign: string): boolean {
-    const runtime = this.runtimes.get(normalizeCallsign(callsign));
-    return !!runtime?.checkpoint.session && runtime.checkpoint.session.phase !== 'done';
-  }
   private async target(callsign: string, config: WaveLogPluginConfig): Promise<string> {
     const logbookId = await this.ctx.logbook.forCallsign(callsign).getLogBookId();
     if (!logbookId) throw new WavelogError('Local logbook is unavailable');
@@ -320,8 +315,17 @@ export class WavelogSyncService {
         return this.response(runtime);
       }
       if (runtime.leaseUntil > Date.now() && runtime.leaseOwner !== owner) throw new SyncBusyError('Another page is driving this sync');
+      const superseded = runtime.checkpoint.session;
+      if (superseded && superseded.phase !== 'done' && superseded.status.operation !== operation && operation === 'reconcile') {
+        // A session that keeps failing on the same step can never finish, and every other
+        // operation waits for it. Reconcile rescans the remote before uploading, so it can
+        // replace that session. Its unconfirmed batches stay unconfirmed for automatic uploads.
+        const uncertain = [...superseded.uncertain?.keys ?? [], ...(superseded.retryBatches ?? []).flatMap(batch => batch.keys)];
+        if (uncertain.length) runtime.checkpoint.autoUncertain = [...new Set([...(runtime.checkpoint.autoUncertain ?? []), ...uncertain])];
+        superseded.phase = 'done'; superseded.status.state = 'failed'; superseded.status.resumable = false;
+      }
       if (runtime.checkpoint.session?.phase !== 'done' && runtime.checkpoint.session) {
-        if (runtime.checkpoint.session.status.operation !== operation) throw new WavelogError('A different sync operation is paused. Continue that operation first.');
+        if (runtime.checkpoint.session.status.operation !== operation) throw new WavelogError('A different sync operation is paused. Continue it, or start Reconcile to replace it.');
         runtime.leaseOwner = owner; runtime.leaseUntil = Date.now() + LEASE; runtime.pauseRequested = false;
         const session = runtime.checkpoint.session;
         if (launchId) {

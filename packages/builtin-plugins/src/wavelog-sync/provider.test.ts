@@ -294,13 +294,39 @@ describe.each(['v1', 'v2'] as const)('Wavelog %s synchronization', version => {
     expect(automatic).toMatchObject({ uploaded: 0, skipped: 1, failed: 0 });
     expect(f.calls.filter(call => call.path.endsWith('/qso') && call.init?.body)).toHaveLength(posts);
   });
-  it('refuses a configuration change while a sync session is unfinished', async () => {
+  it('refuses a configuration change only while a sync is executing', async () => {
     const f = fixture('v2', [qso('a')]);
+    const config = { url: 'https://example.test', apiKey: 'wl2_test', apiVersion: 'v2' as const, stationId: '1', autoUploadQSO: true };
     const started = await f.provider.sync.begin('BG5DRB', 'upload', 'page');
+    expect(() => f.provider.setConfig('BG5DRB', config)).toThrow(/Finish the current sync/);
     await f.provider.sync.pause('BG5DRB', started.status.operationId, 'page');
-    expect(() => f.provider.setConfig('BG5DRB', {
-      url: 'https://example.test', apiKey: 'wl2_test', apiVersion: 'v2', stationId: '1', autoUploadQSO: true,
-    })).toThrow(/Finish the current sync/);
+    expect(() => f.provider.setConfig('BG5DRB', config)).not.toThrow();
+  });
+  it('lets a failed sync be escaped by correcting the station', async () => {
+    const f = fixture('v2', [qso('a')]);
+    // A wrong station fails the prepare step and leaves the session unfinished.
+    f.provider.setConfig('BG5DRB', { url: 'https://example.test', apiKey: 'wl2_test', apiVersion: 'v2', stationId: '999', autoUploadQSO: true });
+    let step = await f.provider.sync.begin('BG5DRB', 'upload', 'page');
+    step = await f.provider.sync.advance('BG5DRB', step.status.operationId, step.step, 'page');
+    expect(step.status.state).toBe('failed');
+    expect((await f.provider.getStatus('BG5DRB'))?.resumable).toBe(true);
+    f.provider.setConfig('BG5DRB', { url: 'https://example.test', apiKey: '', apiVersion: 'v2', stationId: '1', autoUploadQSO: true });
+    const status = await f.run();
+    expect(status.state).toBe('completed'); expect(status.uploaded).toBe(1);
+  });
+  it('lets Reconcile replace a session that keeps failing on the same step', async () => {
+    const f = fixture(version, [qso('a')]);
+    f.setPostHook(() => new Response(JSON.stringify({ error: { message: 'forbidden' } }), { status: 403 }));
+    const stuck = await f.run('upload');
+    expect(stuck.state).toBe('failed');
+    expect((await f.run('upload')).state).toBe('failed');
+    await expect(f.provider.sync.begin('BG5DRB', 'download', 'page-1')).rejects.toThrow(/different sync operation/i);
+    f.setPostHook(undefined);
+    const reconciled = await f.run('reconcile');
+    expect(reconciled.operation).toBe('reconcile');
+    expect(reconciled.state).toBe('completed');
+    expect(f.remote).toHaveLength(1);
+    expect((await f.provider.getStatus('BG5DRB'))?.resumable).toBe(false);
   });
   it('retries a rejected contact after the user edits its identity', async () => {
     const a = qso('a'); const b = { ...a, id: 'b', startTime: a.startTime + 15_000 };
@@ -400,9 +426,13 @@ describe('Wavelog launch receipts', () => {
     const f = fixture();
     const first = await f.provider.sync.begin('BG5DRB', 'download', 'page', 'first');
     await expect(f.provider.sync.begin('BG5DRB', 'download', 'other', 'second')).rejects.toThrow('Another page');
+    await expect(f.provider.sync.begin('BG5DRB', 'reconcile', 'other', 'second')).rejects.toThrow('Another page');
     await f.provider.sync.pause('BG5DRB', first.status.operationId, 'page');
     await expect(f.provider.sync.begin('BG5DRB', 'upload', 'page', 'third')).rejects.toThrow('different sync');
-    await expect(f.provider.sync.begin('BG5DRB', 'reconcile', 'page', 'fourth')).rejects.toThrow('different sync');
+    // Reconcile is the explicit way out of a paused or stuck session.
+    const reconcile = await f.provider.sync.begin('BG5DRB', 'reconcile', 'page', 'fourth');
+    expect(reconcile.status).toMatchObject({ operation: 'reconcile', resumable: true });
+    expect(reconcile.status.operationId).not.toBe(first.status.operationId);
   });
   it('keeps the last manual result when an automatic upload completes afterwards', async () => {
     const f = fixture(); const manual = await f.run(); const fresh = qso('new'); f.addLocal(fresh);
