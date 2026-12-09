@@ -89,6 +89,8 @@ jobs:
           "$TMP/frp_${VERSION}_linux_amd64/frpc" verify -c "$TX5DR_FRPC_TEST_CONFIG"
       - name: Verify locale parity
         run: yarn check:i18n
+      - name: Upstream backport frontend regressions
+        run: yarn workspace @tx5dr/web exec vitest run src/store/__tests__/radioStore.spectrumSession.test.ts src/components/radio/profile/__tests__/profileModalAccess.test.ts --maxWorkers=2
       - name: Focused Web tests
         run: |
           set -euo pipefail
@@ -151,6 +153,10 @@ jobs:
         run: yarn build
       - name: Simulated N1MM Windows entry adapter
         run: python3 -m unittest discover -s packages/client-tools/src -p 'test_n1mm*.py'
+      - name: Upstream backport service regressions
+        run: yarn workspace @tx5dr/server exec vitest run src/radio/connections/meter/profiles/__tests__/xiegu.test.ts src/radio/__tests__/TuneToneController.test.ts src/transmission/__tests__/PhysicalTxCoordinator.test.ts src/plugin/__tests__/LogbookSyncHost.test.ts --maxWorkers=2
+      - name: Upstream backport logbook plugin regressions
+        run: yarn workspace @tx5dr/builtin-plugins exec vitest run src/_shared/auto-upload-batches.test.ts src/wavelog-sync/provider.test.ts src/lotw-sync/provider.test.ts src/clublog-sync/provider.test.ts src/qrz-sync/provider.test.ts --maxWorkers=2
       - name: Focused Backend tests
         run: |
           set -euo pipefail

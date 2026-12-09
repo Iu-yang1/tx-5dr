@@ -137,18 +137,19 @@ export class TuneToneController {
     this.startedAt = null;
 
     if (shouldReleasePtt) {
+      let stopError: string | undefined;
       try {
         if (this.physicalLeaseId) {
           const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
           if (snapshot.leaseId === this.physicalLeaseId && snapshot.phase === 'unknown') {
             const result = await this.deps.physicalTxCoordinator.retryUnknownStop(`tune tone stop retry: ${_reason}`);
-            error = error ?? result?.error;
+            stopError = result?.error;
           } else {
             const result = await this.deps.physicalTxCoordinator.forceInterruptLease(
               this.physicalLeaseId,
               `tune tone stop: ${_reason}`,
             );
-            error = error ?? result?.error;
+            stopError = result?.error;
           }
         }
       } catch (pttError) {
@@ -160,7 +161,9 @@ export class TuneToneController {
       if (!releaseUncertain) {
         this.pttAsserted = false;
         this.physicalLeaseId = null;
+        error = error ?? stopError;
       } else {
+        if (stopError) logger.warn('Tune tone physical release remains unconfirmed', { error: stopError });
         error = error ?? 'PTT release unconfirmed';
       }
     }
