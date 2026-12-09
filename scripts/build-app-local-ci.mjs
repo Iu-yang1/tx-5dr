@@ -2,8 +2,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { execFileSync, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { findPackagedResources } from './find-packaged-resources.mjs';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAURI_DIR = path.join(PROJECT_ROOT, 'packages', 'tauri-app', 'src-tauri');
@@ -66,38 +68,21 @@ function verifyPackagedMacosRpaths(nodeModulesDir) {
   console.log(`Verified 0 duplicate LC_RPATH across ${binaries.length} macOS native binaries.`);
 }
 
-function locatePackagedResources(platform) {
+function locatePackagedResources(platform, extractionDir) {
   const bundleDir = path.join(TAURI_DIR, 'target', 'release', 'bundle');
   if (platform === 'darwin') {
     const appPath = path.join(bundleDir, 'macos', 'TX-5DR.app');
-    const resourcesDir = path.join(appPath, 'Contents', 'Resources');
-    if (!fs.existsSync(resourcesDir)) {
-      throw new Error(`Packaged macOS app resources not found at ${resourcesDir}`);
-    }
-    return { appPath, resourcesDir };
+    return { appPath, resourcesDir: findPackagedResources(path.join(appPath, 'Contents', 'Resources')) };
   }
-  if (platform === 'win32') {
-    const nsisDir = path.join(bundleDir, 'nsis');
-    const installers = fs.existsSync(nsisDir)
-      ? fs.readdirSync(nsisDir).filter((name) => name.endsWith('-setup.exe'))
-      : [];
-    const appPath = installers.length > 0
-      ? path.join(nsisDir, installers[0])
-      : path.join(TAURI_DIR, 'target', 'release', 'tx5dr-app.exe');
-    const resourcesDir = path.join(TAURI_DIR, 'staged-resources');
-    if (!fs.existsSync(resourcesDir)) {
-      throw new Error(`Packaged Windows app resources not found at ${resourcesDir}`);
-    }
-    return { appPath, resourcesDir };
-  }
-  if (platform === 'linux') {
-    const resourcesDir = path.join(TAURI_DIR, 'staged-resources');
-    if (!fs.existsSync(resourcesDir)) {
-      throw new Error(`Packaged Linux app resources not found at ${resourcesDir}`);
-    }
-    return { appPath: bundleDir, resourcesDir };
-  }
-  throw new Error(`Local CI locator not implemented for platform ${platform}`);
+  const installerDir = path.join(bundleDir, platform === 'win32' ? 'nsis' : 'deb');
+  const suffix = platform === 'win32' ? '-setup.exe' : '.deb';
+  const installers = fs.readdirSync(installerDir).filter(name => name.endsWith(suffix));
+  if (installers.length !== 1) throw new Error('Expected exactly one installer in ' + installerDir + ': ' + installers.join(', '));
+  const appPath = path.join(installerDir, installers[0]);
+  if (platform === 'win32') run('7z', ['x', '-y', '-o' + extractionDir, appPath]);
+  else if (platform === 'linux') run('dpkg-deb', ['-x', appPath, extractionDir]);
+  else throw new Error('Unsupported installer platform: ' + platform);
+  return { appPath, resourcesDir: findPackagedResources(extractionDir) };
 }
 
 async function smokePackagedSupervisor(resourcesDir, nodeBin) {
@@ -181,6 +166,7 @@ async function main() {
     snapshots.set(rel, fs.readFileSync(path.join(PROJECT_ROOT, rel), 'utf8'));
   }
 
+  const extractionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tx5dr-installer-'));
   try {
     if (!skipChecks) {
       run('yarn', ['check:versions']);
@@ -205,10 +191,12 @@ async function main() {
     run(process.execPath, prepArgs, { env: { ...process.env, TZ: 'UTC' } });
 
     run(process.execPath, ['scripts/build-mfsk-native.mjs']);
-    run('yarn', ['build'], { env: { ...process.env, NODE_ENV: 'production' } });
+    run('yarn', ['build', '--filter=!@tx5dr/electron-main', '--filter=!@tx5dr/electron-preload'], { env: { ...process.env, NODE_ENV: 'production' } });
     run(process.execPath, ['scripts/verify-app-build-identity.mjs', '--distribution', 'app']);
     run(process.execPath, ['scripts/prepare-app-resources.mjs', '--platform', platform, '--arch', arch]);
 
+    // Prevent stale installers from satisfying acceptance after an incremental build.
+    fs.rmSync(path.join(TAURI_DIR, 'target', 'release', 'bundle'), { recursive: true, force: true });
     const tauriBuildArgs = [
       'workspace',
       '@tx5dr/tauri-app',
@@ -228,7 +216,7 @@ async function main() {
     }
     run('yarn', tauriBuildArgs, { env: { ...process.env, NODE_ENV: 'production' } });
 
-    const { appPath, resourcesDir } = locatePackagedResources(platform);
+    const { appPath, resourcesDir } = locatePackagedResources(platform, extractionDir);
     const appRoot = path.join(resourcesDir, 'app');
     const nodeExe = platform === 'win32' ? 'node.exe' : 'node';
     const nodeBin = path.join(resourcesDir, 'bin', triplet, nodeExe);
@@ -266,6 +254,7 @@ async function main() {
     console.log(`\nLocal CI build and verification SUCCEEDED!`);
     console.log(`Packaged app: ${appPath}`);
   } finally {
+    fs.rmSync(extractionDir, { recursive: true, force: true });
     if (!keepMetadata) {
       for (const [rel, content] of snapshots.entries()) {
         fs.writeFileSync(path.join(PROJECT_ROOT, rel), content, 'utf8');

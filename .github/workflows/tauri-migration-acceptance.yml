@@ -1,0 +1,143 @@
+name: Tauri migration acceptance (no publishing)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/tauri-app/**'
+      - 'packages/desktop-supervisor/**'
+      - 'packages/mfsk-native/**'
+      - 'scripts/build-app-local-ci.mjs'
+      - '.github/workflows/tauri-migration-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, platform: win32, arch: x64 }
+          - { os: macos-15, platform: darwin, arch: arm64 }
+          - { os: macos-15-intel, platform: darwin, arch: x64 }
+          - { os: ubuntu-24.04, platform: linux, arch: x64 }
+          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-node-yarn
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libpulse-dev libopus-dev portaudio19-dev libudev-dev libusb-1.0-0-dev libfuse2t64 file squashfs-tools build-essential python3-dev pkg-config xz-utils rpm cpio
+      - name: Assert native runner architecture
+        shell: bash
+        run: node -e 'if(process.platform!==process.argv[1]||process.arch!==process.argv[2])throw Error("Wrong runner architecture")' "${{ matrix.platform }}" "${{ matrix.arch }}"
+      - name: Install pinned workspace dependencies
+        shell: bash
+        run: yarn install --immutable --inline-builds
+        env:
+          YARN_HTTP_TIMEOUT: '300000'
+          YARN_NODE_LINKER: node-modules
+      - name: Packaging unit tests
+        run: node --test scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/app-packaging-audit.test.mjs
+      - name: Prepare portable Node runtime and MSVC CRT
+        shell: bash
+        run: |
+          set -euo pipefail
+          NODE_VERSION="$(tr -d '[:space:]' < .nvmrc)"
+          PLATFORM="${{ matrix.platform }}"
+          ARCH="${{ matrix.arch }}"
+          TRIPLET="${PLATFORM}-${ARCH}"
+          mkdir -p "resources/bin/${TRIPLET}" resources/licenses
+
+          if [ "${PLATFORM}" = "darwin" ] || [ "${PLATFORM}" = "linux" ]; then
+            PKG="node-v${NODE_VERSION}-${PLATFORM}-${ARCH}.tar.xz"
+            curl -fsSL -o "${PKG}" "https://nodejs.org/dist/v${NODE_VERSION}/${PKG}"
+            curl -fsSL -o SHASUMS256.txt "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt"
+            node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const p=process.argv[1];const row=fs.readFileSync("SHASUMS256.txt","utf8").split(/\\r?\\n/).find(l=>l.split(/\\s+/).at(-1)===p);if(!row||crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")!==row.split(/\\s+/)[0])throw Error("Node archive checksum mismatch")' "${PKG}"
+            rm -f SHASUMS256.txt
+            tar -xJf "${PKG}"
+            SRC_DIR="node-v${NODE_VERSION}-${PLATFORM}-${ARCH}"
+            install -m 0755 "${SRC_DIR}/bin/node" "resources/bin/${TRIPLET}/node"
+            if [ "${PLATFORM}" = "darwin" ]; then
+              strip -x "resources/bin/${TRIPLET}/node" || true
+            else
+              strip "resources/bin/${TRIPLET}/node" || true
+            fi
+            cp -f "${SRC_DIR}/LICENSE" resources/licenses/nodejs-LICENSE
+            rm -rf "${PKG}" "${SRC_DIR}"
+          else
+            PKG="node-v${NODE_VERSION}-win-${ARCH}.zip"
+            curl -fsSL -o "${PKG}" "https://nodejs.org/dist/v${NODE_VERSION}/${PKG}"
+            curl -fsSL -o SHASUMS256.txt "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt"
+            node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const p=process.argv[1];const row=fs.readFileSync("SHASUMS256.txt","utf8").split(/\\r?\\n/).find(l=>l.split(/\\s+/).at(-1)===p);if(!row||crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")!==row.split(/\\s+/)[0])throw Error("Node archive checksum mismatch")' "${PKG}"
+            rm -f SHASUMS256.txt
+            7z x -y "${PKG}"
+            SRC_DIR="node-v${NODE_VERSION}-win-${ARCH}"
+            cp -f "${SRC_DIR}/node.exe" "resources/bin/${TRIPLET}/node.exe"
+            cp -f "${SRC_DIR}/LICENSE" resources/licenses/nodejs-LICENSE
+
+            # Bundle MSVC 143 CRT DLLs app-locally so portable and installed builds work on clean Windows systems.
+            case "${ARCH}" in
+              x64) REDIST_ARCH="x64" ;;
+              arm64) REDIST_ARCH="arm64" ;;
+              *)
+                echo "Unsupported Windows VC runtime arch: ${ARCH}" >&2
+                exit 1
+                ;;
+            esac
+
+            mapfile -t VC_REDIST_DIRS < <(
+              find \
+                "/c/Program Files/Microsoft Visual Studio/2022" \
+                "/c/Program Files (x86)/Microsoft Visual Studio/2022" \
+                -type d \
+                -path "*/VC/Redist/MSVC/*/${REDIST_ARCH}/Microsoft.VC143.CRT" \
+                2>/dev/null | sort -V
+            )
+            if [ "${#VC_REDIST_DIRS[@]}" -eq 0 ]; then
+              echo "Unable to find Visual C++ Redistributable CRT directory for ${REDIST_ARCH}." >&2
+              exit 1
+            fi
+            VC_REDIST_DIR="${VC_REDIST_DIRS[$((${#VC_REDIST_DIRS[@]} - 1))]}"
+            echo "Using VC runtime directory: ${VC_REDIST_DIR}"
+
+            for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll msvcp140_1.dll msvcp140_atomic_wait.dll; do
+              src="${VC_REDIST_DIR}/${dll}"
+              if [ ! -f "${src}" ]; then
+                echo "Required VC runtime DLL not found: ${src}" >&2
+                exit 1
+              fi
+              cp -f "${src}" "resources/bin/${TRIPLET}/${dll}"
+            done
+            rm -rf "${PKG}" "${SRC_DIR}"
+          fi
+          ls -la "resources/bin/${TRIPLET}"
+
+      - name: Build and inspect the actual candidate installer
+        run: node scripts/build-app-local-ci.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
+      - name: Supervisor and WebSocket regression
+        shell: bash
+        run: |
+          yarn workspace @tx5dr/desktop-supervisor test
+          yarn workspace @tx5dr/web exec vitest run src/services/radioService.spectrum.test.ts src/utils/pluginLocales.action.test.ts
+      - name: Preserve candidate artifacts (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-candidate-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            packages/tauri-app/src-tauri/target/release/bundle/nsis/*-setup.exe
+            packages/tauri-app/src-tauri/target/release/bundle/deb/*.deb
+            packages/tauri-app/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7
