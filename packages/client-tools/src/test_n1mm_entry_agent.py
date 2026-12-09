@@ -32,6 +32,53 @@ class Button:
         self.invocations += 1
 
 
+class FakeWindow:
+    def __init__(self, title, pid, handle, edit_ids):
+        self.title = title
+        self.pid = pid
+        self.handle = handle
+        self.controls = []
+        for auto_id in edit_ids:
+            control = Edit()
+            control.element_info = SimpleNamespace(automation_id=auto_id, control_type="Edit")
+            self.controls.append(control)
+
+    def window_text(self):
+        return self.title
+
+    def process_id(self):
+        return self.pid
+
+    def descendants(self):
+        return self.controls
+
+
+class EntryDiscoveryTests(unittest.TestCase):
+    def test_selects_entry_by_executable_and_fields_without_title(self):
+        entry = FakeWindow("CQWW Entry - BG5JSU", 7, 100, ["call-id", "zone-id"])
+        other = FakeWindow("N1MM Bandmap", 7, 101, ["filter"])
+        impostor = FakeWindow("CQWW Entry", 9, 102, ["call-id", "zone-id"])
+        name = lambda pid: "N1MMLogger.net.exe" if pid == 7 else "other.exe"
+        self.assertIs(AGENT.select_entry_window([other, impostor, entry], None,
+                      "N1MMLogger.net.exe", name, "call-id", "zone-id"), entry)
+
+    def test_ambiguous_fields_require_explicit_title(self):
+        a = FakeWindow("Radio 1", 7, 100, ["call-id", "zone-id"])
+        b = FakeWindow("Radio 2", 7, 101, ["call-id", "zone-id"])
+        name = lambda _: "N1MMLogger.net.exe"
+        with self.assertRaisesRegex(RuntimeError, "Exactly one"):
+            AGENT.select_entry_window([a, b], None, "N1MMLogger.net.exe",
+                                      name, "call-id", "zone-id")
+        self.assertIs(AGENT.select_entry_window([a, b], "Radio 2",
+                      "N1MMLogger.net.exe", name, "call-id", "zone-id"), b)
+
+    def test_duplicate_field_id_is_not_a_match(self):
+        a = FakeWindow("Radio 1", 7, 100, ["call-id", "call-id", "zone-id"])
+        with self.assertRaisesRegex(RuntimeError, "Exactly one"):
+            AGENT.select_entry_window([a], None, "N1MMLogger.net.exe",
+                                      lambda _: "N1MMLogger.net.exe", "call-id", "zone-id")
+
+
 class EntryAgentTests(unittest.TestCase):
     def setUp(self):
         self.executor = AGENT.EntryExecutor()

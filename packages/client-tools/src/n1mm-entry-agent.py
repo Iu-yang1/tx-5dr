@@ -98,22 +98,45 @@ class NativeKeyAction:
         keyboard.send_keys(self.keys, pause=0.01)
 
 
-def find_window(title, exe):
-    from pywinauto import Desktop
-    import psutil
+def window_identity(window):
+    return (window.process_id(), int(window.handle))
 
+
+def select_entry_window(windows, title, exe, process_name, call_id=None, zone_id=None):
+    """Resolve an Entry window by verified executable plus exact field IDs.
+
+    A title is optional when the two known field AutomationIds are supplied.
+    Unrelated N1MM windows and ambiguous matches are never selected by order.
+    """
     matches = []
-    for window in Desktop(backend="uia").windows():
+    for window in windows:
         if title and window.window_text() != title:
             continue
         try:
-            if psutil.Process(window.process_id()).name().lower() == exe.lower():
-                matches.append(window)
-        except psutil.Error:
+            if process_name(window.process_id()).casefold() != exe.casefold():
+                continue
+            if call_id and zone_id:
+                resolve_controls(window, call_id, zone_id, {})
+            matches.append(window)
+        except (RuntimeError, OSError):
             continue
     if len(matches) != 1:
-        raise RuntimeError("Exactly one matching N1MM Entry Window required")
+        raise RuntimeError("Exactly one matching N1MM Entry Window required; use --inspect or specify --title")
     return matches[0]
+
+
+def find_window(title, exe, call_id=None, zone_id=None):
+    from pywinauto import Desktop
+    import psutil
+
+    def process_name(pid):
+        try:
+            return psutil.Process(pid).name()
+        except psutil.Error as exc:
+            raise RuntimeError("Process exited during discovery") from exc
+
+    return select_entry_window(Desktop(backend="uia").windows(), title, exe,
+                               process_name, call_id, zone_id)
 
 
 def resolve_controls(window, call_id, zone_id, action_ids):
@@ -142,7 +165,7 @@ def resolve_controls(window, call_id, zone_id, action_ids):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--api", help="TX-5DR API base, including /api")
-    ap.add_argument("--title", required=True, help="Exact N1MM Entry Window title")
+    ap.add_argument("--title", help="Optional exact N1MM Entry Window title; otherwise discover using field AutomationIds")
     ap.add_argument("--call-id")
     ap.add_argument("--zone-id")
     ap.add_argument("--exe", default="N1MMLogger.net.exe")
@@ -152,14 +175,28 @@ def main():
     ap.add_argument("--no-auth", action="store_true", help="Only for a server with authentication disabled")
     args = ap.parse_args()
     if args.inspect:
-        window = find_window(args.title, args.exe)
-        for control in window.descendants():
-            info = control.element_info
-            if info.control_type in ("Edit", "Button", "RadioButton"):
-                print(info.control_type, repr(info.name), repr(info.automation_id))
+        from pywinauto import Desktop
+        import psutil
+
+        for window in Desktop(backend="uia").windows():
+            try:
+                if psutil.Process(window.process_id()).name().casefold() != args.exe.casefold():
+                    continue
+                if args.title and window.window_text() != args.title:
+                    continue
+                print("Window:", repr(window.window_text()), "PID:", window.process_id(),
+                      "Handle:", int(window.handle))
+                for control in window.descendants():
+                    info = control.element_info
+                    if info.control_type in ("Edit", "Button", "RadioButton"):
+                        print(" ", info.control_type, repr(info.name), repr(info.automation_id))
+            except (psutil.Error, RuntimeError, OSError):
+                continue
         return
     if not (args.api and args.call_id and args.zone_id):
-        ap.error("--api, --call-id and --zone-id are required")
+        ap.error("--api, --call-id and --zone-id are required; use --inspect to discover actual field IDs")
+    if args.call_id == args.zone_id:
+        ap.error("Call and zone AutomationIds must be different")
     token = os.environ.get("TX5DR_N1MM_TOKEN", "")
     if not token and not args.no_auth:
         ap.error("Set TX5DR_N1MM_TOKEN to an authorized operator session token")
@@ -173,17 +210,17 @@ def main():
         ap.error("Invalid action mapping")
 
     def controls():
-        window = find_window(args.title, args.exe)
+        window = find_window(args.title, args.exe, args.call_id, args.zone_id)
         call_control, zone_control, buttons = resolve_controls(window, args.call_id, args.zone_id, action_ids)
         if args.native_keys:
             buttons.update({name: NativeKeyAction(window, keys) for name, keys in NATIVE_KEYS.items()})
-        return call_control, zone_control, buttons
+        return window_identity(window), call_control, zone_control, buttons
 
     executor = EntryExecutor()
     acknowledged = None
     while True:
         try:
-            call_control, zone_control, buttons = controls()
+            identity, call_control, zone_control, buttons = controls()
             state = request(args.api, token, {
                 "fields": read_fields(call_control, zone_control),
                 "actions": list(buttons),
@@ -192,8 +229,12 @@ def main():
             acknowledged = None
             pending = state.get("pending")
             if pending and pending["expiresAt"] > time.time() * 1000:
-                call_control, zone_control, buttons = controls()
-                acknowledged = executor.apply(pending, call_control, zone_control, buttons)
+                current_identity, call_control, zone_control, buttons = controls()
+                if current_identity != identity:
+                    acknowledged = {"appliedRevision": pending["revision"],
+                                    "error": "N1MM Entry window changed during command"}
+                else:
+                    acknowledged = executor.apply(pending, call_control, zone_control, buttons)
             time.sleep(0.15)
         except KeyboardInterrupt:
             return
