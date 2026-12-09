@@ -379,3 +379,23 @@ describe('pluginSettings utils', () => {
     });
   });
 });
+
+describe('row control settings', () => {
+  const descriptor = {
+    type: 'object[]' as const, scope: 'operator' as const, label: 'Targets', default: [],
+    itemFields: [
+      { key: 'name', type: 'string' as const, label: 'Name' },
+      { key: 'method', type: 'radio' as const, label: 'Method', default: 'POST', options: [{label: 'POST', value: 'POST'}] },
+      { key: 'events', type: 'multiselect' as const, label: 'Events', default: ['b', 'a'], options: [{label: 'A', value: 'a'}, {label: 'B', value: 'b'}] },
+      { key: 'headers', type: 'string[]' as const, label: 'Headers' },
+      { key: 'test', type: 'action' as const, label: 'Test' },
+    ],
+  };
+  it('normalizes arrays without treating transient actions as persisted settings', () => {
+    const plugin: PluginStatus = { ...mockPlugin, settings: { targets: descriptor } };
+    const targets = [{ id: '1', name: 'Primary', headers: 'X: a,b\nY: c', events: ['b', 'a', 'b'], test: true }];
+    const expected = [{ id: '1', name: 'Primary', method: 'POST', headers: ['X: a,b', 'Y: c'], events: ['a', 'b'] }];
+    expect(normalizePluginSettingsForSave(plugin, { targets }, 'operator')).toEqual({ targets: expected });
+    expect(arePluginSettingValuesEqual(descriptor, targets, expected)).toBe(true);
+  });
+});

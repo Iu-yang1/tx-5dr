@@ -128,12 +128,25 @@ export type PluginSettingOption = z.infer<typeof PluginSettingOptionSchema>;
  */
 export const PluginObjectArrayFieldSchema = z.object({
   key: z.string(),
-  type: z.enum(['string', 'number', 'boolean']).optional().default('string'),
+  type: z.enum(['string', 'number', 'boolean', 'string[]', 'radio', 'multiselect', 'action']).optional().default('string'),
   label: z.string(),
   description: z.string().optional(),
   placeholder: z.string().optional(),
   required: z.boolean().optional(),
   default: z.unknown().optional(),
+  options: z.array(PluginSettingOptionSchema).optional(),
+  actionId: z.string().min(1).optional(),
+  fullWidth: z.boolean().optional(),
+}).superRefine((field, ctx) => {
+  if (['__proto__', 'constructor', 'prototype'].includes(field.key)) {
+    ctx.addIssue({ code: 'custom', path: ['key'], message: 'Reserved field key' });
+  }
+  if ((field.type === 'radio' || field.type === 'multiselect') && !field.options?.length) {
+    ctx.addIssue({ code: 'custom', path: ['options'], message: 'Selection fields require options' });
+  }
+  if (field.options && new Set(field.options.map(option => option.value)).size !== field.options.length) {
+    ctx.addIssue({ code: 'custom', path: ['options'], message: 'Field option values must be unique' });
+  }
 });
 export type PluginObjectArrayField = z.infer<typeof PluginObjectArrayFieldSchema>;
 

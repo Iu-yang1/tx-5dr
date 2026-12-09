@@ -14,6 +14,7 @@ import {
 
 interface PluginOperatorSettingsFormProps {
   plugin: PluginStatus;
+  operatorId?: string;
   settings: Record<string, unknown>;
   originalSettings: Record<string, unknown>;
   onChange: (key: string, value: unknown) => void;
@@ -48,6 +49,7 @@ export function canConfigurePluginForOperator(plugin: PluginStatus, operatorId: 
 
 export const PluginOperatorSettingsForm: React.FC<PluginOperatorSettingsFormProps> = ({
   plugin,
+  operatorId,
   settings,
   originalSettings,
   onChange,
@@ -172,6 +174,7 @@ export const PluginOperatorSettingsForm: React.FC<PluginOperatorSettingsFormProp
             value={currentSettings[key] ?? descriptor.default}
             onChange={(val) => onChange(key, val)}
             pluginName={plugin.name}
+            operatorId={operatorId}
             settings={currentSettings}
           />
         ))}

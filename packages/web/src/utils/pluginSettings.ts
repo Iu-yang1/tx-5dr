@@ -66,6 +66,9 @@ function normalizeKeyedStringArraysValue(
 }
 
 function normalizeObjectFieldValue(field: PluginObjectArrayField, value: unknown): unknown {
+  if (field.type === 'action') return undefined;
+  if (field.type === 'string[]') return normalizeWatchedCallsignWatchListValue(value);
+  if (field.type === 'multiselect') return [...new Set(normalizeStringArrayValue(value))].sort();
   if (field.type === 'boolean') {
     return value === true;
   }
@@ -78,8 +81,11 @@ function normalizeObjectFieldValue(field: PluginObjectArrayField, value: unknown
 }
 
 function isDefaultObjectFieldValue(field: PluginObjectArrayField, value: unknown): boolean {
-  const defaultValue = field.default ?? (field.type === 'boolean' ? false : field.type === 'number' ? undefined : '');
-  return Object.is(value, defaultValue);
+  const fallback = field.type === 'boolean' ? false : field.type === 'number' ? undefined : field.type === 'string[]' || field.type === 'multiselect' ? [] : '';
+  const defaultValue = normalizeObjectFieldValue(field, field.default ?? fallback);
+  return Array.isArray(value) || Array.isArray(defaultValue)
+    ? JSON.stringify(value) === JSON.stringify(defaultValue)
+    : Object.is(value, defaultValue);
 }
 
 function normalizeObjectValue(
@@ -97,7 +103,7 @@ function normalizeObjectValue(
   }
 
   for (const field of fields) {
-    const fieldValue = normalizeObjectFieldValue(field, source[field.key]);
+    const fieldValue = normalizeObjectFieldValue(field, source[field.key] ?? field.default);
     if (fieldValue !== undefined) {
       normalized[field.key] = fieldValue;
       if (!isDefaultObjectFieldValue(field, fieldValue)) {
@@ -203,7 +209,7 @@ function normalizeByPluginSetting(
   descriptor: PluginSettingDescriptor,
   value: unknown,
 ): unknown {
-  if (!['string[]', 'keyedStringArrays', 'keyedObjectArrays', 'keyedObjects'].includes(descriptor.type)) {
+  if (!['string[]', 'object[]', 'keyedStringArrays', 'keyedObjectArrays', 'keyedObjects'].includes(descriptor.type)) {
     return value;
   }
 
@@ -213,6 +219,8 @@ function normalizeByPluginSetting(
       descriptor.options?.length ? normalizeStringArrayValue : normalizeWatchedCallsignWatchListValue,
     );
   }
+
+  if (descriptor.type === 'object[]') return normalizeObjectArrayValue(value, descriptor.itemFields ?? []);
 
   if (descriptor.type === 'keyedObjectArrays') {
     return normalizeKeyedObjectArraysValue(value, descriptor.itemFields ?? []);
@@ -250,7 +258,7 @@ export function arePluginSettingValuesEqual(
   pluginName?: string,
   fieldKey?: string,
 ): boolean {
-  if (['string[]', 'keyedStringArrays', 'keyedObjectArrays', 'keyedObjects'].includes(descriptor.type)) {
+  if (['string[]', 'object[]', 'keyedStringArrays', 'keyedObjectArrays', 'keyedObjects'].includes(descriptor.type)) {
     const normalizedLeft = normalizeByPluginSetting(pluginName, fieldKey, descriptor, left);
     const normalizedRight = normalizeByPluginSetting(pluginName, fieldKey, descriptor, right);
     return JSON.stringify(normalizedLeft) === JSON.stringify(normalizedRight);
