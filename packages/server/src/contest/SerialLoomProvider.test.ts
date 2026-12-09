@@ -62,6 +62,34 @@ describe('Windows SerialLoom provider',()=>{
     expect(invoke).toHaveBeenCalledWith({command:'createHub',request:{name:'TX-5DR N1MM CAT',kind:'bridge',master:{kind:'newVirtual',name:'COM22'},members:[{kind:'tcpClient',address:'127.0.0.1:4533'}],autostart:false,start:true}});
     expect(invoke).toHaveBeenCalledWith(expect.objectContaining({request:expect.objectContaining({master:{kind:'newVirtual',name:'COM20'},members:[{kind:'tcpClient',address:'127.0.0.1:4534'}]})}));
   });
+  it('serializes concurrent starts so a channel has only one bridge',async()=>{
+    const hubs:unknown[]=[];
+    const invoke=vi.fn(async(request:Record<string,unknown>)=>{
+      if(request.command==='listHubs')return [...hubs];
+      const spec=request.request as {name:string;master:{name:string};members:{kind:string;address:string}[]};
+      hubs.push({spec:{id:spec.name,name:spec.name,kind:'bridge',master:{spec:{kind:'virtual',port:spec.master.name},created:true},members:[{spec:spec.members[0],created:false}]},status:{running:true,endpoints:[]}});
+      return {};
+    });
+    const provider=new SerialLoomProvider(invoke,'win32');
+    const config=N1MMInterfaceConfigSchema.parse({cat:{enabled:true}});
+    const action={channel:'cat',action:'start'} as const;
+    const [first,second]=await Promise.all([provider.apply(action,config),provider.apply(action,config)]);
+    expect(first.connections).toHaveLength(1);
+    expect(second.connections).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([request])=>request.command==='createHub')).toHaveLength(1);
+  });
+  it('continues processing after a rejected mutation',async()=>{
+    const invoke=vi.fn(async(request:Record<string,unknown>)=>{
+      if(request.command==='listHubs')return [];
+      throw new Error('provider unavailable');
+    });
+    const provider=new SerialLoomProvider(invoke,'win32');
+    const config=N1MMInterfaceConfigSchema.parse({cat:{enabled:true}});
+    const first=provider.apply({channel:'cat',action:'start'},config);
+    const second=provider.apply({channel:'cat',action:'remove'},config);
+    await expect(first).rejects.toThrow('provider unavailable');
+    await expect(second).resolves.toMatchObject({available:true,connections:[]});
+  });
   it('reports a different COM number assigned by the provider instead of accepting the requested number',async()=>{
     const invoke=vi.fn(async(request:Record<string,unknown>)=>{
       if(request.command==='createHub')return {};

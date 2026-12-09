@@ -31,6 +31,9 @@ function owned(hub:Hub,channel:Channel){
   return hub.spec.name===name(channel)&&hub.spec.kind==='bridge'&&hub.spec.master.created&&hub.spec.master.spec.kind==='virtual'&&hub.spec.members.length===1&&hub.spec.members[0].spec.kind==='tcpClient';
 }
 export class SerialLoomProvider{
+  // The COM database and hub names are shared across CAT and WinKey.
+  // Serialize mutations, including discovery and postcondition checks.
+  private mutationTail:Promise<unknown>=Promise.resolve();
   constructor(private readonly invoke:Invoke=invokeCli,private readonly platform=process.platform){}
   private async hubs(){return z.array(hubSchema).parse(await this.invoke({command:'listHubs'}));}
   async status():Promise<N1MMVirtualSerialStatus>{
@@ -44,7 +47,12 @@ export class SerialLoomProvider{
       return {supported:true,available:true,connections};
     }catch(error){return {supported:true,available:false,connections:[],error:String(error)};}
   }
-  async apply(action:N1MMVirtualSerialAction,config:N1MMInterfaceConfig):Promise<N1MMVirtualSerialStatus>{
+  apply(action:N1MMVirtualSerialAction,config:N1MMInterfaceConfig):Promise<N1MMVirtualSerialStatus>{
+    const result=this.mutationTail.then(()=>this.applySerial(action,config));
+    this.mutationTail=result.catch(()=>undefined);
+    return result;
+  }
+  private async applySerial(action:N1MMVirtualSerialAction,config:N1MMInterfaceConfig):Promise<N1MMVirtualSerialStatus>{
     if(this.platform!=='win32')throw new Error('Virtual COM provider requires Windows');
     const channel=action.channel;
     const matches=(await this.hubs()).filter(h=>h.spec.name===name(channel));
