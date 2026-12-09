@@ -1776,12 +1776,12 @@ export class PluginManager {
     return this.orchestrator.readCurrentTransmissions(operatorId);
   }
 
-  handlePluginUserAction(
+  async handlePluginUserAction(
     pluginName: string,
     actionId: string,
     operatorId?: string,
     payload?: unknown,
-  ): void {
+  ): Promise<unknown> {
     const instance = this.resolvePluginActionTarget(pluginName, operatorId);
     if (!instance?.enabled) {
       throw new Error(`Plugin action target not available: plugin=${pluginName}${operatorId ? `, operator=${operatorId}` : ''}`);
@@ -1791,7 +1791,7 @@ export class PluginManager {
       throw new Error(`Plugin action is paused for operator: plugin=${pluginName}${pausedOperatorId ? `, operator=${pausedOperatorId}` : ''}`);
     }
 
-    void this.dispatcher.dispatchInstance(
+    return this.dispatcher.dispatchInstance(
       instance,
       'onUserAction',
       (hook, guardedCtx) => hook(

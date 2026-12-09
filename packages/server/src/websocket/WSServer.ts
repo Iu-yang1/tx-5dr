@@ -32,6 +32,8 @@ import type { ProcessMonitor } from '../services/ProcessMonitor.js';
 import { RadioError, RadioErrorCode } from '../utils/errors/RadioError.js';
 import { OpenWebRXStationManager } from '../openwebrx/OpenWebRXStationManager.js';
 import { AuthManager } from '../auth/AuthManager.js';
+import { snapshotPluginData } from '../plugin/plugin-data-boundary.js';
+import { PluginUserActionPayloadSchema } from '@tx5dr/contracts';
 import { buildAbility, emptyAbility, canWithData, type AppAbility } from '../auth/ability.js';
 import { ConfigManager } from '../config/config-manager.js';
 import { createLogger } from '../utils/logger.js';
@@ -1610,17 +1612,33 @@ export class WSServer extends WSMessageHandler {
     }
   }
 
-  private async handlePluginUserAction(data: any, connectionId: string): Promise<void> {
+  private async handlePluginUserAction(data: unknown, connectionId: string): Promise<void> {
+    const parsed = PluginUserActionPayloadSchema.safeParse(data);
+    if (!parsed.success) {
+      this.handleCommandError(new Error('Invalid plugin user action'), 'pluginUserAction');
+      return;
+    }
+    const { pluginName, actionId, operatorId, requestId, payload } = parsed.data;
+    const reply = (result: unknown) => {
+      // Existing fire-and-forget callers need no result message.
+      if (!requestId) return;
+      let safeResult: unknown = null;
+      try {
+        const detached = snapshotPluginData(result ?? null, 'json') ?? null;
+        if (Buffer.byteLength(JSON.stringify(detached), 'utf8') <= 64 * 1024) safeResult = detached;
+      } catch { /* plugin data boundary rejected the value */ }
+      this.sendToConnection(connectionId, WSMessageType.PLUGIN_USER_ACTION_RESULT, {
+        pluginName, actionId, operatorId, requestId, result: safeResult,
+      });
+    };
     try {
-      const { pluginName, actionId, operatorId, payload } = data ?? {};
       this.logOperatorCommand('pluginUserAction', connectionId, { operatorId, pluginName, actionId });
-      this.digitalRadioEngine.pluginManager.handlePluginUserAction(
-        pluginName,
-        actionId,
-        operatorId,
-        payload,
+      const result = await this.digitalRadioEngine.pluginManager.handlePluginUserAction(
+        pluginName, actionId, operatorId, payload,
       );
+      reply(result);
     } catch (error) {
+      reply(null);
       this.handleCommandError(error, 'pluginUserAction');
     }
   }

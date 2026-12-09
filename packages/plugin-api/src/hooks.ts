@@ -303,7 +303,7 @@ export interface PluginHooks<Permissions extends readonly PluginPermission[] = r
   /**
    * Broadcast when the user clicks one of the plugin's declared quick actions.
    */
-  onUserAction?(actionId: string, payload: unknown, ctx: PluginContextFor<Permissions>): void | Promise<void>;
+  onUserAction?(actionId: string, payload: unknown, ctx: PluginContextFor<Permissions>): unknown | Promise<unknown>;
 
   /**
    * Broadcast after one or more persisted plugin settings have changed.

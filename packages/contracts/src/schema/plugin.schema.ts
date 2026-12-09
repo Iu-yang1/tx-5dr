@@ -1038,6 +1038,7 @@ export const PluginUserActionPayloadSchema = z.object({
   pluginName: z.string(),
   actionId: z.string(),
   operatorId: z.string().optional(),
+  requestId: z.string().min(1).max(128).optional(),
   payload: z.unknown().optional(),
 });
 export type PluginUserActionPayload = z.infer<typeof PluginUserActionPayloadSchema>;
