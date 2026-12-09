@@ -140,3 +140,22 @@ Every staged file was selected by matching the fork's mode and object ID against
 - Plugin #90 correlated results, localization and regression cases staged.
 - MFSK worker paths, real isolated IPC and actual installer payload extraction added; Windows x64, macOS x64/arm64, Linux x64/arm64 acceptance workflow is nonpublishing.
 - The original both-side list above is historical; not a current conflict count. Full semantic reconciliation, Yarn immutable install, Rust compilation, GUI/PTT release, physical radio/SerialLoom and installer verification remain unproven. No CI or release was triggered by these staging commits.
+
+
+## 2026-12-10 — business/runtime reconciliation
+
+Baseline: PR #81 head `47fbf89a443cccf6a77ad377e98a9ddbfb92fd53`, upstream `ab13a1758311f7c80ae39fb176d4b9781bcb17f2`, common ancestor `1567446b103b69ae34f9bae7cc7a6faeeaf802b6`.
+
+Recursive, non-truncated Git tree comparison at `63fbf285596435f7e670096e38a6ea1fa1ed3e24`: 98 paths changed differently on both sides; 78 have a different integration blob, 5 match upstream, 15 still match the PR #81 baseline. This is a blob-level classification, not proof of semantic correctness.
+
+Retained baseline paths and disposition:
+
+- Legacy rollback shell and release pipeline: `.github/workflows/electron-release.yml`, `.github/workflows/release.yml`, `electron-builder.config.cjs`, `scripts/electron-package-hooks.cjs`, `packages/electron-main/package.json`, `packages/electron-main/src/__tests__/nativeRuntime.test.ts`, `packages/electron-main/src/main.ts`, `packages/electron-main/src/nativeRuntime.ts`, `packages/electron-main/src/utils/logger.ts`, `packages/electron-preload/package.json`, `packages/electron-preload/src/preload.ts`. The candidate workflow uses Tauri; the legacy release pipeline has not been promoted or removed.
+- Fork release/version policy: `packages/builtin-plugins/package.json`, `packages/shared-config/package.json`, `packages/server/src/generated/buildInfo.json` (generated during candidate build).
+- Wavelog regression: `packages/web/tests/plugins/WavelogSyncPage.test.tsx`, baseline already retains the upstream test expectation and fork coverage.
+
+Business source reconciliation includes clock calibration, native MFSK, operator state, transmit receipts, radio-native tune, explicit uncertain PTT release handling, plugin/QSO state, WebSocket schemas, localization, live map and desktop layout. Memory-pressure IPC, focused WebView PTT capture, failed-child cleanup and explicit tray recovery have been migrated. Tray recovery reuses the healthy radio server; it is not equivalent to native WebView process-crash detection on all platforms. Per-renderer memory and automatic platform-specific renderer recovery remain unverified/unimplemented.
+
+The release-manifest producer supports `--desktop-runtime tauri` for a future Tauri publishing pipeline; unsigned candidates do not advertise an automatic update. The legacy Electron default remains unchanged. Do not use legacy release automation to publish Tauri artifacts.
+
+The five-platform candidate workflow downloads checksum-verified portable Node, builds native MFSK 0.17.0 and desktop bundles, inspects real installer resources, runs isolated packaged runtime smoke and regression tests, and uploads candidate artifacts only. Workflow code is staged, not executed. No complete Yarn install, Rust build, actual GUI, physical PTT/COM or five-platform package result is claimed. No CI run was started. Upstream ancestry is not yet recorded as a true merge commit; do not promote main or publish until the remaining recovery and acceptance gaps have been addressed.

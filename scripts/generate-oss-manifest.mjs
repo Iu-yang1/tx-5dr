@@ -13,7 +13,7 @@ const AUTO_UPDATE_TARGETS = new Map([
 
 const TAURI_AUTO_UPDATE_TARGETS = new Map([
   ['windows:exe', { target: 'tauri-windows', installerFamily: 'nsis' }],
-  ['macos:tar.gz', { target: 'tauri-macos', installerFamily: 'tar.gz' }],
+  ['macos:tar.gz', { target: 'tauri-macos', installerFamily: 'mac-tar' }],
   ['linux:AppImage', { target: 'tauri-linux', installerFamily: 'appimage' }],
 ]);
 

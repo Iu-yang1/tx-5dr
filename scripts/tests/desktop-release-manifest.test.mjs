@@ -33,6 +33,7 @@ test('Tauri signature and unsigned candidate assets do not advertise Electron up
   const windows = assets.find(a => a.platform === 'windows');
   assert.equal(mac.package_type, 'tar.gz');
   assert.equal(mac.tauri_update.signature, 'signature');
+  assert.equal(mac.tauri_update.installerFamily, 'mac-tar');
   assert.equal(mac.auto_update, undefined);
   assert.equal(windows.tauri_update, undefined);
   assert.equal(windows.auto_update, undefined);
