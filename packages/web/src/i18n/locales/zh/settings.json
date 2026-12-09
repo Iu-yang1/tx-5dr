@@ -609,6 +609,8 @@
     "pauseUpdateFailed": "更新通联机制暂停状态失败。"
   },
   "plugins": {
+    "actionSucceeded": "操作已完成",
+    "actionFailed": "操作失败或未返回结果",
     "tabTitle": "插件",
     "title": "插件管理",
     "description": "管理已安装的插件，并浏览插件市场。",

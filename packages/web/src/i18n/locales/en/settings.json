@@ -609,6 +609,8 @@
     "pauseUpdateFailed": "Failed to update the QSO workflow pause state."
   },
   "plugins": {
+    "actionSucceeded": "Action completed",
+    "actionFailed": "Action failed or returned no result",
     "tabTitle": "Plugins",
     "title": "Plugin Management",
     "description": "Manage installed plugins and browse the plugin marketplace.",

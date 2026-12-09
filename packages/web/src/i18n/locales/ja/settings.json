@@ -609,6 +609,8 @@
     "pauseUpdateFailed": "交信方式の一時停止状態を更新できませんでした。"
   },
   "plugins": {
+    "actionSucceeded": "操作が完了しました",
+    "actionFailed": "操作に失敗したか、結果が返されませんでした",
     "tabTitle": "プラグイン",
     "title": "プラグイン管理",
     "description": "インストールされているプラグインを管理し、プラグイン マーケットプレイスを参照します。",

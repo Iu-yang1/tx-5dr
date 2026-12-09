@@ -2,7 +2,7 @@ import React from 'react';
 import { Button, Switch, Input, Select, SelectItem, Textarea } from '@heroui/react';
 import type { PluginSettingDescriptor } from '@tx5dr/contracts';
 import i18n from '../../i18n/index';
-import { resolvePluginLabel } from '../../utils/pluginLocales';
+import { formatPluginActionFeedback, resolvePluginLabel } from '../../utils/pluginLocales';
 import { createClientId } from '../../utils/clientId';
 import { getOrCreateRadioService } from '../../services/radioService';
 import {
@@ -266,6 +266,7 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     const currentValue = row[field.key] ?? getObjectFieldDefault(field);
     if (field.type === 'action') {
       return <PluginRowAction
+        key={`${pluginName}:${operatorId ?? ''}:${field.actionId ?? field.key}:${rowIdentity}`}
         label={fieldLabel}
         description={fieldDescription}
         pluginName={pluginName}
@@ -697,15 +698,7 @@ function PluginRowAction({ label, description, pluginName, actionId, operatorId,
     setFeedback(undefined);
     try {
       const result = await getOrCreateRadioService().invokePluginUserAction(pluginName, actionId, operatorId);
-      const record = result && typeof result === 'object' ? result as Record<string, unknown> : undefined;
-      const ok = record?.ok === true;
-      const fallback = i18n.t(ok ? 'settings:plugins.actionSucceeded' : 'settings:plugins.actionFailed', {
-        defaultValue: ok ? 'Action completed' : 'Action failed or returned no result',
-      });
-      const message = typeof record?.messageKey === 'string'
-        ? resolvePluginLabel(record.messageKey, pluginName)
-        : fallback;
-      setFeedback({ message, ok });
+      setFeedback(formatPluginActionFeedback(result, pluginName));
     } catch {
       setFeedback({ message: i18n.t('settings:plugins.actionFailed', { defaultValue: 'Action failed' }), ok: false });
     } finally {

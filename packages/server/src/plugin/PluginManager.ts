@@ -1776,7 +1776,7 @@ export class PluginManager {
     return this.orchestrator.readCurrentTransmissions(operatorId);
   }
 
-  async handlePluginUserAction(
+  handlePluginUserAction(
     pluginName: string,
     actionId: string,
     operatorId?: string,
