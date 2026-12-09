@@ -141,12 +141,14 @@ export class TuneToneController {
         if (this.physicalLeaseId) {
           const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
           if (snapshot.leaseId === this.physicalLeaseId && snapshot.phase === 'unknown') {
-            await this.deps.physicalTxCoordinator.retryUnknownStop(`tune tone stop retry: ${_reason}`);
+            const result = await this.deps.physicalTxCoordinator.retryUnknownStop(`tune tone stop retry: ${_reason}`);
+            error = error ?? result?.error;
           } else {
-            await this.deps.physicalTxCoordinator.forceInterruptLease(
+            const result = await this.deps.physicalTxCoordinator.forceInterruptLease(
               this.physicalLeaseId,
               `tune tone stop: ${_reason}`,
             );
+            error = error ?? result?.error;
           }
         }
       } catch (pttError) {
