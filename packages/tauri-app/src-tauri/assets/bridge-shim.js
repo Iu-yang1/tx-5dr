@@ -221,6 +221,10 @@
     };
   }
 
+  if (has('appInfo')) {
+    api.memory = { getPressure: () => invoke('bridge_memory_get_pressure') };
+  }
+
   if (has('appInfo') || has('appLifecycle')) {
     api.app = {
       ...(has('appInfo')
@@ -337,6 +341,43 @@
         cancelledListeners.add(cb);
         return () => cancelledListeners.delete(cb);
       },
+    };
+  }
+
+  // Voice PTT is a focused-station toggle, as in the old Electron input hook.
+  // Capture before React's normal DOM handler so one physical key produces one toggle.
+  if (has('shortcuts') && window.top === window) {
+    const presets = new Set(['Backquote', 'Space', 'Home', ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1))]);
+    const listeners = new Set();
+    let preset = null, pressed = false;
+    function dispatchVoicePtt(event) {
+      if (!preset || recordingActionId || !event.isTrusted || event.code !== preset) return;
+      if ((event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) && !(event.type === 'keyup' && pressed)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type === 'keydown') {
+        if (event.repeat || pressed) return;
+        pressed = true;
+      } else {
+        pressed = false;
+      }
+      const payload = { type: event.type, code: event.code, key: event.key, repeat: event.repeat,
+        altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey,
+        location: event.location, source: 'tauri-webview' };
+      listeners.forEach(cb => cb(payload));
+    }
+    function resetPress() { pressed = false; }
+    window.addEventListener('keydown', dispatchVoicePtt, true);
+    window.addEventListener('keyup', dispatchVoicePtt, true);
+    window.addEventListener('blur', resetPress);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) resetPress(); });
+    api.voicePttShortcut = {
+      setConfig: async config => {
+        if (config?.enabled && !presets.has(config.preset)) throw new Error('invalid_voice_ptt_shortcut');
+        preset = config?.enabled ? config.preset : null;
+        pressed = false;
+      },
+      onCommand: cb => { listeners.add(cb); return () => listeners.delete(cb); },
     };
   }
 

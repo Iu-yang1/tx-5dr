@@ -85,6 +85,10 @@ describe('ControlServer', () => {
       expect(health.status).toBe(200);
       const healthBody = await health.json() as { ok: boolean };
       expect(healthBody.ok).toBe(true);
+      expect((await fetch(`http://127.0.0.1:${server.port}/memory/pressure`)).status).toBe(401);
+      const pressure = await fetch(`http://127.0.0.1:${server.port}/memory/pressure`, { headers });
+      expect(pressure.status).toBe(200);
+      expect(await pressure.json()).toMatchObject({ level: expect.stringMatching(/^(normal|warning|critical)$/), totalMiB: expect.any(Number), freeMiB: expect.any(Number), constrainedDevice: expect.any(Boolean) });
 
       const putCfg = await fetch(`http://127.0.0.1:${server.port}/config/closeBehavior`, {
         method: 'PUT',

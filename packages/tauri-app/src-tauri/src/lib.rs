@@ -82,6 +82,7 @@ pub fn run() {
             commands::bridge_fs_save_file,
             commands::bridge_app_get_version,
             commands::bridge_app_get_build_info,
+            commands::bridge_memory_get_pressure,
             commands::bridge_app_quit,
             commands::bridge_app_restart,
             commands::bridge_config_get,

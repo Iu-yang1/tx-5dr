@@ -42,7 +42,7 @@ interface VoicePttShortcutCommandPayload {
   metaKey: boolean;
   shiftKey: boolean;
   location: number;
-  source: 'electron-before-input';
+  source: 'electron-before-input' | 'tauri-webview';
 }
 
 export interface DesktopUpdateRecentCommit {
@@ -163,6 +163,7 @@ interface StartupErrorAction {
 interface ElectronAPI {
   getApiBase?(): string;
   isEmbedded?(): boolean;
+  memory?: { getPressure(): Promise<{ level: 'normal' | 'warning' | 'critical'; totalMiB: number; freeMiB: number; constrainedDevice: boolean }> };
   /** Absent when the page runs in a shell that predates the bridge contract. */
   bridge?: DesktopBridgeInfo;
   fs?: {

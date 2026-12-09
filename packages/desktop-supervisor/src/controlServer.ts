@@ -118,6 +118,11 @@ export async function startControlServer(
       return;
     }
 
+    if (method === 'GET' && pathname === '/memory/pressure') {
+      sendJson(res, 200, supervisor.getMemoryPressure());
+      return;
+    }
+
     if (method === 'GET' && pathname === '/health') {
       sendJson(res, 200, {
         ok: true,

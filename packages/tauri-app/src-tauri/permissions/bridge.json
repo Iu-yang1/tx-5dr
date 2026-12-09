@@ -18,6 +18,7 @@
           "bridge_fs_save_file",
           "bridge_app_get_version",
           "bridge_app_get_build_info",
+          "bridge_memory_get_pressure",
           "bridge_app_quit",
           "bridge_app_restart",
           "bridge_config_get",

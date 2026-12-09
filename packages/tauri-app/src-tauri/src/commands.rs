@@ -263,6 +263,12 @@ pub async fn bridge_app_get_version(
 }
 
 #[tauri::command]
+pub async fn bridge_memory_get_pressure(state: State<'_, AppState>, window: WebviewWindow) -> Result<Value, String> {
+    require_authorized(&state, &window, Capability::AppInfo)?;
+    state.supervisor.get_json("/memory/pressure").await
+}
+
+#[tauri::command]
 pub async fn bridge_app_get_build_info(
     state: State<'_, AppState>,
     window: WebviewWindow,

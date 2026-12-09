@@ -52,6 +52,7 @@ import {
 import { isPrepareShutdownSuccess } from './prepareShutdown.js';
 import { RemoteGatewaySupervisor, RemoteGatewayStartError } from './remoteGatewayProcess.js';
 import { registerSensitiveLogValue } from './sensitiveLog.js';
+import { classifyPhysicalMemoryPressure, MemorySnapshotHistory } from './memoryPressure.js';
 import { PublicTunnelManager, type PublicTunnelUpdate } from './publicTunnel.js';
 import { awaitServerReadyWithCleanup } from './serverStartupCleanup.js';
 import { DesktopSettingsStore, type DesktopSettings } from './settingsStore.js';
@@ -170,6 +171,9 @@ export class DesktopSupervisor {
   private embeddedStatus: 'idle' | 'starting' | 'ready' | 'failed' = 'idle';
   private embeddedStartPromise: Promise<void> | null = null;
   private shuttingDown = false;
+  private readonly memoryHistory = new MemorySnapshotHistory();
+  private readonly memoryTimer: NodeJS.Timeout;
+  private embeddedRecovery: Promise<void> | null = null;
 
   private readonly internalShutdownToken = crypto.randomBytes(32).toString('hex');
   private readonly browserLoginAuth: BrowserLoginAuthService;
@@ -184,6 +188,8 @@ export class DesktopSupervisor {
     this.settingsStore = new DesktopSettingsStore(getAppConfigDir());
     this.publicTunnel = new PublicTunnelManager(getAppConfigDir());
     this.startupLogs = new StartupLogHub(getAppLogsDir());
+    this.memoryTimer = setInterval(() => this.recordMemory('periodic'), 60_000);
+    this.memoryTimer.unref();
 
     this.browserLoginAuth = new BrowserLoginAuthService({
       requestJson: (reqPath, reqOptions) => this.requestBackendJson(reqPath, reqOptions),
@@ -223,6 +229,20 @@ export class DesktopSupervisor {
         // ignore
       }
     }
+  }
+
+  getMemoryPressure() {
+    return classifyPhysicalMemoryPressure(os.totalmem(), os.freemem());
+  }
+
+  private recordMemory(reason: string): void {
+    const system = this.getMemoryPressure();
+    const rss = Math.round(process.memoryUsage().rss / 1024);
+    // The supervisor can measure its own RSS, not WebView private memory.
+    this.memoryHistory.record({ at: Date.now(), reason, system, processes: [
+      { pid: process.pid, type: 'supervisor', privateKiB: 0, workingSetKiB: rss },
+    ] });
+    if (system.level !== 'normal') logger.warn('Desktop system memory pressure', { reason, ...system, supervisorRssKiB: rss });
   }
 
   getBuildInfo(): BuildInfo {
@@ -360,6 +380,8 @@ export class DesktopSupervisor {
   }
 
   async ensureEmbeddedStarted(): Promise<EmbeddedRuntimeInfo> {
+    if (this.embeddedRecovery) await this.embeddedRecovery;
+    if (this.shuttingDown) throw new Error('desktop_shutting_down');
     if (this.embeddedStatus === 'ready') {
       return this.getEmbeddedInfo();
     }
@@ -771,6 +793,17 @@ export class DesktopSupervisor {
     child.on('exit', (code, signal) => {
       if (!this.intentionalShutdowns.has(child) && !this.shuttingDown) {
         logger.warn(`Child process exited unexpectedly`, { name, code, signal, recentStderr: output.recentStderr() });
+        if (this.embeddedStatus === 'ready' && (child === this.serverProcess || child === this.webProcess)) {
+          this.recordMemory('child-crash');
+          this.embeddedStartPromise = null;
+          this.setStartupError('child_crash', `${name}: code=${code}, signal=${signal}\n${output.recentStderr().join('\n')}`);
+          // A dead backend must not leave an apparently ready gateway/tunnel.
+          // No automatic backend re-keying: the station manager offers explicit retry.
+          const cleanup = this.stopPublicTunnel().catch(error => logger.warn('FRP cleanup failed', { message: String(error) }))
+            .then(() => this.cleanupFailedEmbeddedStartup());
+          this.embeddedRecovery = cleanup.finally(() => { this.embeddedRecovery = null; });
+          void this.embeddedRecovery.catch(error => logger.error('Embedded recovery cleanup failed', error));
+        }
       }
     });
     child.on('error', (error) => {
@@ -927,6 +960,8 @@ export class DesktopSupervisor {
   async shutdown(): Promise<void> {
     if (this.shuttingDown) return;
     this.shuttingDown = true;
+    clearInterval(this.memoryTimer);
+    await this.embeddedRecovery?.catch(() => undefined);
     this.stopDiscovery();
     this.startupLogs.dispose();
     await this.stopAllChildren();
