@@ -14,6 +14,7 @@ const METADATA_FILES = [
   'packages/tauri-app/package.json',
   'packages/tauri-app/src-tauri/tauri.conf.json',
   'packages/tauri-app/src-tauri/Cargo.toml',
+  'packages/tauri-app/src-tauri/Cargo.lock',
   'packages/server/src/generated/buildInfo.json',
 ];
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
-import { stageForkRuntime, verifyForkRuntimeFiles } from './tauri-fork-runtime.mjs';
+import { productionCodecIsolation, stageForkRuntime, verifyForkRuntimeFiles, verifyNoComparisonCodec } from './tauri-fork-runtime.mjs';
 import {
   DEV_ONLY_OPTIONAL_EXTERNALS,
   auditPackagedApp,
@@ -218,6 +218,7 @@ async function resolveRuntimeExternals(platform, arch) {
   const nameToDirs = new Map();
 
   function visit(pkgName, fromDir) {
+    if (pkgName === 'wsjtx-lib') throw new Error('Comparison-only wsjtx-lib must not be a runtime dependency');
     if (pkgName.startsWith('@tx5dr/')) return null;
     if (isForeignNapiPlatformPackage(pkgName, platform, arch)) return null;
     const dir = resolvePackageDir(pkgName, fromDir);
@@ -365,6 +366,7 @@ async function bundleRuntimeWorkspaces(appRoot, externalNpmNames) {
     platform: 'node',
     target: 'node20',
     metafile: true,
+    plugins: [productionCodecIsolation()],
     logLevel: 'warning',
     logOverride: { 'package.json': 'silent' },
   };
@@ -681,7 +683,6 @@ function findPrebuildsDirs(rootDir) {
 
 function cleanPlatformPrebuilds(nm, platform, arch) {
   console.log(`Cleaning foreign platform prebuilds for ${platform}-${arch}...`);
-  const wsjtxPrebuilds = path.join(nm, 'wsjtx-lib', 'prebuilds');
   const onnxPrebuilds = path.join(nm, 'onnxruntime-node', 'bin', 'napi-v6');
 
   for (const prefix of ['rasterwave-node-', 'rubato-fft-node-']) {
@@ -723,11 +724,6 @@ function cleanPlatformPrebuilds(nm, platform, arch) {
         }
       }
     }
-  }
-
-  if (platform === 'linux') {
-    const keepWsjtxArch = arch === 'arm64' ? 'linux-arm64' : 'linux-x64';
-    rmrf(path.join(wsjtxPrebuilds, keepWsjtxArch, 'libstdc++.so.6'));
   }
 
   const onnxKeepArch = arch === 'arm64' ? 'arm64' : 'x64';
@@ -777,32 +773,6 @@ function assertPackagedImageRadioRuntime(nm, platform, arch) {
     throw new Error(`Missing packaged rasterwave native binding: ${rasterwaveKeep}`);
   }
   console.log(`Image Radio runtime verified: pngjs, rasterwave-node, ${rasterwaveKeep}`);
-}
-
-function patchMacosWsjtxInstallNames(appRoot, arch) {
-  const prebuiltDir = path.join(appRoot, 'node_modules', 'wsjtx-lib', 'prebuilds', `darwin-${arch}`);
-  if (!fs.existsSync(prebuiltDir)) return;
-  console.log(`Patching macOS wsjtx-lib dylib install names in ${prebuiltDir}...`);
-  const homebrewPrefix = fs.existsSync('/opt/homebrew') ? '/opt/homebrew' : '/usr/local';
-  const runQuiet = (cmd) => {
-    try { execSync(cmd, { cwd: prebuiltDir, stdio: 'pipe' }); } catch { /* ignore */ }
-  };
-  runQuiet('install_name_tool -id @loader_path/libfftw3f.3.dylib libfftw3f.3.dylib');
-  runQuiet('install_name_tool -id @loader_path/libfftw3f_threads.3.dylib libfftw3f_threads.3.dylib');
-  runQuiet('install_name_tool -id @loader_path/libgfortran.5.dylib libgfortran.5.dylib');
-  if (fs.existsSync(path.join(prebuiltDir, 'libquadmath.0.dylib'))) {
-    runQuiet('install_name_tool -id @loader_path/libquadmath.0.dylib libquadmath.0.dylib');
-  }
-  if (fs.existsSync(path.join(prebuiltDir, 'libgcc_s.1.1.dylib'))) {
-    runQuiet('install_name_tool -id @loader_path/libgcc_s.1.1.dylib libgcc_s.1.1.dylib');
-  }
-  runQuiet(`install_name_tool -change ${homebrewPrefix}/opt/fftw/lib/libfftw3f.3.dylib @loader_path/libfftw3f.3.dylib wsjtx_lib_nodejs.node`);
-  runQuiet(`install_name_tool -change ${homebrewPrefix}/opt/fftw/lib/libfftw3f_threads.3.dylib @loader_path/libfftw3f_threads.3.dylib wsjtx_lib_nodejs.node`);
-  runQuiet(`install_name_tool -change ${homebrewPrefix}/opt/gcc@14/lib/gcc/14/libgfortran.5.dylib @loader_path/libgfortran.5.dylib wsjtx_lib_nodejs.node`);
-  runQuiet(`install_name_tool -change ${homebrewPrefix}/opt/gcc@14/lib/gcc/14/libquadmath.0.dylib @loader_path/libquadmath.0.dylib wsjtx_lib_nodejs.node`);
-  runQuiet(`install_name_tool -change ${homebrewPrefix}/opt/fftw/lib/libfftw3f.3.dylib @loader_path/libfftw3f.3.dylib libfftw3f_threads.3.dylib`);
-  runQuiet('install_name_tool -change @rpath/libquadmath.0.dylib @loader_path/libquadmath.0.dylib libgfortran.5.dylib');
-  runQuiet('install_name_tool -change @rpath/libgcc_s.1.1.dylib @loader_path/libgcc_s.1.1.dylib libgfortran.5.dylib');
 }
 
 function fixMacosRuntimeRpaths(appRoot) {
@@ -900,10 +870,10 @@ async function main() {
   copyAllowlistedNodeModules(appRoot, externalsInfo, platform, arch);
   stageForkRuntime(PROJECT_ROOT, appRoot);
   verifyForkRuntimeFiles(appRoot);
+  verifyNoComparisonCodec(appRoot);
   stageExtraResources(STAGE_ROOT, platform, arch);
 
   if (platform === 'darwin') {
-    patchMacosWsjtxInstallNames(appRoot, arch);
     fixMacosRuntimeRpaths(appRoot);
     signMacosStagedBinaries(appRoot, STAGE_ROOT, arch);
   }
