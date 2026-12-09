@@ -1045,8 +1045,11 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     const preparation = await this.prepareUpload(config, pendingQsos, callsign);
     const blockingIssues = preparation.issues.filter((i) => i.severity === 'error');
     const nonSkippableBlockingIssue = blockingIssues.find((issue) => !isSkippableUploadIssue(issue));
-    const canSkipBlocked = options?.skipBlockedQsos
-      && preparation.batches.length > 0
+    const automatic = options?.trigger === 'auto';
+    // An automatic upload never lets one blocked QSO hold back the others: it sends
+    // what it can and reports each blocked QSO as a permanent per-record failure.
+    const canSkipBlocked = (options?.skipBlockedQsos || automatic)
+      && (preparation.batches.length > 0 || automatic)
       && !nonSkippableBlockingIssue;
     if (blockingIssues.length > 0 && !canSkipBlocked) {
       return {
@@ -1092,6 +1095,16 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     let updateFailed = 0;
     const acceptedQsoDates = new Map<string, number>();
     const failures: SyncFailure[] = [];
+    const automaticBlocked = automatic && canSkipBlocked ? preparation.blockedCount : 0;
+    if (automaticBlocked > 0) {
+      failures.push(...blockingIssues.map((issue) => this.createFailure(issue.code, issue.message, {
+        operation: 'preflight',
+        qsoId: issue.qsoId,
+        qsoCallsign: issue.qsoCallsign,
+        detail: issue.detail,
+        retryable: false,
+      })));
+    }
     const uploadBatches = this.splitPreparedBatches(preparation.batches);
     this.emitUploadProgress(options, {
       stage: 'prepared',
@@ -1246,7 +1259,7 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     }
 
     const uploaded = Math.max(0, acceptedQsoDates.size - updateFailed);
-    const failed = rejected + updateFailed;
+    const failed = rejected + updateFailed + automaticBlocked;
 
     this.ctx.log.info('LoTW upload finished', {
       callsign,
@@ -1269,7 +1282,7 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     return {
       submitted,
       uploaded,
-      skipped: preparation.blockedCount,
+      skipped: preparation.blockedCount - automaticBlocked,
       failed,
       failures: failures.length > 0 ? failures : undefined,
     };
