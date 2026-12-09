@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { resolveMfskWorkerEntry } from './mfsk-worker-path.js';
 import { EventEmitter } from 'eventemitter3';
 import { RingBuffer } from '../audio/ringBuffer.js';
 import { resampleAudioProfessional } from '../utils/audioUtils.js';
@@ -218,7 +218,7 @@ export class MfskLiveRxService extends EventEmitter<MfskLiveEvents> {
     // Independent long-period buffer: a 300 s Q65 slot cannot fit the
     // application's standard 60 s FT8 ring. Keep 1 s timing slack.
     this.ring=definition.slotMs===null?null:new RingBuffer(12000,definition.slotMs+1000,this.now);
-    const url=fileURLToPath(new URL('./mfsk-live-worker.js',import.meta.url));
+    const url=resolveMfskWorkerEntry('live');
     let child:ChildProcess;
     try{
       child=this.spawnWorker(url);

@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { resolveMfskWorkerEntry } from './mfsk-worker-path.js';
 import { setTimeout as waitMs } from 'node:timers/promises';
 import {
   type DigitalCodecMode, type Q65Submode,
@@ -226,7 +226,7 @@ export class MfskNativeTxService {
 /** Child-process encoder: does not execute Rust DSP on the Fastify thread. */
 export function encodeMfskInChild(request:MfskTxRequest,signal?:AbortSignal):Promise<MfskTxWaveform> {
   return new Promise((resolve,reject)=>{
-    const entry=fileURLToPath(new URL('./mfsk-tx-worker.js',import.meta.url));
+    const entry=resolveMfskWorkerEntry('tx');
     const child=fork(entry,[],{
       execArgv:[],serialization:'advanced',stdio:['ignore','ignore','pipe','ipc'],
     });

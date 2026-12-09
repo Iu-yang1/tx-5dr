@@ -384,6 +384,10 @@ export async function auditPackagedApp(appRoot, options = {}) {
   const workerNamePattern = /['"]\.?\/?([a-z0-9-]+-worker-entry\.js)['"]/g;
   const serverJsFiles = walkFiles(serverDist, (_, name) => name.endsWith('.js'));
   const referencedWorkers = new Set();
+  // The native worker path is generated from a discriminated kind, not a literal.
+  if (fs.existsSync(path.join(appRoot, 'packages', 'mfsk-native', 'mfsk-native.node'))) {
+    for (const name of ['mfsk-live-worker.js', 'mfsk-sim-worker.js', 'mfsk-tx-worker.js']) referencedWorkers.add(name);
+  }
   for (const file of serverJsFiles) {
     const src = fs.readFileSync(file, 'utf8');
     let m;

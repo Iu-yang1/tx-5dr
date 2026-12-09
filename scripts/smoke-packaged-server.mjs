@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
+import { verifyPackagedMfskWorkers } from './smoke-mfsk-workers.mjs';
 import { verifyPackagedMfsk } from './tauri-fork-runtime.mjs';
 import { once } from 'node:events';
 import crypto from 'node:crypto';
@@ -396,6 +397,7 @@ try {
 
     // Verify all forked server workers load cleanly in isolation
     await smokeServerWorkers(root, node, { ...process.env, ...runtimeEnv, NODE_PATH: path.join(root, 'node_modules') });
+    await verifyPackagedMfskWorkers(root, node, { ...process.env, ...runtimeEnv, NODE_PATH: path.join(root, 'node_modules') });
 
     // Verify client-tools and desktop-supervisor from the isolated temp copy
     await smokeClientTools(root, node);

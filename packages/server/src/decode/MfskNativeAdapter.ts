@@ -20,6 +20,8 @@ export const MFSK_NATIVE_MODULE_PATH = resolveMfskNativeModulePath(
   import.meta.url, process.env.TX5DR_MFSK_NATIVE_PATH,
 );
 
+export const MFSK_EXPECTED_CODEC_VERSION = 'mfsk-core/0.17.0; tx5dr-fork/8ce588da3c77; tx5dr-napi/0.1.0';
+
 export interface MfskNativeRow {
   text: string;
   frequencyHz: number;
@@ -107,7 +109,7 @@ export function validateNativeModule(module: unknown): MfskNativeLoadResult {
       return { ready: false, reason: 'missing required protocol families in native build' };
     }
     const version = native.codecVersion();
-    if (!version.startsWith('mfsk-core/0.17.0;')) {
+    if (version !== MFSK_EXPECTED_CODEC_VERSION) {
       return { ready: false, reason: `unexpected native codec version ${version}` };
     }
     return { ready: true, module: native, version, nativeModes: [...nativeModes] };
