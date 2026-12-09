@@ -6,6 +6,7 @@ import { HamlibTransport, assertHamlibHostAvailable, trackHamlibHostRetirement, 
 import { HAMLIB_OPERATIONS, HamlibWorkerMessageSchema, decodeHamlibResult, deserializeHamlibError, type HamlibOperation } from './hamlib-protocol.js';
 import { RadioError, RadioErrorCode } from '../../../utils/errors/RadioError.js';
 import { createLogger } from '../../../utils/logger.js';
+import { createInterface } from 'node:readline';
 
 const logger = createLogger('HamlibProcessTransport');
 let hostSequence = 0;
@@ -85,8 +86,9 @@ export class ProcessHamlibTransport extends HamlibTransport {
       if (!this.stopped) this.fail(new Error(`Hamlib worker exited: code=${code} signal=${signal}`));
     });
     child.once('error', error => { if (!child.pid) confirmExit(); this.fail(error); });
-    child.stdout?.on('data', chunk => logger.debug('Hamlib worker stdout', { text: String(chunk).trim() }));
-    child.stderr?.on('data', chunk => logger.warn('Hamlib worker stderr', { text: String(chunk).trim() }));
+    // readline keeps split UTF-8 and partial records together across pipe chunks.
+    if (child.stdout) createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', line => { if (line.trim()) logger.debug(`worker: ${line}`); });
+    if (child.stderr) createInterface({ input: child.stderr, crlfDelay: Infinity }).on('line', line => { if (line.trim()) logger.warn(`worker: ${line}`); });
     this.lastSeen = performance.now();
     this.watcher = setInterval(() => this.checkProgress(), 100);
     this.watcher.unref();
