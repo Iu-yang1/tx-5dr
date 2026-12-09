@@ -3131,7 +3131,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         tolerateModeFailure: true,
       }, expectedConnectionGeneration);
       const band = saved?.band || this.resolveBandLabel(targetFrequency);
-      const description = saved?.description || `${(targetFrequency / 1_000_000).toFixed(3)} MHz${band !== 'Unknown' ? ` ${band}` : ''}`;
+      const description = saved?.description || `${formatFrequencyMHz(targetFrequency)} MHz${band !== 'Unknown' ? ` ${band}` : ''}`;
       this.emitProgramFrequencyState({
         frequency: targetFrequency,
         mode: 'RTTY',

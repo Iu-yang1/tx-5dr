@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          upstream=94dc72f5c3aca18c386bbea4c36aaca0d6fb78e3
+          upstream=f07aeb33bc762664ac72f45e04221babfa3c98a6
           git fetch --no-tags https://github.com/boybook/tx-5dr.git "$upstream"
           fork=$(git rev-parse HEAD)
           mkdir -p merge-preview

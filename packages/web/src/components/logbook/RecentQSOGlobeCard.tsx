@@ -5,7 +5,6 @@ import { api } from '@tx5dr/core';
 import Globe, { type GlobeMethods } from 'react-globe.gl';
 import * as THREE from 'three';
 import { feature } from 'topojson-client';
-import type { Feature, Geometry } from 'geojson';
 import landTopology from 'world-atlas/land-110m.json';
 import { useTranslation } from 'react-i18next';
 import { createLogger } from '../../utils/logger';
@@ -78,20 +77,11 @@ type GlobeGridTile = {
   height: number;
 };
 
-type GlobePolygonGeometry = {
-  type: string;
-  coordinates: number[];
-};
-
 type GlobePointOfView = {
   lat?: number;
   lng?: number;
   altitude?: number;
 };
-
-function getLandGeometry(polygon: object): GlobePolygonGeometry {
-  return (polygon as Feature<Geometry>).geometry as unknown as GlobePolygonGeometry;
-}
 
 function getGridPathColor(path: object): string {
   const gridPath = path as GlobeGridPath;
@@ -254,11 +244,11 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     workedGridTileMaterial4.dispose();
   }, [globeMaterial, workedGridTileMaterial2, workedGridTileMaterial4]);
 
-  const landPolygons = useMemo(() => {
+  const landPolygons = useMemo<object[]>(() => {
     const land = feature(landTopology as LandTopology, (landTopology as LandTopology).objects.land);
     return land.type === 'FeatureCollection'
-      ? land.features as Feature<Geometry>[]
-      : [land as Feature<Geometry>];
+      ? land.features
+      : [land];
   }, []);
 
   const globeModel = useMemo(() => buildPagedQSOGlobeModel(qsos, stationInfo), [qsos, stationInfo]);
@@ -774,8 +764,8 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
         showAtmosphere
         atmosphereColor="#7dd3fc"
         atmosphereAltitude={0.17}
-        polygonsData={landPolygons as object[]}
-        polygonGeoJsonGeometry={getLandGeometry}
+        polygonsData={landPolygons}
+        polygonGeoJsonGeometry="geometry"
         polygonAltitude={0.0025}
         polygonCapColor={() => 'rgba(226, 232, 240, 0.2)'}
         polygonSideColor={() => 'rgba(51, 65, 85, 0.08)'}

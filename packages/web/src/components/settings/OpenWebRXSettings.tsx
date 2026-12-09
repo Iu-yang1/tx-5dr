@@ -461,7 +461,7 @@ export function OpenWebRXSettings() {
                               placeholder="14074000"
                               value={listenFrequency}
                               onValueChange={setListenFrequency}
-                              description={listenFrequency ? `${(parseInt(listenFrequency) / 1000000).toFixed(3)} MHz` : ''}
+                              description={listenFrequency ? `${formatFrequencyMHz(parseInt(listenFrequency, 10))} MHz` : ''}
                               className="flex-1"
                               size="sm"
                             />
@@ -529,7 +529,7 @@ export function OpenWebRXSettings() {
                           placeholder="14074000"
                           value={listenFrequency}
                           onValueChange={setListenFrequency}
-                          description={listenFrequency ? `${formatFrequencyMHz(parseInt(listenFrequency))} MHz` : ''}
+                          description={listenFrequency ? `${formatFrequencyMHz(parseInt(listenFrequency, 10))} MHz` : ''}
                           className="flex-1"
                           size="sm"
                         />
@@ -559,7 +559,7 @@ export function OpenWebRXSettings() {
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-default-500">
                         {listenStatus?.centerFreq && (
                           <span>
-                            {t('openwebrx.centerFreq')}: {(listenStatus.centerFreq / 1000000).toFixed(3)} MHz
+                            {t('openwebrx.centerFreq')}: {formatFrequencyMHz(listenStatus.centerFreq)} MHz
                             {listenStatus.sampleRate && ` (BW: ${(listenStatus.sampleRate / 1000).toFixed(0)} kHz)`}
                           </span>
                         )}
