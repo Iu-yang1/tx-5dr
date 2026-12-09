@@ -13,6 +13,7 @@ import {
   fixedWeekendEdition,
   formatFT8ContestSubmission,
   projectFT8ContestQsos,
+  summarizeFT8ContestOperatingTime,
 } from './FT8ContestDefinition.js';
 import {
   cabrilloSubmission,
@@ -44,8 +45,10 @@ import { defaultContestWorkbench } from './DefaultContestWorkbench.js';
 import { CONTEST_WORKBENCH_ACTIONS } from './DefaultContestWorkbench.js';
 import { createContestQsoEnvelopeAdapter } from './ContestQsoEnvelopeAdapter.js';
 import {
+  adifContestExporter,
   CONTEST_LOGBOOK_PERMISSIONS,
   defaultContestLogbook,
+  parseContestAdifContent,
   standardFT8ContestLogbook,
   type ContestLogbookAdapter,
   type ContestLogbookReviewIssue,
@@ -1377,5 +1380,383 @@ describe('contest toolkit', () => {
       'plugin:unload',
       'session:cleanup',
     ]);
+  });
+
+  it('exports valid ADIF with remote callsign and Cabrillo with frequency and X-QSO lines', () => {
+    const exporter = adifContestExporter();
+    const startTime = Date.parse('2026-08-29T12:15:30Z');
+    const endTime = Date.parse('2026-08-29T12:16:00Z');
+    const adif = exporter.format([
+      {
+        id: 'qso-1',
+        callsign: 'ja1abc',
+        grid: 'PM95',
+        frequency: 14_090_000,
+        mode: 'FT8',
+        startTime,
+        endTime,
+        reportSent: '-05',
+        reportReceived: '-11',
+        myCallsign: 'K1ABC',
+        myGrid: 'FN42',
+        messageHistory: [],
+      },
+    ]);
+
+    expect(adif).not.toContain('<adif_ver:3>3.1<EOR>');
+    expect(adif).toContain('<adif_ver:3>3.1\r\n');
+    expect(adif).toContain('<call:6>JA1ABC');
+    expect(adif).toContain('<station_callsign:5>K1ABC');
+    expect(adif).toContain('<qso_date_off:8>20260829<time_off:6>121600');
+
+    const reparsed = parseContestAdifContent(adif);
+    expect(reparsed).toHaveLength(1);
+    expect(reparsed[0]).toMatchObject({
+      callsign: 'JA1ABC',
+      myCallsign: 'K1ABC',
+      grid: 'PM95',
+      myGrid: 'FN42',
+      reportSent: '-05',
+      reportReceived: '-11',
+      startTime,
+      endTime,
+    });
+
+    const submission = cabrilloSubmission<FT8ContestQso<GridExchange> & { frequencyKhz?: number }>({
+      headers: () => [['CONTEST', 'TEST-CONTEST']],
+      qsoLine: (qso) => `QSO: ${qso.frequencyKhz ?? 0} DG 2026-08-29 1215 K1ABC FN42 ${qso.callsign} PM95`,
+    });
+    const cabrillo = submission.format([
+      {
+        callsign: 'JA1ABC',
+        band: '20M',
+        mode: 'FT8',
+        startTime,
+        status: 'included',
+        frequencyKhz: 14090,
+      },
+      {
+        callsign: 'W2XYZ',
+        band: '20M',
+        mode: 'FT8',
+        startTime: startTime + 60_000,
+        status: 'x-qso',
+        frequencyKhz: 14090,
+      },
+    ]);
+    expect(cabrillo).toContain('QSO: 14090 DG 2026-08-29 1215 K1ABC FN42 JA1ABC PM95');
+    expect(cabrillo).toContain('X-QSO: 14090 DG 2026-08-29 1215 K1ABC FN42 W2XYZ PM95');
+  });
+
+  it('decodes grid+SNR exchanges from standard QSOs and persists set-qso-status even without contestEntry', async () => {
+    const contest = defineFT8Contest<
+      { grid: string; snr: number },
+      FT8ContestQso<{ grid: string; snr: number }> & { operatorCallsign?: string; frequencyKhz?: number }
+    >({
+      id: 'ft-challenge-test',
+      rulesetVersion: '2026.1',
+      edition: fixedWeekendEdition({
+        id: '2026',
+        startAt: '2026-12-05T18:00:00Z',
+        endAt: '2026-12-06T23:59:59Z',
+      }),
+      modes: ['FT8', 'FT4'],
+      bands: ['20M'],
+      exchange: gridAndSnrExchange({ missingGrid: 'ZZ00' }),
+      completion: requireExchangeAndFinalAck(),
+      scoring: distancePoints({ stepKm: 3000, missingDistancePoints: 1 }),
+      submission: cabrilloSubmission({
+        headers: () => [['CONTEST', 'FT-CHALLENGE']],
+        qsoLine: (qso) =>
+          `QSO: ${qso.frequencyKhz ?? 0} DG 2026-12-05 1810 ${qso.operatorCallsign ?? ''} ${qso.sentExchange?.snr ?? ''} ${qso.sentExchange?.grid ?? ''} ${qso.callsign} ${qso.receivedExchange?.snr ?? ''} ${qso.receivedExchange?.grid ?? ''}`,
+      }),
+    });
+
+    const records: QSORecord[] = [
+      {
+        id: 'qso-complete',
+        callsign: 'JA1ABC',
+        grid: 'PM95',
+        frequency: 14_090_000,
+        mode: 'FT8',
+        startTime: Date.parse('2026-12-05T18:10:00Z'),
+        reportSent: '-05',
+        reportReceived: '-11',
+        myCallsign: 'K1ABC',
+        myGrid: 'FN42',
+        messageHistory: [],
+      },
+      {
+        id: 'qso-no-grid',
+        callsign: 'DL1XYZ',
+        frequency: 14_090_000,
+        mode: 'FT8',
+        startTime: Date.parse('2026-12-05T18:12:00Z'),
+        reportSent: '-03',
+        reportReceived: 'R+02',
+        myCallsign: 'K1ABC',
+        myGrid: 'FN42',
+        messageHistory: [],
+      },
+      {
+        id: 'qso-missing-snr',
+        callsign: 'VK2TEST',
+        grid: 'QF56',
+        frequency: 14_090_000,
+        mode: 'FT8',
+        startTime: Date.parse('2026-12-05T18:15:00Z'),
+        myCallsign: 'K1ABC',
+        myGrid: 'FN42',
+        messageHistory: [],
+      },
+    ];
+
+    let revision = 1;
+    const base = createMockLogbookAccess().forCallsign('K1ABC');
+    const access: PluginLogbookSessionAccess = {
+      ...base,
+      id: 'ft-challenge-session',
+      title: 'FT Challenge session',
+      async queryQSOs() { return [...records]; },
+      async readQsoSnapshot() { return { revision: `r${revision}`, records: [...records] }; },
+      async applyQsoBatch(mutations) {
+        const outcomes = mutations.map((mutation, inputIndex) => {
+          if (mutation.type === 'update') {
+            const index = records.findIndex((item) => item.id === mutation.qsoId);
+            if (index >= 0) records[index] = { ...records[index]!, ...mutation.updates };
+            return {
+              inputIndex,
+              type: 'update' as const,
+              status: 'updated' as const,
+              qsoId: mutation.qsoId,
+              record: records[index]!,
+            };
+          }
+          records.push(mutation.record);
+          return {
+            inputIndex,
+            type: 'add' as const,
+            status: 'added' as const,
+            qsoId: mutation.record.id,
+            record: mutation.record,
+          };
+        });
+        revision += 1;
+        return { revision: `r${revision}`, outcomes };
+      },
+      async destroy() {},
+    };
+
+    const pageHandlers = new Map<string, PluginUIHandler>();
+    const ctx = createMockContext({
+      operator: { id: 'op-1', callsign: 'K1ABC', grid: 'FN42' },
+      permissions: CONTEST_LOGBOOK_PERMISSIONS,
+      logbookSessions: { open: async () => access, destroy: async () => {} },
+    });
+    ctx.ui.registerPageHandler = (handler, registration) => {
+      for (const pageId of registration?.pageIds ?? ['contest-log']) pageHandlers.set(pageId, handler);
+    };
+    const plugin = composeFT8ContestPlugin({
+      name: 'contest-ft-challenge',
+      version: '1.0.1',
+      permissions: CONTEST_LOGBOOK_PERMISSIONS,
+      contest,
+      logbook: standardFT8ContestLogbook({ contest }),
+      runtime: () => ({}) as StrategyRuntime,
+    });
+
+    await plugin.onLoad?.(ctx as never);
+    const handler = pageHandlers.get('contest-log')!;
+    const reqCtx = {} as PluginUIRequestContext;
+
+    const initial = await handler.onMessage('contest-log', 'get-state', undefined, reqCtx) as {
+      qsos: Array<{ id: string; status: string }>;
+      review: { pendingCount: number };
+      score: { claimedScore: number };
+    };
+    expect(initial.qsos.find((row) => row.id === 'qso-complete')?.status).toBe('included');
+    expect(initial.qsos.find((row) => row.id === 'qso-no-grid')?.status).toBe('included');
+    expect(initial.qsos.find((row) => row.id === 'qso-missing-snr')?.status).toBe('review');
+    expect(initial.review.pendingCount).toBe(1);
+    expect(initial.score.claimedScore).toBeGreaterThan(0);
+
+    // Operator explicitly approves a legacy record that had no contestEntry.
+    await handler.onMessage(
+      'contest-log',
+      CONTEST_WORKBENCH_ACTIONS.setQsoStatus,
+      { qsoId: 'qso-missing-snr', status: 'included' },
+      reqCtx,
+    );
+    const updated = await handler.onMessage('contest-log', 'get-state', undefined, reqCtx) as {
+      qsos: Array<{ id: string; status: string }>;
+      review: { pendingCount: number };
+    };
+    expect(updated.qsos.find((row) => row.id === 'qso-missing-snr')?.status).toBe('included');
+    expect(updated.review.pendingCount).toBe(0);
+    expect(records.find((item) => item.id === 'qso-missing-snr')?.contestEntry?.annotations?.status).toBe('included');
+
+    const exported = await handler.onMessage(
+      'contest-log',
+      CONTEST_WORKBENCH_ACTIONS.export,
+      { formatId: 'cabrillo-3' },
+      reqCtx,
+    ) as { text: string };
+    expect(exported.text).toContain('QSO: 14090 DG 2026-12-05 1810 K1ABC -5 FN42 JA1ABC -11 PM95');
+    expect(exported.text).toContain('QSO: 14090 DG 2026-12-05 1810 K1ABC -3 FN42 DL1XYZ 2 ZZ00');
+
+    await plugin.onUnload?.(ctx as never);
+  });
+
+  it('cleans up deferred contest session when unloaded mid-open and avoids contest_session_already_open on reload', async () => {
+    const contest = createExampleContest();
+    const base = createMockLogbookAccess().forCallsign('W1AW');
+    const access: PluginLogbookSessionAccess = {
+      ...base,
+      id: 'contest-race-session',
+      title: 'Race test session',
+      async queryQSOs() { return []; },
+      async readQsoSnapshot() { return { revision: 'r1', records: [] }; },
+      async destroy() {},
+    };
+
+    let releaseFirstOpen!: () => void;
+    let openCalls = 0;
+    const scheduledTasks: Array<{ controller: AbortController; task: (signal: AbortSignal) => Promise<void> | void }> = [];
+
+    const createCtx = () => {
+      const ctx = createMockContext({
+        operator: { id: 'op-race', callsign: 'W1AW', grid: 'FN31' },
+        permissions: CONTEST_LOGBOOK_PERMISSIONS,
+        logbookSessions: {
+          open: async () => {
+            openCalls += 1;
+            if (openCalls === 1) {
+              await new Promise<void>((resolve) => { releaseFirstOpen = resolve; });
+            }
+            return access;
+          },
+          destroy: async () => {},
+        },
+      });
+      (ctx as unknown as {
+        lifecycle: {
+          scheduleAfterStartup: (id: string, task: (signal: AbortSignal) => Promise<void> | void) => () => void;
+        };
+      }).lifecycle = {
+        scheduleAfterStartup(_id, task) {
+          const controller = new AbortController();
+          scheduledTasks.push({ controller, task });
+          return () => controller.abort();
+        },
+      };
+      return ctx;
+    };
+
+    const plugin = composeFT8ContestPlugin({
+      name: 'contest-race-plugin',
+      version: '1.0.0',
+      permissions: CONTEST_LOGBOOK_PERMISSIONS,
+      contest,
+      logbook: standardFT8ContestLogbook({ contest }),
+      runtime: () => ({}) as StrategyRuntime,
+    });
+
+    const ctx1 = createCtx();
+    await plugin.onLoad?.(ctx1 as never);
+    expect(scheduledTasks).toHaveLength(1);
+
+    // Start deferred initialization so openHostSession is in-flight.
+    const firstRun = Promise.resolve(scheduledTasks[0]!.task(scheduledTasks[0]!.controller.signal));
+    // Unload while the first openHostSession is still pending.
+    const unloadPromise = plugin.onUnload?.(ctx1 as never);
+    releaseFirstOpen();
+    await Promise.all([firstRun, unloadPromise]);
+
+    // Re-activating the same operator must succeed cleanly without contest_session_already_open.
+    const ctx2 = createCtx();
+    await plugin.onLoad?.(ctx2 as never);
+    expect(scheduledTasks).toHaveLength(2);
+    await expect(scheduledTasks[1]!.task(scheduledTasks[1]!.controller.signal)).resolves.toBeUndefined();
+    await plugin.onUnload?.(ctx2 as never);
+  });
+
+  it('enforces official 24-hour scoring operating time with off-time breaks while keeping QSOs in submitted logs', () => {
+    const contest = defineFT8Contest<GridExchange, FT8ContestQso<GridExchange>>({
+      id: 'ft-challenge-operating-time',
+      rulesetVersion: '2026.1',
+      edition: fixedWeekendEdition({
+        id: '2026',
+        startAt: '2026-12-05T18:00:00Z',
+        endAt: '2026-12-06T23:59:59Z',
+      }),
+      modes: ['FT8', 'FT4'],
+      bands: ['20M'],
+      exchange: gridExchange(),
+      completion: requireExchangeAndFinalAck(),
+      scoring: fixedPoints(1),
+      operatingTimeLimit: {
+        maxOperatingMinutes: 24 * 60,
+        minOffTimeMinutes: 30,
+      },
+      submission: cabrilloSubmission({
+        headers: () => [['CONTEST', 'FT-CHALLENGE']],
+        qsoLine: (qso) => `QSO: 14090 DG 2026-12-05 1800 K1ABC FN42 ${qso.callsign} PM95`,
+      }),
+    });
+
+    const t0 = Date.parse('2026-12-05T18:00:00Z');
+    const min = 60_000;
+    // Active block 1: 0h -> 10h (25m cadence, < 30m off-time threshold -> 10h active)
+    // Off-time break: 10h -> 13h (3h >= 30m, excluded from active time)
+    // Active block 2: 13h -> 27h (+14h = 24h cumulative active time)
+    // Over-limit QSO: 27h + 10m (24h 10m cumulative active -> not scored, still submitted)
+    const denseRecords: FT8ContestQso<GridExchange>[] = [];
+    for (let m = 0; m <= 10 * 60; m += 25) {
+      denseRecords.push({
+        callsign: `K1A${m}`,
+        band: '20M',
+        mode: 'FT8',
+        startTime: t0 + m * min,
+        sentExchange: { grid: 'FN42' },
+        receivedExchange: { grid: 'PM95' },
+      });
+    }
+    for (let m = 13 * 60; m <= 27 * 60; m += 25) {
+      denseRecords.push({
+        callsign: `W2B${m}`,
+        band: '20M',
+        mode: 'FT8',
+        startTime: t0 + m * min,
+        sentExchange: { grid: 'FN42' },
+        receivedExchange: { grid: 'PM95' },
+      });
+    }
+    denseRecords.push({
+      callsign: 'W9OVER',
+      band: '20M',
+      mode: 'FT8',
+      startTime: t0 + (27 * 60 + 10) * min,
+      sentExchange: { grid: 'FN42' },
+      receivedExchange: { grid: 'PM95' },
+    });
+
+    const projected = projectFT8ContestQsos(contest, denseRecords);
+    const overRow = projected.find((row) => row.qso.callsign === 'W9OVER');
+    expect(overRow?.scoreEligible).toBe(false);
+    expect(overRow?.submissionEligible).toBe(true);
+    expect(overRow?.issues).toContain('over_operating_limit');
+
+    const summary = summarizeFT8ContestOperatingTime(contest, denseRecords);
+    expect(summary).toMatchObject({
+      activeMinutes: 24 * 60 + 10,
+      offTimeMinutes: 3 * 60,
+      offTimePeriods: 1,
+      maxOperatingMinutes: 24 * 60,
+      minOffTimeMinutes: 30,
+      overLimitCount: 1,
+    });
+
+    const cabrillo = formatFT8ContestSubmission(contest, denseRecords, undefined);
+    expect(cabrillo).toContain('W9OVER');
   });
 });

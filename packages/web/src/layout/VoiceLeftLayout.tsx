@@ -8,12 +8,14 @@ import { VoiceFrequencyControl } from '../components/voice/VoiceFrequencyControl
 import { VoiceLeftPluginSlot } from '../components/voice/VoiceLeftPluginSlot';
 import { RemoteAccessPopover } from '../components/system/RemoteAccessPopover';
 import { ClockDisplay } from '../components/system/ClockDisplay';
-import { StationInfoPopover } from '../components/station/StationInfoPopover';
+import { StationInfoPopover, useStationTagVisible } from '../components/station/StationInfoPopover';
+import { LiveMapButton } from '../components/livemap/LiveMapButton';
 import { AppBrandAboutLink } from '../components/common/AppBrandAboutLink';
-import { useConnection, useStationInfo, useCurrentOperatorId } from '../store/radioStore';
+import { useConnection, useCurrentOperatorId } from '../store/radioStore';
 import { useHasMinRole } from '../store/authStore';
 import { UserRole } from '@tx5dr/contracts';
-import { isElectron, isMacOS } from '../utils/config';
+import { isElectron } from '../utils/config';
+import { useMacTitlebarLeftInset } from '../hooks/useMacTitlebarInset';
 
 /**
  * VoiceLeftLayout
@@ -27,15 +29,15 @@ import { isElectron, isMacOS } from '../utils/config';
 export const VoiceLeftLayout: React.FC = React.memo(() => {
   const isAdmin = useHasMinRole(UserRole.ADMIN);
   const connection = useConnection();
-  const stationInfo = useStationInfo();
   const { currentOperatorId } = useCurrentOperatorId();
   const activeOperatorId = currentOperatorId || null;
-  const hasStationContent = !!(stationInfo?.callsign || stationInfo?.name || stationInfo?.qth?.grid || stationInfo?.description);
+  const hasStationContent = useStationTagVisible();
   const [isMobile, setIsMobile] = useState(false);
   const [clientCount, setClientCount] = useState(0);
 
-  const stationInfoOffsetClassName = isElectron() && isMacOS()
-    ? 'pl-16'
+  const titlebarLeftInset = useMacTitlebarLeftInset();
+  const stationInfoOffsetClassName = titlebarLeftInset !== null
+    ? ''
     : (isMobile && hasStationContent ? 'pl-0' : 'pl-2');
 
   // Mobile detection
@@ -62,7 +64,11 @@ export const VoiceLeftLayout: React.FC = React.memo(() => {
       {/* Top toolbar */}
       <div
         className="flex-shrink-0 flex justify-between items-center gap-2 p-1 px-2 md:p-2 md:px-3 cursor-default select-none"
-        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties & { WebkitAppRegion: string }}
+        data-tauri-drag-region="deep"
+        style={{
+          WebkitAppRegion: 'drag',
+          ...(titlebarLeftInset !== null ? { paddingLeft: titlebarLeftInset } : {}),
+        } as React.CSSProperties & { WebkitAppRegion: string }}
       >
         {/* Left: App name (non-Electron) */}
         <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -84,12 +90,20 @@ export const VoiceLeftLayout: React.FC = React.memo(() => {
           )}
           <div
             className={`min-w-0 ${stationInfoOffsetClassName}`}
+            data-tauri-drag-region="false"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
           >
-            <StationInfoPopover />
+            <div className="flex min-w-0 items-center gap-1.5">
+              <StationInfoPopover />
+              <LiveMapButton />
+            </div>
           </div>
         </div>
-        <div className="flex flex-shrink-0 items-center gap-0.5 md:gap-1 whitespace-nowrap" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}>
+        <div
+          className="flex flex-shrink-0 items-center gap-0.5 md:gap-1 whitespace-nowrap"
+          data-tauri-drag-region="false"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
+        >
           {isAdmin && <RemoteAccessPopover clientCount={clientCount} />}
           <ClockDisplay />
         </div>

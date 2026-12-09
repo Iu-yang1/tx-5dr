@@ -164,6 +164,7 @@ function checkEntryImports() {
   const entries = [
     { file: join(ROOT, 'packages/web/src/main.tsx'), desc: 'main.tsx' },
     { file: join(ROOT, 'packages/web/src/spectrum-main.tsx'), desc: 'spectrum-main.tsx' },
+    { file: join(ROOT, 'packages/web/src/station-manager-main.tsx'), desc: 'station-manager-main.tsx' },
   ];
 
   const violations = [];
@@ -221,7 +222,7 @@ function checkBackendConsoleCalls() {
   const packages = [
     join(ROOT, 'packages/server/src'),
     join(ROOT, 'packages/core/src'),
-    join(ROOT, 'packages/electron-main/src'),
+    join(ROOT, 'packages/desktop-supervisor/src'),
   ];
 
   const violations = [];
@@ -271,7 +272,7 @@ function checkBackendCJK() {
   const packages = [
     join(ROOT, 'packages/server/src'),
     join(ROOT, 'packages/core/src'),
-    join(ROOT, 'packages/electron-main/src'),
+    join(ROOT, 'packages/desktop-supervisor/src'),
   ];
 
   const violations = [];

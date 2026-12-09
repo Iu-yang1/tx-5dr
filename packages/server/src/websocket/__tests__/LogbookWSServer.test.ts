@@ -169,7 +169,8 @@ describe('LogbookWSServer health notices', () => {
           ? ['operator-1']
           : [],
       }),
-    };
+      getOperatorsStatus: () => [],
+    } as typeof engine.operatorManager;
     const send = vi.fn();
     const socket = {
       on: vi.fn(),
@@ -178,6 +179,7 @@ describe('LogbookWSServer health notices', () => {
     };
     const server = new LogbookWSServer(engine as any);
     server.addConnection(socket, { operatorId: 'operator-1' });
+    send.mockClear();
 
     engine.emit('logbookHealthChanged', { logBookId: 'logbook-N0CALL' });
 
@@ -192,80 +194,39 @@ describe('LogbookWSServer health notices', () => {
   });
 });
 
-describe('LogbookWSServer operator visibility', () => {
-  function createEngine() {
-    const engine = new EventEmitter() as EventEmitter & {
-      operatorManager: {
-        getLogManager: () => {
-          getOperatorIdsForLogBook: (logBookId: string) => string[];
-        };
-      };
-    };
-    engine.operatorManager = {
-      getLogManager: () => ({
-        getOperatorIdsForLogBook: () => [],
-      }),
-    };
-    return engine;
-  }
+describe('LogbookWSServer revoked tokens', () => {
+  it('closes pages whose token is no longer valid', () => {
+    const engine = new EventEmitter() as EventEmitter & { operatorManager: unknown };
+    engine.operatorManager = { getLogManager: () => ({ getOperatorIdsForLogBook: () => [] }) };
+    const valid = new Set(['kept', 'revoked']);
+    const server = new LogbookWSServer(engine as never, tokenId => valid.has(tokenId));
+    const kept = createSocket();
+    const revoked = createSocket();
+    const authOff = createSocket();
+    server.addConnection(kept, { operatorId: 'operator-1', tokenId: 'kept' });
+    server.addConnection(revoked, { operatorId: 'operator-1', tokenId: 'revoked' });
+    server.addConnection(authOff, { operatorId: 'operator-1' });
 
-  it('limits a logbook-only connection while preserving unrestricted admin delivery', () => {
-    const engine = createEngine();
-    const scopedSocket = createSocket();
-    const adminSocket = createSocket();
-    const server = new LogbookWSServer(engine as any);
-    server.addConnection(scopedSocket, {
-      logBookId: 'logbook-shared',
-      authorizedOperatorIds: ['operator-1'],
-    });
-    server.addConnection(adminSocket);
+    valid.delete('revoked');
+    server.closeRevokedConnections();
+    engine.emit('qsoRecordAdded', { operatorId: 'operator-1', logBookId: 'logbook-1' });
 
-    const operator1 = createOperatorStatus('operator-1');
-    const operator2 = createOperatorStatus('operator-2');
-    engine.emit('operatorStatusUpdate', operator2);
-    engine.emit('operatorsList', { operators: [operator1, operator2] });
-
-    const scopedMessages = parseSentMessages(scopedSocket);
-    expect(scopedMessages).toHaveLength(1);
-    expect(scopedMessages[0]).toMatchObject({
-      type: WSMessageType.OPERATORS_LIST,
-      data: { operators: [{ id: 'operator-1' }] },
-    });
-
-    const adminMessages = parseSentMessages(adminSocket);
-    expect(adminMessages).toHaveLength(2);
-    expect(adminMessages[0]).toMatchObject({
-      type: WSMessageType.OPERATOR_STATUS_UPDATE,
-      data: { id: 'operator-2' },
-    });
-    expect(adminMessages[1].data.operators.map((operator: OperatorStatus) => operator.id))
-      .toEqual(['operator-1', 'operator-2']);
+    expect(revoked.close).toHaveBeenCalledWith(4001, 'Token expired');
+    expect(parseSentMessages(revoked)).toEqual([]);
+    expect(parseSentMessages(kept)).toHaveLength(1);
+    expect(parseSentMessages(authOff)).toHaveLength(1);
+    server.cleanup();
   });
 
-  it('keeps a concrete operator filter narrower than its authorization snapshot', () => {
-    const engine = createEngine();
+  it('sends change notices only, never live data', () => {
+    const engine = new EventEmitter() as EventEmitter & { operatorManager: unknown };
+    engine.operatorManager = { getLogManager: () => ({ getOperatorIdsForLogBook: () => [] }) };
+    const server = new LogbookWSServer(engine as never);
     const socket = createSocket();
-    const server = new LogbookWSServer(engine as any);
-    server.addConnection(socket, {
-      operatorId: 'operator-1',
-      authorizedOperatorIds: ['operator-1', 'operator-2'],
-    });
-
-    const operator1 = createOperatorStatus('operator-1');
-    const operator2 = createOperatorStatus('operator-2');
-    engine.emit('operatorStatusUpdate', operator1);
-    engine.emit('operatorStatusUpdate', operator2);
-    engine.emit('operatorsList', { operators: [operator1, operator2] });
-
-    const messages = parseSentMessages(socket);
-    expect(messages).toHaveLength(2);
-    expect(messages[0]).toMatchObject({
-      type: WSMessageType.OPERATOR_STATUS_UPDATE,
-      data: { id: 'operator-1' },
-    });
-    expect(messages[1]).toMatchObject({
-      type: WSMessageType.OPERATORS_LIST,
-      data: { operators: [{ id: 'operator-1' }] },
-    });
+    server.addConnection(socket);
+    engine.emit('operatorsList', { operators: [createOperatorStatus('operator-1')] });
+    engine.emit('operatorStatusUpdate', createOperatorStatus('operator-1'));
+    engine.emit('slotPackUpdated', {});
+    expect(socket.send).not.toHaveBeenCalled();
   });
 });

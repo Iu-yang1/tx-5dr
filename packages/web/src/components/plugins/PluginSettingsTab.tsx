@@ -126,8 +126,8 @@ export const PluginSettingsTab = forwardRef<PluginSettingsTabRef, PluginSettings
 
   const runtimeLabel = useMemo(() => {
     switch (runtimeInfo?.distribution) {
-      case 'electron':
-        return t('plugins.runtime.electron', 'Electron');
+      case 'app':
+        return t('plugins.runtime.electron', 'Desktop App');
       case 'docker':
         return t('plugins.runtime.docker', 'Docker');
       case 'android-bridge':
@@ -149,7 +149,7 @@ export const PluginSettingsTab = forwardRef<PluginSettingsTabRef, PluginSettings
     }
 
     switch (runtimeInfo.distribution) {
-      case 'electron':
+      case 'app':
         return t('plugins.directoryHintElectron', 'Put plugin folders here, then return and reload plugins.');
       case 'docker':
         return t(

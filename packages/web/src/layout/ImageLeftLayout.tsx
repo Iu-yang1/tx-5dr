@@ -15,10 +15,12 @@ import { SpectrumDisplay } from '../components/radio/spectrum/SpectrumDisplay';
 import { AppBrandAboutLink } from '../components/common/AppBrandAboutLink';
 import { ClockDisplay } from '../components/system/ClockDisplay';
 import { RemoteAccessPopover } from '../components/system/RemoteAccessPopover';
-import { StationInfoPopover } from '../components/station/StationInfoPopover';
-import { useConnection, useRadioModeState, useStationInfo } from '../store/radioStore';
+import { StationInfoPopover, useStationTagVisible } from '../components/station/StationInfoPopover';
+import { LiveMapButton } from '../components/livemap/LiveMapButton';
+import { useConnection, useRadioModeState } from '../store/radioStore';
 import { useHasMinRole } from '../store/authStore';
-import { isElectron, isMacOS } from '../utils/config';
+import { isElectron } from '../utils/config';
+import { useMacTitlebarLeftInset } from '../hooks/useMacTitlebarInset';
 import { useVerticalPaneSplit } from '../hooks/useVerticalPaneSplit';
 import { PANE_SPLIT_DIVIDER_HEIGHT_PX } from './paneSplitPreferences';
 
@@ -32,7 +34,6 @@ export function ImageLeftLayout() {
   const imageAvailable = status !== null && status.persistence?.available !== false;
   const isAdmin = useHasMinRole(UserRole.ADMIN);
   const connection = useConnection();
-  const stationInfo = useStationInfo();
   const radioMode = useRadioModeState();
   const [isMobile, setIsMobile] = useState(false);
   const [clientCount, setClientCount] = useState(0);
@@ -54,9 +55,10 @@ export function ImageLeftLayout() {
   });
   const presetMode = radioMode.currentMode?.name === 'FAX' ? 'FAX' : 'SSTV';
 
-  const hasStationContent = !!(stationInfo?.callsign || stationInfo?.name || stationInfo?.qth?.grid || stationInfo?.description);
-  const stationInfoOffsetClassName = isElectron() && isMacOS()
-    ? 'pl-16'
+  const hasStationContent = useStationTagVisible();
+  const titlebarLeftInset = useMacTitlebarLeftInset();
+  const stationInfoOffsetClassName = titlebarLeftInset !== null
+    ? ''
     : (isMobile && hasStationContent ? 'pl-0' : 'pl-2');
 
   useEffect(() => {
@@ -83,7 +85,11 @@ export function ImageLeftLayout() {
       )}
       <div
         className="flex flex-shrink-0 items-center justify-between gap-2 p-1 px-2 cursor-default select-none md:p-2 md:px-3"
-        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties & { WebkitAppRegion: string }}
+        data-tauri-drag-region="deep"
+        style={{
+          WebkitAppRegion: 'drag',
+          ...(titlebarLeftInset !== null ? { paddingLeft: titlebarLeftInset } : {}),
+        } as React.CSSProperties & { WebkitAppRegion: string }}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1">
           {!isElectron() && (
@@ -104,13 +110,18 @@ export function ImageLeftLayout() {
           )}
           <div
             className={`min-w-0 ${stationInfoOffsetClassName}`}
+            data-tauri-drag-region="false"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
           >
-            <StationInfoPopover />
+            <div className="flex min-w-0 items-center gap-1.5">
+              <StationInfoPopover />
+              <LiveMapButton />
+            </div>
           </div>
         </div>
         <div
           className="flex flex-shrink-0 items-center gap-0.5 whitespace-nowrap md:gap-1"
+          data-tauri-drag-region="false"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
         >
           {isAdmin && <RemoteAccessPopover clientCount={clientCount} />}

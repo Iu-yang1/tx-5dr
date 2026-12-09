@@ -63,7 +63,8 @@ export function gridExchange(options: GridExchangeOptions = {}): FT8ExchangeModu
   return defineFT8ExchangeModule({
     id: 'grid-4',
     decode(fields) {
-      const grid = normalizeGrid(fields.grid ?? options.missingGrid ?? '');
+      const rawGrid = fields.grid?.trim();
+      const grid = normalizeGrid(rawGrid || options.missingGrid || '');
       const issues = validateGrid(grid, options.missingGrid);
       return issues.length > 0 ? { ok: false, issues } : { ok: true, value: { grid } };
     },
@@ -83,8 +84,9 @@ export function gridAndSnrExchange(
   return defineFT8ExchangeModule({
     id: 'grid-4-and-snr',
     decode(fields) {
-      const grid = normalizeGrid(fields.grid ?? options.missingGrid ?? '');
-      const snrText = fields.snr?.trim() ?? '';
+      const rawGrid = fields.grid?.trim();
+      const grid = normalizeGrid(rawGrid || options.missingGrid || '');
+      const snrText = (fields.snr ?? fields.report ?? '').trim().replace(/^R(?=[+-]?\d)/i, '');
       const snr = Number(snrText);
       const issues = validateGrid(grid, options.missingGrid);
       if (snrText === '' || !Number.isInteger(snr)) {
@@ -436,7 +438,14 @@ export function cabrilloSubmission<TQso = FT8ContestQso, TOptions = void>(
     format(records, formatOptions) {
       return buildCabrilloDocument({
         headers: options.headers(formatOptions),
-        qsoLines: records.map((record) => options.qsoLine(record, formatOptions)),
+        qsoLines: records.map((record) => {
+          const line = options.qsoLine(record, formatOptions);
+          const status = (record as { status?: string }).status;
+          if (status === 'x-qso' && /^QSO:\s*/i.test(line)) {
+            return line.replace(/^QSO:/i, 'X-QSO:');
+          }
+          return line;
+        }),
       });
     },
   });

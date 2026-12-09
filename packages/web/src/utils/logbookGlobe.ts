@@ -4,11 +4,8 @@ import type {
   QSORecord,
   StationInfo,
 } from '@tx5dr/contracts';
-import {
-  getGridBounds,
-  getTwoCharacterGrid,
-} from '@tx5dr/contracts';
-import { gridToCoordinates } from '@tx5dr/core';
+import { CycleUtils, gridToCoordinates } from '@tx5dr/core';
+import { resolveRadioOperatorCurrentTransmissions } from '../components/radio/operators/radioOperatorPresentation';
 
 const REMOTE_POINT_COLOR = '#60a5fa';
 const HOME_POINT_COLOR = '#f97316';
@@ -19,6 +16,20 @@ const RECENT_QSO_HIGHLIGHT_WINDOW_MS = 10 * 60 * 1000;
 const EARTH_RADIUS_KM = 6371;
 const ARC_SURFACE_CLEARANCE = 0.008;
 const LONG_ARC_LIFT_SOFTENING = 0.82;
+/** Arcs past this distance are drawn a little thicker. */
+const LONG_ARC_KM = 8000;
+/**
+ * Tube widths (globe units; the globe radius is 100). The red arcs of QSOs in
+ * progress and just made stand out by colour and their moving dashes, so
+ * they stay close to the history arcs' width.
+ */
+const ARC_STROKE = { history: 0.5, historyLong: 0.75, highlighted: 0.6, highlightedLong: 0.8 } as const;
+
+function getArcStroke(distanceKm: number, highlighted: boolean): number {
+  const long = distanceKm > LONG_ARC_KM;
+  if (highlighted) return long ? ARC_STROKE.highlightedLong : ARC_STROKE.highlighted;
+  return long ? ARC_STROKE.historyLong : ARC_STROKE.history;
+}
 
 export interface GlobeStationPoint {
   lat: number;
@@ -47,6 +58,8 @@ export interface GlobeArc {
   dashLength?: number;
   dashGap?: number;
   dashAnimateTime?: number;
+  /** In-progress arcs: the operator working this QSO. */
+  operatorId?: string;
 }
 
 export interface GlobeRing {
@@ -62,7 +75,10 @@ export interface RecentQSOGlobeModel {
   homePoint: GlobeStationPoint | null;
   remotePoints: GlobeStationPoint[];
   arcs: GlobeArc[];
+  /** All rings, including `homeRing`. */
   rings: GlobeRing[];
+  /** The station's own pulse; stays visible when QSO history is hidden. */
+  homeRing: GlobeRing | null;
   summary: {
     qsoCount: number;
     uniqueGridCount: number;
@@ -71,113 +87,6 @@ export interface RecentQSOGlobeModel {
     droppedInvalidGrid: number;
     limited: boolean;
   };
-}
-
-export interface WorkedGridPolygon {
-  kind: 'worked-grid' | 'grid-base';
-  precision: 2 | 4;
-  grid: string;
-  count: number;
-  geometry: {
-    type: 'Polygon';
-    coordinates: number[][][];
-  };
-}
-
-export interface WorkedGridLabel {
-  grid: string;
-  precision: 2 | 4;
-  count: number;
-  lat: number;
-  lng: number;
-  text: string;
-}
-
-export interface WorkedGridGlobeModel {
-  precision2: {
-    polygons: WorkedGridPolygon[];
-    labels: WorkedGridLabel[];
-  };
-  precision4: {
-    polygons: WorkedGridPolygon[];
-    labels: WorkedGridLabel[];
-  };
-}
-
-const maidenheadGridLineCache = new Map<2 | 4, WorkedGridLine[]>();
-
-export interface WorkedGridLine {
-  kind: 'grid-base';
-  precision: 2 | 4;
-  axis: 'lat' | 'lng';
-  value: number;
-  points: Array<[number, number]>;
-}
-
-function createGridPolygon(grid: string, precision: 2 | 4, count: number, kind: WorkedGridPolygon['kind']): WorkedGridPolygon | null {
-  const bounds = getGridBounds(grid);
-  if (!bounds) {
-    return null;
-  }
-
-  return {
-    kind,
-    precision,
-    grid,
-    count,
-    geometry: {
-      type: 'Polygon',
-      coordinates: [[
-        [bounds.lonMin, bounds.latMin],
-        [bounds.lonMax, bounds.latMin],
-        [bounds.lonMax, bounds.latMax],
-        [bounds.lonMin, bounds.latMax],
-        [bounds.lonMin, bounds.latMin],
-      ]],
-    },
-  };
-}
-
-export function getMaidenheadGridLines(precision: 2 | 4): WorkedGridLine[] {
-  const cached = maidenheadGridLineCache.get(precision);
-  if (cached) {
-    return cached;
-  }
-
-  const lngStep = precision === 2 ? 20 : 2;
-  const latStep = precision === 2 ? 10 : 1;
-  const lines: WorkedGridLine[] = [];
-
-  for (let lng = -180; lng <= 180; lng += lngStep) {
-    const points: Array<[number, number]> = [];
-    for (let lat = -90; lat <= 90; lat += latStep) {
-      points.push([lat, lng]);
-    }
-    lines.push({
-      kind: 'grid-base',
-      precision,
-      axis: 'lng',
-      value: lng,
-      points,
-    });
-  }
-
-  for (let lat = -90; lat <= 90; lat += latStep) {
-    const points: Array<[number, number]> = [];
-    for (let lng = -180; lng <= 180; lng += lngStep) {
-      points.push([lat, lng]);
-    }
-    lines.push({
-      kind: 'grid-base',
-      precision,
-      axis: 'lat',
-      value: lat,
-      points,
-    });
-  }
-
-  maidenheadGridLineCache.set(precision, lines);
-  return lines;
 }
 
 function haversineDistanceKm(
@@ -237,11 +146,13 @@ function isRecentQsoHighlightCandidate(startTime: number, now = Date.now()): boo
   return ageMs >= 0 && ageMs <= RECENT_QSO_HIGHLIGHT_WINDOW_MS;
 }
 
-function buildHighlightedRemoteRing(lat: number, lng: number): GlobeRing {
+function buildHighlightedRemoteRing(lat: number, lng: number, rgb?: string): GlobeRing {
   return {
     lat,
     lng,
-    color: ['rgba(244, 63, 94, 0.92)', 'rgba(248, 113, 113, 0.42)', 'rgba(248, 113, 113, 0.04)'],
+    color: rgb
+      ? [`rgba(${rgb}, 0.92)`, `rgba(${rgb}, 0.42)`, `rgba(${rgb}, 0.04)`]
+      : ['rgba(244, 63, 94, 0.92)', 'rgba(248, 113, 113, 0.42)', 'rgba(248, 113, 113, 0.04)'],
     maxRadius: 4.4,
     propagationSpeed: 2.8,
     repeatPeriod: 1400,
@@ -361,9 +272,7 @@ export function buildPagedQSOGlobeModel(qsos: QSORecord[], stationInfo?: Station
           ? `rgba(${HIGHLIGHT_ARC_COLOR}, ${getHighlightArcOpacity(qso.startTime)})`
           : `rgba(${ARC_BASE_COLOR}, ${getArcOpacity(qso.startTime, 24)})`,
         altitude: getRenderedArcAltitude(distanceKm, isHighlightedQso),
-        stroke: isHighlightedQso
-          ? (distanceKm > 8000 ? 1.1 : 0.9)
-          : (distanceKm > 8000 ? 0.75 : 0.5),
+        stroke: getArcStroke(distanceKm, isHighlightedQso),
         grid: qso.grid,
         callsign: qso.callsign,
         startTime: qso.startTime,
@@ -373,15 +282,18 @@ export function buildPagedQSOGlobeModel(qsos: QSORecord[], stationInfo?: Station
     }
   }
 
-  if (homePoint) {
-    rings.push({
+  const homeRing: GlobeRing | null = homePoint
+    ? {
       lat: homePoint.lat,
       lng: homePoint.lng,
       color: ['rgba(249, 115, 22, 0.65)', 'rgba(249, 115, 22, 0.08)'],
       maxRadius: 4.8,
       propagationSpeed: 2.2,
       repeatPeriod: 1600,
-    });
+    }
+    : null;
+  if (homeRing) {
+    rings.push(homeRing);
   }
 
   if (highlightedGrid) {
@@ -411,6 +323,7 @@ export function buildPagedQSOGlobeModel(qsos: QSORecord[], stationInfo?: Station
     remotePoints: Array.from(pointMap.values()),
     arcs,
     rings,
+    homeRing,
     summary: {
       qsoCount: qsos.length,
       uniqueGridCount: pointMap.size,
@@ -422,10 +335,109 @@ export function buildPagedQSOGlobeModel(qsos: QSORecord[], stationInfo?: Station
   };
 }
 
+/**
+ * Arcs and rings of the QSOs in progress. `home` is the station point the
+ * globe already shows (see buildPagedQSOGlobeModel): every arc must leave from
+ * that same point. The station info and operator grids are only fallbacks for
+ * a page without one.
+ */
+export interface InProgressModelOptions {
+  /** RGB triplet per operator; the arcs keep the default colour without one. */
+  operatorColors?: ReadonlyMap<string, string>;
+  /**
+   * Arcs leave from each operator's own grid when it is valid (the live map,
+   * where operators of one station may sit at different locations).
+   */
+  fromOperatorGrid?: boolean;
+  /**
+   * The slot on the air now, to tell the operator's transmit slots from its
+   * receive slots. Without it only an active PTT counts as transmitting.
+   */
+  slotClock?: { slotStartMs: number; slotMs: number } | null;
+}
+
+/** Whether an operator is sending or listening in the current slot. */
+export type InProgressPhase = 'tx' | 'rx';
+
+/**
+ * The message an operator is working a station with, shown on top of its
+ * in-progress arc. The arc's geometry is repeated so the label can follow it.
+ */
+export interface InProgressArcLabel {
+  id: string;
+  startLat: number;
+  startLng: number;
+  endLat: number;
+  endLng: number;
+  altitude: number;
+  text: string;
+  phase: InProgressPhase;
+  /** RGB triplet. */
+  rgb: string;
+  /**
+   * What the label points at: the arc's end (`partner`), or, for an operator
+   * calling CQ with no QSO partner, its own home marker: the station point
+   * (`station`) or its own grid where it differs (`operator`, see
+   * getOperatorHomes). Home labels have no arc: start and end are the same.
+   */
+  anchor: 'partner' | 'station' | 'operator';
+}
+
+/** The arc's dashes run towards the partner while sending and stand still while listening. */
+const IN_PROGRESS_ARC_STYLE: Record<InProgressPhase, { alpha: number; dashAnimateTime: number }> = {
+  tx: { alpha: 0.95, dashAnimateTime: 1100 },
+  rx: { alpha: 0.5, dashAnimateTime: 0 },
+};
+
+/** Same rule as the operator card (resolveRadioOperatorCyclePresentation). */
+export function resolveInProgressPhase(
+  op: OperatorStatus,
+  slotClock: InProgressModelOptions['slotClock'],
+  hasText: boolean,
+): InProgressPhase {
+  if (op.isInActivePTT === true) return 'tx';
+  if (!op.isTransmitting || !slotClock || !(op.hasTransmitIntent ?? hasText)) return 'rx';
+  return CycleUtils.isOperatorTransmitCycleFromMs(op.transmitCycles ?? [], slotClock.slotStartMs, slotClock.slotMs)
+    ? 'tx'
+    : 'rx';
+}
+
+/** The transmission addressed to the target (parallel QSOs send several), else the first. */
+function pickTransmissionText(op: OperatorStatus, target: string): string {
+  const texts = resolveRadioOperatorCurrentTransmissions(op)
+    .map(transmission => transmission.text?.trim() ?? '')
+    .filter(Boolean);
+  const wanted = target.trim().toUpperCase();
+  return texts.find(text => text.toUpperCase().split(/\s+/).includes(wanted)) ?? texts[0] ?? '';
+}
+
+/**
+ * Where each operator transmits from, when it differs from the station point:
+ * the live map marks these as extra home points.
+ */
+export function getOperatorHomes(
+  operators: readonly OperatorStatus[],
+  home: { lat: number; lng: number } | null,
+): Array<{ operatorId: string; grid: string; lat: number; lng: number }> {
+  const seen = new Set<string>();
+  return operators.flatMap((op) => {
+    const grid = op.context?.myGrid?.trim().toUpperCase();
+    const coords = grid ? gridToCoordinates(grid) : null;
+    if (!grid || !coords) return [];
+    if (home && haversineDistanceKm(home.lat, home.lng, coords.lat, coords.lon) < 1) return [];
+    const key = grid.slice(0, 6);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ operatorId: op.id, grid, lat: coords.lat, lng: coords.lon }];
+  });
+}
+
 export function buildInProgressQSOGlobeModel(
   operators: OperatorStatus[],
   stationInfo?: StationInfo | null,
-): { arcs: GlobeArc[]; rings: GlobeRing[] } {
+  home?: { lat: number; lng: number } | null,
+  options: InProgressModelOptions = {},
+): { arcs: GlobeArc[]; rings: GlobeRing[]; labels: InProgressArcLabel[] } {
   const fallbackStationCoords = stationInfo?.qth?.latitude != null && stationInfo?.qth?.longitude != null
     ? { lat: stationInfo.qth.latitude, lon: stationInfo.qth.longitude }
     : null;
@@ -437,115 +449,173 @@ export function buildInProgressQSOGlobeModel(
     ? gridToCoordinates(operatorWithMyGrid.context.myGrid)
     : null;
 
-  const homePoint = fallbackStationCoords
-    ? { lat: fallbackStationCoords.lat, lng: fallbackStationCoords.lon }
-    : fallbackStationGridCoords
-      ? { lat: fallbackStationGridCoords.lat, lng: fallbackStationGridCoords.lon }
-      : operatorGridCoords
-        ? { lat: operatorGridCoords.lat, lng: operatorGridCoords.lon }
-        : null;
+  const homePoint = home
+    ? { lat: home.lat, lng: home.lng }
+    : fallbackStationCoords
+      ? { lat: fallbackStationCoords.lat, lng: fallbackStationCoords.lon }
+      : fallbackStationGridCoords
+        ? { lat: fallbackStationGridCoords.lat, lng: fallbackStationGridCoords.lon }
+        : operatorGridCoords
+          ? { lat: operatorGridCoords.lat, lng: operatorGridCoords.lon }
+          : null;
 
   if (!homePoint) {
-    return { arcs: [], rings: [] };
+    return { arcs: [], rings: [], labels: [] };
   }
 
   const arcs: GlobeArc[] = [];
   const rings: GlobeRing[] = [];
+  const labels: InProgressArcLabel[] = [];
 
   for (const op of operators) {
-    if (op.currentSlot === 'TX6') continue;
-    if (!op.context.targetCall || !op.context.targetGrid) continue;
+    const coords = op.currentSlot !== 'TX6' && op.context.targetCall && op.context.targetGrid
+      ? gridToCoordinates(op.context.targetGrid)
+      : null;
+    if (!coords) {
+      const label = buildHomeLabel(op, homePoint, options);
+      if (label) labels.push(label);
+      continue;
+    }
 
-    const coords = gridToCoordinates(op.context.targetGrid);
-    if (!coords) continue;
-
-    const distanceKm = haversineDistanceKm(homePoint.lat, homePoint.lng, coords.lat, coords.lon);
+    const ownGrid = options.fromOperatorGrid && op.context.myGrid ? gridToCoordinates(op.context.myGrid) : null;
+    const start = ownGrid ? { lat: ownGrid.lat, lng: ownGrid.lon } : homePoint;
+    const rgb = options.operatorColors?.get(op.id);
+    const distanceKm = haversineDistanceKm(start.lat, start.lng, coords.lat, coords.lon);
+    const text = pickTransmissionText(op, op.context.targetCall);
+    const phase = resolveInProgressPhase(op, options.slotClock, text !== '');
+    const style = IN_PROGRESS_ARC_STYLE[phase];
+    const altitude = getRenderedArcAltitude(distanceKm, true);
     arcs.push({
-      startLat: homePoint.lat,
-      startLng: homePoint.lng,
+      startLat: start.lat,
+      startLng: start.lng,
       endLat: coords.lat,
       endLng: coords.lon,
-      color: `rgba(${HIGHLIGHT_ARC_COLOR}, 0.85)`,
-      altitude: getRenderedArcAltitude(distanceKm, true),
-      stroke: distanceKm > 8000 ? 1.1 : 0.9,
+      // Colour and dash speed follow the slot; both are mutable fields, so the
+      // tube is kept (see ARC_MUTABLE_FIELDS).
+      color: `rgba(${rgb ?? HIGHLIGHT_ARC_COLOR}, ${style.alpha})`,
+      operatorId: op.id,
+      altitude,
+      stroke: getArcStroke(distanceKm, true),
       dashLength: 0.1,
       dashGap: 0.05,
-      dashAnimateTime: 2500,
-      grid: op.context.targetGrid,
+      dashAnimateTime: style.dashAnimateTime,
+      grid: op.context.targetGrid ?? '',
       callsign: op.context.targetCall,
-      startTime: Date.now(),
-      mode: op.strategy?.state ?? '',
+      // Not yet a logged QSO: no start time or mode. Fixed values keep the
+      // arc the same datum across operator updates (the strategy state moves
+      // every slot), so its tube and dashes carry on (see keepArcObjects).
+      startTime: 0,
+      mode: '',
       frequency: op.context.frequency ?? 0,
     });
 
-    rings.push(buildHighlightedRemoteRing(coords.lat, coords.lon));
+    rings.push(buildHighlightedRemoteRing(coords.lat, coords.lon, rgb));
+    if (text) {
+      labels.push({
+        id: `${op.id}:${op.context.targetCall.trim().toUpperCase()}`,
+        startLat: start.lat,
+        startLng: start.lng,
+        endLat: coords.lat,
+        endLng: coords.lon,
+        altitude,
+        text,
+        phase,
+        rgb: rgb ?? HIGHLIGHT_ARC_COLOR,
+        anchor: 'partner',
+      });
+    }
   }
 
-  return { arcs, rings };
+  return { arcs, rings, labels };
 }
 
-export function buildWorkedGridGlobeModel(items: LogBookWorkedGridItem[]): WorkedGridGlobeModel {
-  const precision4Polygons: WorkedGridPolygon[] = [];
-  const precision4Labels: WorkedGridLabel[] = [];
-  const precision2Map = new Map<string, number>();
-
-  for (const item of items) {
-    const polygon = createGridPolygon(item.grid, 4, item.count, 'worked-grid');
-    const bounds = getGridBounds(item.grid);
-    if (!polygon || !bounds) {
-      continue;
-    }
-
-    precision4Polygons.push(polygon);
-    precision4Labels.push({
-      grid: item.grid,
-      precision: 4,
-      count: item.count,
-      lat: bounds.centerLat,
-      lng: bounds.centerLon,
-      text: item.grid,
-    });
-
-    const twoCharacterGrid = getTwoCharacterGrid(item.grid);
-    if (twoCharacterGrid) {
-      precision2Map.set(twoCharacterGrid, (precision2Map.get(twoCharacterGrid) || 0) + item.count);
-    }
-  }
-
-  const precision2Polygons: WorkedGridPolygon[] = [];
-  const precision2Labels: WorkedGridLabel[] = [];
-
-  for (const [grid, count] of precision2Map.entries()) {
-    const polygon = createGridPolygon(grid, 2, count, 'worked-grid');
-    const bounds = getGridBounds(grid);
-    if (!polygon || !bounds) {
-      continue;
-    }
-
-    precision2Polygons.push(polygon);
-    precision2Labels.push({
-      grid,
-      precision: 2,
-      count,
-      lat: bounds.centerLat,
-      lng: bounds.centerLon,
-      text: grid,
-    });
-  }
-
-  precision2Polygons.sort((left, right) => right.count - left.count || left.grid.localeCompare(right.grid));
-  precision2Labels.sort((left, right) => right.count - left.count || left.grid.localeCompare(right.grid));
-  precision4Polygons.sort((left, right) => right.count - left.count || left.grid.localeCompare(right.grid));
-  precision4Labels.sort((left, right) => right.count - left.count || left.grid.localeCompare(right.grid));
-
+/**
+ * What an operator without a QSO partner sends (its CQ), above its own home
+ * marker. Only while it is set to transmit: an idle operator keeps its last
+ * text but sends nothing. Operators sharing a home stack their labels there.
+ */
+function buildHomeLabel(
+  op: OperatorStatus,
+  homePoint: { lat: number; lng: number },
+  options: InProgressModelOptions,
+): InProgressArcLabel | null {
+  if (!op.isTransmitting && op.isInActivePTT !== true) return null;
+  const text = pickTransmissionText(op, '');
+  if (!text) return null;
+  // Same rule as getOperatorHomes: a grid within a kilometre is the station point.
+  const grid = options.fromOperatorGrid ? op.context.myGrid?.trim().toUpperCase() : undefined;
+  const own = grid ? gridToCoordinates(grid) : null;
+  const atOwnGrid = !!own && haversineDistanceKm(homePoint.lat, homePoint.lng, own.lat, own.lon) >= 1;
+  const at = atOwnGrid && own ? { lat: own.lat, lng: own.lon } : homePoint;
   return {
-    precision2: {
-      polygons: precision2Polygons,
-      labels: precision2Labels,
-    },
-    precision4: {
-      polygons: precision4Polygons,
-      labels: precision4Labels,
-    },
+    id: `${op.id}:home`,
+    startLat: at.lat,
+    startLng: at.lng,
+    endLat: at.lat,
+    endLng: at.lng,
+    altitude: 0,
+    text,
+    phase: resolveInProgressPhase(op, options.slotClock, true),
+    rgb: options.operatorColors?.get(op.id) ?? HIGHLIGHT_ARC_COLOR,
+    anchor: atOwnGrid ? 'operator' : 'station',
   };
+}
+
+/**
+ * Carries globe datum objects over from the previous build of a model.
+ *
+ * globe.gl binds its objects to datum objects. A rebuilt model holds new
+ * objects for the same things (every logbook reload, operator update and
+ * reception refresh rebuilds one), and new objects make globe.gl rebuild
+ * them: every arc tube is dropped and built again, so the arcs blink, and a
+ * ring starts a new pulse at once while the old one plays out, so each
+ * refresh flashes an extra ring. A datum that still describes the same thing
+ * keeps its object instead.
+ *
+ * `mutable` fields may change without making a new datum (an arc's colour
+ * fades with the QSO's age): they are copied onto the kept object, which
+ * globe.gl applies to the same object. Equal datums keep their objects in
+ * order. `previous` maps keys to the objects last shown; the returned `byKey`
+ * is the map for the next call.
+ */
+export function keepDatumObjects<T extends object>(
+  previous: ReadonlyMap<string, T>,
+  next: readonly T[],
+  mutable: readonly (keyof T)[] = [],
+): { items: T[]; byKey: Map<string, T> } {
+  const byKey = new Map<string, T>();
+  const occurrences = new Map<string, number>();
+  const items = next.map((item) => {
+    const identity: Partial<T> = { ...item };
+    for (const field of mutable) delete identity[field];
+    const base = JSON.stringify(identity);
+    const occurrence = occurrences.get(base) ?? 0;
+    occurrences.set(base, occurrence + 1);
+    const key = `${base}#${occurrence}`;
+    const kept = previous.get(key);
+    if (kept) {
+      for (const field of mutable) {
+        if (kept[field] !== item[field]) kept[field] = item[field];
+      }
+    }
+    const shown = kept ?? item;
+    byKey.set(key, shown);
+    return shown;
+  });
+  return { items, byKey };
+}
+
+/** Worked grids of several logbooks as one: counts add up per grid. */
+export function mergeWorkedGridItems(lists: ReadonlyArray<readonly LogBookWorkedGridItem[]>): LogBookWorkedGridItem[] {
+  if (lists.length === 1) return [...lists[0]];
+  const byGrid = new Map<string, LogBookWorkedGridItem>();
+  for (const list of lists) {
+    for (const item of list) {
+      const known = byGrid.get(item.grid);
+      byGrid.set(item.grid, known
+        ? { grid: item.grid, count: known.count + item.count, confirmedCount: known.confirmedCount + item.confirmedCount }
+        : { ...item });
+    }
+  }
+  return Array.from(byGrid.values());
 }
