@@ -9,6 +9,7 @@ import { openLogbookWindow, openPluginPageWindow } from '../../../utils/windowMa
 import { addToast } from '@heroui/toast';
 import { useTranslation } from 'react-i18next';
 import { createLogger } from '../../../utils/logger';
+import { operatorColorCss, useOperatorColors } from '../../../utils/operatorColors';
 import { OperatorPluginPanels } from '../../plugins/OperatorPluginPanels';
 import { AutomationSettingsPanel } from '../automation/AutomationSettingsPanel';
 import { resolvePluginLabel, resolvePluginLabelWithValues, resolvePluginName } from '../../../utils/pluginLocales';
@@ -53,6 +54,7 @@ import { OperatorStrategyAttention, resolveStandaloneActions } from './OperatorS
 import { requestStrategyFrequencyPick } from '../../../utils/strategyFrequencyPick';
 import { OperatorTransmissionStack } from './OperatorTransmissionStack';
 import { NativeOperatorProgress, type NativeTimedMode } from './NativeOperatorProgress';
+import { OperatorTransmitIssueIndicator } from './OperatorTransmitIssueIndicator';
 
 const logger = createLogger('RadioOperator');
 
@@ -96,6 +98,8 @@ export const RadioOperator: React.FC<RadioOperatorProps> = React.memo(({
   const { operators } = useOperators();
   const { currentOperatorId, setCurrentOperatorId } = useCurrentOperatorId();
   const operatorCallsign = operatorStatus.context.myCall || 'N0CALL';
+  const operatorColors = useOperatorColors(React.useMemo(() => operators.map(op => op.id), [operators]));
+  const operatorColor = operatorColors.get(operatorStatus.id);
   const currentSlotInfo = radio.currentSlotInfo;
   const currentSlotMs = radio.currentMode?.slotMs ?? null;
   const modeName = radio.currentMode?.name;
@@ -1191,6 +1195,14 @@ export const RadioOperator: React.FC<RadioOperatorProps> = React.memo(({
         {nativeTimedMode && <NativeOperatorProgress mode={nativeTimedMode}
           enabled={radio.isDecoding} onAir={operatorStatus.isInActivePTT} />}
         <div className="relative flex items-center justify-between h-full">
+          {/* The operator's colour on the live map; only shown with several operators. */}
+          {operatorColor && (
+            <span
+              aria-hidden="true"
+              className="mr-2 h-2.5 w-2.5 flex-shrink-0 rounded-full"
+              style={{ backgroundColor: operatorColorCss(operatorColor) }}
+            />
+          )}
           {/* 左侧 - 发射内容或监听状态 */}
           <div className="min-w-0 flex-1">
             {(() => {
@@ -1208,6 +1220,22 @@ export const RadioOperator: React.FC<RadioOperatorProps> = React.memo(({
                 return (
                   <div className="text-foreground opacity-65 font-bold text-lg">
                     {t('operator.listening', { callsign: operatorCallsign })}
+                  </div>
+                );
+              }
+
+              if (cyclePresentation.isTransmit && cyclePresentation.transmitIssue) {
+                return (
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <OperatorTransmitIssueIndicator issue={cyclePresentation.transmitIssue} />
+                    <div className="min-w-0 flex-1">
+                      <OperatorTransmissionStack
+                        transmissions={currentTransmissions}
+                        fallbackText={cyclePresentation.transmitContent || t('operator.preparingTx')}
+                        variant="header"
+                        tone="warning"
+                      />
+                    </div>
                   </div>
                 );
               }

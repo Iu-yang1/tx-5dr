@@ -23,12 +23,14 @@ import { SlotPacksMessageDisplay } from '../components/radio/digital/SlotPacksMe
 import { RadioMetersPanel } from '../components/radio/control/RadioMetersPanel';
 import { RemoteAccessPopover } from '../components/system/RemoteAccessPopover';
 import { ClockDisplay } from '../components/system/ClockDisplay';
-import { StationInfoPopover } from '../components/station/StationInfoPopover';
+import { StationInfoPopover, useStationTagVisible } from '../components/station/StationInfoPopover';
+import { LiveMapButton } from '../components/livemap/LiveMapButton';
 import { AppBrandAboutLink } from '../components/common/AppBrandAboutLink';
-import { useRadioActions, useConnection, useStationInfo, useRadioModeState } from '../store/radioStore';
+import { useRadioActions, useConnection, useRadioModeState } from '../store/radioStore';
 import { useHasMinRole } from '../store/authStore';
 import { UserRole } from '@tx5dr/contracts';
-import { isElectron, isMacOS } from '../utils/config';
+import { isElectron } from '../utils/config';
+import { useMacTitlebarLeftInset } from '../hooks/useMacTitlebarInset';
 import { useTranslation } from 'react-i18next';
 
 export const LeftLayout: React.FC = React.memo(() => {
@@ -38,22 +40,22 @@ export const LeftLayout: React.FC = React.memo(() => {
   const isJtty = currentMode?.name === 'JTTY';
   const { slotPacksDispatch, clearMyRelatedTimeline } = useRadioActions();
   const connection = useConnection();
-  const stationInfo = useStationInfo();
-  const hasStationContent = !!(stationInfo?.callsign || stationInfo?.name || stationInfo?.qth?.grid || stationInfo?.description);
+  const hasStationContent = useStationTagVisible();
   const [isMobile, setIsMobile] = useState(false);
   const [hoveredMessageFreq, setHoveredMessageFreq] = useState<number | null>(null);
   const [clientCount, setClientCount] = useState(0);
   const [isSpectrumPopedOut, setIsSpectrumPopedOut] = useState(false);
 
-  const stationInfoOffsetClassName = isElectron() && isMacOS()
-    ? 'pl-16'
+  const titlebarLeftInset = useMacTitlebarLeftInset();
+  const stationInfoOffsetClassName = titlebarLeftInset !== null
+    ? ''
     : (isMobile && hasStationContent ? 'pl-0' : 'pl-2');
 
   // 监听频谱独立窗口关闭，恢复主窗口内的频谱显示
   // 注意：SpectrumDisplay 弹出后会被卸载，只有 LeftLayout 始终存活，因此监听必须在此处
   useEffect(() => {
     if (!isElectron() || !isSpectrumPopedOut) return;
-    return window.electronAPI?.window?.onSpectrumWindowClosed(() => setIsSpectrumPopedOut(false));
+    return window.electronAPI?.window?.onSpectrumWindowClosed?.(() => setIsSpectrumPopedOut(false));
   }, [isSpectrumPopedOut]);
 
   // 监听屏幕宽度变化
@@ -119,8 +121,10 @@ export const LeftLayout: React.FC = React.memo(() => {
       {/* 顶部空隙和UTC时间/清空按钮 */}
       <div
         className="flex-shrink-0 flex justify-between items-center gap-2 p-1 px-2 md:p-2 md:px-3 cursor-default select-none"
+        data-tauri-drag-region="deep"
         style={{
           WebkitAppRegion: 'drag',
+          ...(titlebarLeftInset !== null ? { paddingLeft: titlebarLeftInset } : {}),
         } as React.CSSProperties & { WebkitAppRegion: string }}
       >
         {/* 左侧：非Electron环境下显示软件名称 */}
@@ -143,12 +147,20 @@ export const LeftLayout: React.FC = React.memo(() => {
           )}
           <div
             className={`min-w-0 ${stationInfoOffsetClassName}`}
+            data-tauri-drag-region="false"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
           >
-            <StationInfoPopover />
+            <div className="flex min-w-0 items-center gap-1.5">
+              <StationInfoPopover />
+              <LiveMapButton />
+            </div>
           </div>
         </div>
-        <div className="flex flex-shrink-0 items-center gap-0.5 md:gap-1 whitespace-nowrap" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}>
+        <div
+          className="flex flex-shrink-0 items-center gap-0.5 md:gap-1 whitespace-nowrap"
+          data-tauri-drag-region="false"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
+        >
           <Dropdown
             placement="bottom-end"
             classNames={{
