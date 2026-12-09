@@ -3263,13 +3263,9 @@ export class WSServer extends WSMessageHandler {
       await this.digitalRadioEngine.startTuneTone(payload);
     } catch (error) {
       logger.error('startTuneTone failed', error);
-      this.sendToConnection(connectionId, WSMessageType.ERROR, {
-        message: `Failed to start tune tone: ${(error as Error).message}`,
-      });
-      this.sendToConnection(connectionId, WSMessageType.TUNE_TONE_STATUS_CHANGED, {
-        ...this.digitalRadioEngine.getTuneToneStatus(),
-        error: (error as Error).message,
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      this.sendToConnection(connectionId, WSMessageType.TUNE_TONE_STATUS_CHANGED,
+        this.digitalRadioEngine.getTuneToneStatus(message, 'start'));
     }
   }
 

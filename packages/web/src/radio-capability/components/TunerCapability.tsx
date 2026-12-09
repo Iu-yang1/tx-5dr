@@ -56,7 +56,8 @@ export function TunerCapabilitySurface() {
   const tuneDescriptor = useCapabilityDescriptor('tuner_tune');
   const [now, setNow] = useState(Date.now());
   const active = tuneToneStatus.active;
-  const busy = pttStatus.isTransmitting && !active;
+  const releasePending = tuneToneStatus.releasePending === true;
+  const busy = pttStatus.isTransmitting && !active && !releasePending;
   const elapsed = tuneToneStatus.startedAt ? Math.max(0, Math.floor((now - tuneToneStatus.startedAt) / 1000)) : 0;
   useEffect(() => {
     if (!active) return;
@@ -64,13 +65,19 @@ export function TunerCapabilitySurface() {
     return () => clearInterval(id);
   }, [active]);
   useEffect(() => {
-    if (tuneToneStatus.error) addToast({ title: t('radio:tuner.toneStartFailed'), description: tuneToneStatus.error, color: 'danger', timeout: 5000 });
-  }, [t, tuneToneStatus.error]);
+    if (!tuneToneStatus.error) return;
+    const titleKey = tuneToneStatus.errorStage === 'stop'
+      ? 'radio:tuner.toneStopFailed'
+      : tuneToneStatus.errorStage === 'run'
+        ? 'radio:tuner.toneRunFailed'
+        : 'radio:tuner.toneStartFailed';
+    addToast({ title: t(titleKey), description: tuneToneStatus.error, color: 'danger', timeout: 5000 });
+  }, [t, tuneToneStatus.error, tuneToneStatus.errorStage]);
   if (!canControl) return null;
   const handleTone = () => {
     const wsClient = connection.state.radioService?.wsClientInstance;
     if (!wsClient || busy) return;
-    if (active) wsClient.send(WSMessageType.STOP_TUNE_TONE, {});
+    if (active || releasePending) wsClient.send(WSMessageType.STOP_TUNE_TONE, {});
     else wsClient.send(WSMessageType.START_TUNE_TONE, currentOperatorId ? { operatorId: currentOperatorId } : {});
   };
   return <div className="radio-capability-controls w-64 max-w-[calc(100vw-3rem)] py-2 space-y-3">
@@ -86,11 +93,12 @@ export function TunerCapabilitySurface() {
     <section className="space-y-2 border-t border-divider pt-3">
       <div className="text-sm font-medium">{t('radio:tuner.externalTitle')}</div>
       <p className="text-xs text-default-500">{t('radio:tuner.externalDescription')}</p>
-      <Button size="sm" variant={active ? 'solid' : 'flat'} color="danger" onPress={handleTone}
+      <Button size="sm" variant={active || releasePending ? 'solid' : 'flat'} color="danger" onPress={handleTone}
         isDisabled={!connection.state.isConnected || busy} className="w-full font-medium"
         startContent={<FontAwesomeIcon icon={faWaveSquare} className="text-xs" />}>
-        {active ? t('radio:tuner.stopToneTune', { seconds: elapsed }) : t('radio:tuner.startToneTune')}
+        {releasePending ? t('radio:tuner.retryStop') : active ? t('radio:tuner.stopToneTune', { seconds: elapsed }) : t('radio:tuner.startToneTune')}
       </Button>
+      {releasePending && <p role="alert" className="text-xs text-danger-600">{t('radio:tuner.releasePendingHint')}</p>}
       {busy && <p className="text-xs text-warning-600">{t('radio:tuner.toneBusy')}</p>}
     </section>
   </div>;

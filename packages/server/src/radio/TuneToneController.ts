@@ -1,7 +1,7 @@
 import type { PhysicalRadioManager } from './PhysicalRadioManager.js';
 import type { PhysicalTxCoordinator } from '../transmission/PhysicalTxCoordinator.js';
 import { createLogger } from '../utils/logger.js';
-import type { TuneToneStatus } from '@tx5dr/contracts';
+import type { TuneToneErrorStage, TuneToneStatus } from '@tx5dr/contracts';
 
 const logger = createLogger('TuneToneController');
 
@@ -41,13 +41,16 @@ export class TuneToneController {
 
   constructor(private readonly deps: TuneToneControllerDeps) {}
 
-  getStatus(error?: string): TuneToneStatus {
+  getStatus(error?: string, errorStage: TuneToneErrorStage = 'run'): TuneToneStatus {
+    const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
+    const releasePending = !this.active && snapshot.source === 'tune-tone' && snapshot.phase === 'unknown';
     return {
       active: this.active,
       toneHz: this.toneHz,
       startedAt: this.startedAt,
       maxDurationMs: this.maxDurationMs,
-      ...(error ? { error } : {}),
+      ...(error ? { error, errorStage } : {}),
+      ...(releasePending ? { releasePending: true } : {}),
     };
   }
 
@@ -115,12 +118,17 @@ export class TuneToneController {
           }
         });
     } catch (error) {
-      await this.stop('start-error', error instanceof Error ? error.message : String(error));
+      if (this.generation === currentGeneration) await this.stop('start-error');
       throw error;
     }
   }
 
   async stop(_reason = 'manual', error?: string): Promise<void> {
+    const initialSnapshot = this.deps.physicalTxCoordinator.getSnapshot();
+    if (initialSnapshot.source === 'tune-tone' && initialSnapshot.phase === 'unknown') {
+      this.physicalLeaseId = initialSnapshot.leaseId;
+      this.pttAsserted = true;
+    }
     if (!this.active && !this.pttAsserted && !this.physicalLeaseId) {
       if (error) {
         this.deps.emitStatus(this.getStatus(error));
@@ -132,6 +140,7 @@ export class TuneToneController {
     this.clearTimeout();
 
     const shouldReleasePtt = this.pttAsserted;
+    let errorStage: TuneToneErrorStage = 'run';
     this.active = false;
     this.toneHz = null;
     this.startedAt = null;
@@ -154,6 +163,7 @@ export class TuneToneController {
         }
       } catch (pttError) {
         logger.warn('Releasing tune tone PTT failed', pttError);
+        stopError = pttError instanceof Error ? pttError.message : String(pttError);
       }
       const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
       const releaseUncertain = snapshot.leaseId === this.physicalLeaseId
@@ -161,14 +171,18 @@ export class TuneToneController {
       if (!releaseUncertain) {
         this.pttAsserted = false;
         this.physicalLeaseId = null;
-        error = error ?? stopError;
+        if (stopError) {
+          error = stopError;
+          errorStage = 'stop';
+        }
       } else {
         if (stopError) logger.warn('Tune tone physical release remains unconfirmed', { error: stopError });
-        error = error ?? 'PTT release unconfirmed';
+        error = 'PTT release unconfirmed';
+        errorStage = 'stop';
       }
     }
 
-    this.deps.emitStatus(this.getStatus(error));
+    this.deps.emitStatus(this.getStatus(error, errorStage));
   }
 
   private resolveToneHz(options: StartTuneToneOptions): number {
@@ -189,11 +203,17 @@ export class TuneToneController {
   private finishAfterPhysicalCompletion(error?: string): void {
     this.clearTimeout();
     this.active = false;
-    this.pttAsserted = false;
-    this.physicalLeaseId = null;
+    const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
+    const releasePending = snapshot.leaseId === this.physicalLeaseId && snapshot.phase === 'unknown';
+    if (!releasePending) {
+      this.pttAsserted = false;
+      this.physicalLeaseId = null;
+    }
     this.toneHz = null;
     this.startedAt = null;
-    this.deps.emitStatus(this.getStatus(error));
+    this.deps.emitStatus(releasePending
+      ? this.getStatus('PTT release unconfirmed', 'stop')
+      : this.getStatus(error));
   }
 }
 

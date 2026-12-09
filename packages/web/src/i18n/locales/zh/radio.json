@@ -325,7 +325,11 @@
     "startToneTune": "手动单音调谐",
     "stopToneTune": "停止单音调谐 {{seconds}}s",
     "toneBusy": "当前正在发射，无法启动单音调谐。",
-    "toneStartFailed": "启动单音调谐失败"
+    "toneStartFailed": "启动单音调谐失败",
+    "toneRunFailed": "单音调谐意外中断",
+    "toneStopFailed": "未能正常停止调谐",
+    "retryStop": "重试停止调谐",
+    "releasePendingHint": "未确认 PTT 已释放。请重试停止，并在电台上确认已经恢复接收。"
   },
   "fakeFrequency": {
     "toggle": "虚拟频差",

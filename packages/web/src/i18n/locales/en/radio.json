@@ -325,7 +325,11 @@
     "startToneTune": "Manual tone tune",
     "stopToneTune": "Stop tone tune {{seconds}}s",
     "toneBusy": "The transmitter is already active, so tone tune cannot start.",
-    "toneStartFailed": "Failed to start tone tune"
+    "toneStartFailed": "Failed to start tone tune",
+    "toneRunFailed": "Tone tuning was interrupted",
+    "toneStopFailed": "Could not stop tuning cleanly",
+    "retryStop": "Retry stopping tune",
+    "releasePendingHint": "PTT release was not confirmed. Retry stopping and verify the radio is back on receive."
   },
   "fakeFrequency": {
     "toggle": "Virtual Frequency Offset",

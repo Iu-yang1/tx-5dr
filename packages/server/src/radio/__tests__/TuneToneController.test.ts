@@ -173,12 +173,37 @@ describe('TuneToneController', () => {
     expect(statuses[statuses.length - 1]).toMatchObject({
       active: false,
       error: 'PTT release unconfirmed',
+      errorStage: 'stop',
+      releasePending: true,
     });
 
     await controller.stop('manual retry');
     expect(radioManager.setPTT).toHaveBeenLastCalledWith(false);
     expect(statuses[statuses.length - 1]).toMatchObject({ active: false, toneHz: null });
     expect(statuses[statuses.length - 1].error).toBeUndefined();
+  });
+
+  it('keeps an unconfirmed PTT release retryable after natural tone completion', async () => {
+    const { controller, radioManager, physicalTxCoordinator, statuses, playback } = createController();
+
+    await controller.start({ toneHz: 1600 });
+    await vi.waitFor(() => expect(physicalTxCoordinator.getSnapshot().phase).toBe('active'));
+    radioManager.setPTT.mockRejectedValueOnce(new Error('USB write failed'));
+    playback.resolve();
+
+    await vi.waitFor(() => {
+      expect(statuses.at(-1)).toMatchObject({
+        active: false, error: 'PTT release unconfirmed', errorStage: 'stop', releasePending: true,
+      });
+    });
+    expect(physicalTxCoordinator.getSnapshot().phase).toBe('unknown');
+    expect(controller.getStatus().releasePending).toBe(true);
+
+    await controller.stop('manual retry');
+    expect(radioManager.setPTT).toHaveBeenLastCalledWith(false);
+    expect(physicalTxCoordinator.getSnapshot().phase).toBe('idle');
+    expect(statuses.at(-1)?.releasePending).toBeUndefined();
+    expect(statuses.at(-1)?.error).toBeUndefined();
   });
 
   it('releases PTT if tune tone playback is interrupted externally', async () => {
@@ -190,7 +215,7 @@ describe('TuneToneController', () => {
     await vi.waitFor(() => {
       expect(radioManager.setPTT).toHaveBeenCalledWith(false);
       expect(statuses.at(-1)).toMatchObject({
-        active: false, toneHz: null, error: 'playback interrupted',
+        active: false, toneHz: null, error: 'playback interrupted', errorStage: 'run',
       });
     });
   });

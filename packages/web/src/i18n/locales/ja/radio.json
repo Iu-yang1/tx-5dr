@@ -336,7 +336,11 @@
     "startToneTune": "マニュアルモノトーンチューニング",
     "stopToneTune": "単調チューニングを停止 {{seconds}}s",
     "toneBusy": "現在送信中のため、モノトーンチューニングを開始できません。",
-    "toneStartFailed": "モノトーンチューニングの開始に失敗しました"
+    "toneStartFailed": "モノトーンチューニングの開始に失敗しました",
+    "toneRunFailed": "トーンチューニングが中断されました",
+    "toneStopFailed": "チューニングを正常に停止できませんでした",
+    "retryStop": "チューニング停止を再試行",
+    "releasePendingHint": "PTT の解除を確認できませんでした。停止を再試行し、無線機が受信に戻ったことを確認してください。"
   },
   "power": {
     "on": {

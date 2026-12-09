@@ -469,8 +469,11 @@ export const TuneToneStatusSchema = z.object({
   startedAt: z.number().nullable(),
   maxDurationMs: z.number(),
   error: z.string().optional(),
+  errorStage: z.enum(['start', 'run', 'stop']).optional(),
+  releasePending: z.boolean().optional(),
 });
 export type TuneToneStatus = z.infer<typeof TuneToneStatusSchema>;
+export type TuneToneErrorStage = NonNullable<TuneToneStatus['errorStage']>;
 
 export const SquelchStatusSchema = z.object({
   supported: z.boolean(),

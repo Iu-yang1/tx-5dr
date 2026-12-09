@@ -24,6 +24,7 @@ import {
   type RadioPowerTarget,
   type WriteCapabilityPayload,
   type TuneToneStartPayload,
+  type TuneToneErrorStage,
   type TuneToneStatus,
   type CWKeyerStatus,
   type KeyboardPlaceholderValues,
@@ -2092,8 +2093,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     await this.tuneToneController.stop(reason);
   }
 
-  public getTuneToneStatus(): TuneToneStatus {
-    return this.tuneToneController.getStatus();
+  public getTuneToneStatus(error?: string, errorStage?: TuneToneErrorStage): TuneToneStatus {
+    return this.tuneToneController.getStatus(error, errorStage);
   }
 
   public updateTransmitCompensation(compensationMs: number): void {
