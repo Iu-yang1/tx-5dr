@@ -8,8 +8,9 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   addToast: vi.fn(),
   transmitting: false,
-  status: null as TuneToneStatus | null,
+  status: null as unknown as TuneToneStatus,
 }));
+
 vi.mock('@heroui/toast', () => ({ addToast: mocks.addToast }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../store/authStore', () => ({ useCan: () => true }));
@@ -21,7 +22,7 @@ vi.mock('../../store/radioStore', () => ({
   usePTTState: () => ({ pttStatus: { isTransmitting: mocks.transmitting }, tuneToneStatus: mocks.status }),
 }));
 
-const idle: TuneToneStatus = { active: false, toneHz: null, startedAt: null, maxDurationMs: 15000 };
+const idle: TuneToneStatus = { active: false, method: 'audio-tone', toneHz: null, startedAt: null, maxDurationMs: 15000 };
 
 beforeEach(() => {
   mocks.send.mockReset();
@@ -32,15 +33,40 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('tuner surface', () => {
-  it('retries stop rather than starting another tone when release is unconfirmed', () => {
-    mocks.transmitting = true;
-    mocks.status = { ...idle, releasePending: true, error: 'PTT release unconfirmed', errorStage: 'stop' };
+  it('titles the toast by the stage that failed and localizes known errors', () => {
+    mocks.status = { ...idle, error: 'transmitter is busy', errorStage: 'start' };
     render(<TunerCapabilitySurface />);
+
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'radio:tuner.errorTitle.start',
+      description: 'radio:tuner.error.transmitterBusy',
+    }));
+  });
+
+  it('shows an unknown error as sent and toasts each failure once', () => {
+    mocks.status = { ...idle, error: 'CAT timeout', errorStage: 'start' };
+    const { rerender } = render(<TunerCapabilitySurface />);
+    rerender(<TunerCapabilitySurface />);
+    expect(mocks.addToast).toHaveBeenCalledTimes(1);
+    expect(mocks.addToast).toHaveBeenLastCalledWith(expect.objectContaining({ description: 'CAT timeout' }));
+
+    // The same failure again arrives as a new status message.
+    mocks.status = { ...idle, error: 'CAT timeout', errorStage: 'start' };
+    rerender(<TunerCapabilitySurface />);
+    expect(mocks.addToast).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers to retry the stop while the PTT release is unconfirmed', () => {
+    mocks.transmitting = true;
+    mocks.status = { ...idle, error: 'PTT release unconfirmed', errorStage: 'stop', releasePending: true };
+    render(<TunerCapabilitySurface />);
+
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'radio:tuner.errorTitle.stop' }));
     expect(screen.getByText('radio:tuner.releasePendingHint')).toBeTruthy();
-    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'radio:tuner.toneStopFailed' }));
     fireEvent.click(screen.getByRole('button', { name: /radio:tuner\.retryStop/ }));
     expect(mocks.send).toHaveBeenCalledWith(WSMessageType.STOP_TUNE_TONE, {});
   });
+
   it('still prevents a new tune while a different transmission is active', () => {
     mocks.transmitting = true;
     render(<TunerCapabilitySurface />);
