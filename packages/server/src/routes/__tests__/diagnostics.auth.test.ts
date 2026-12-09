@@ -6,6 +6,7 @@ import { buildAbility } from '../../auth/ability.js';
 const mocks = vi.hoisted(() => ({
   listSources: vi.fn(async () => ({ sources: [], limits: {} })),
   upload: vi.fn(async () => ({ uploadId: '3ac3944d-f99e-47cb-a014-d70245639afc' })),
+  listHistory: vi.fn(async () => [{ uploadId: '3ac3944d-f99e-47cb-a014-d70245639afc' }]),
 }));
 
 vi.mock('../../diagnostics/DiagnosticLogUploadService.js', async (importOriginal) => {
@@ -49,6 +50,20 @@ describe('diagnostic routes authorization', () => {
     });
     expect(response.statusCode).toBe(403);
     expect(mocks.listSources).not.toHaveBeenCalled();
+  });
+
+  it('lists upload history for administrators only', async () => {
+    const denied = await app.inject({
+      method: 'GET',
+      url: '/api/diagnostics/uploads',
+      headers: { 'x-role': UserRole.OPERATOR },
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(mocks.listHistory).not.toHaveBeenCalled();
+
+    const allowed = await app.inject({ method: 'GET', url: '/api/diagnostics/uploads' });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json()).toEqual({ uploads: [{ uploadId: '3ac3944d-f99e-47cb-a014-d70245639afc' }] });
   });
 
   it('allows administrators to list sources and submit a bounded request', async () => {
