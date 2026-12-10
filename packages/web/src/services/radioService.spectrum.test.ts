@@ -94,9 +94,9 @@ describe('RadioService spectrum subscription reliability', () => {
     const service = new RadioService();
     const client = mockState.clients[0]!;
 
-    // Versioned RC and stable builds must advertise the injected web build
+    // Stable, RC and nightly builds must advertise the injected web build
     // version, never a stale literal carried over from the 1.0.0 release.
-    expect(CLIENT_BUILD_VERSION).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    expect(CLIENT_BUILD_VERSION).toMatch(/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/);
     expect(client.config.clientVersion).toBe(CLIENT_BUILD_VERSION);
 
     service.subscribeSpectrum('audio');

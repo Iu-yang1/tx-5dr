@@ -192,7 +192,7 @@ async function main() {
     run(process.execPath, prepArgs, { env: { ...process.env, TZ: 'UTC' } });
 
     run(process.execPath, ['scripts/build-mfsk-native.mjs']);
-    run('yarn', ['build', '--filter=!@tx5dr/electron-main', '--filter=!@tx5dr/electron-preload'], { env: { ...process.env, NODE_ENV: 'production' } });
+    run('yarn', ['build'], { env: { ...process.env, NODE_ENV: 'production' } });
     run(process.execPath, ['scripts/verify-app-build-identity.mjs', '--distribution', 'app']);
     if (args['prepackage-tests'] === 'true') {
       run('yarn', ['workspace', '@tx5dr/desktop-supervisor', 'test']);

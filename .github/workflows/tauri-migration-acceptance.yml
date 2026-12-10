@@ -130,13 +130,13 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL: skip
         run: yarn install --immutable --inline-builds
       - name: Verify release policy, installer identity and dependency closure before packaging
-        run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/release-policy.test.mjs scripts/tests/release-http.test.mjs scripts/tests/publication-retry.test.mjs scripts/tests/plugin-market-gate.test.mjs scripts/tests/windows-installer-hooks.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/tauri-fork-runtime.test.mjs
+        run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/release-policy.test.mjs scripts/tests/release-http.test.mjs scripts/tests/publication-retry.test.mjs scripts/tests/plugin-market-gate.test.mjs scripts/tests/windows-installer-hooks.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/host-build-entrypoints.test.mjs
       - name: Stage portable Node for the isolated runtime
         run: |
           mkdir -p resources/bin/linux-x64
           install -m 0755 "$(command -v node)" resources/bin/linux-x64/node
       - name: Compile and test isolated staged runtime before native packaging
-        run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only --channel nightly
+        run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only --channel nightly --prepackage-tests
         env:
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
   candidate:

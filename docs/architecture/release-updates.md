@@ -35,7 +35,7 @@ commits the unified channel catalog. This sequence is serialized but is not an
 atomic transaction across providers; partial failure requires verified recovery.
 The website uses the stable catalog as its complete-release recommendation.
 
-The Tauri coordinator is the sole Host release owner. The retired Electron and P9 RC dispatchers must not publish new Host builds. Integration acceptance calls the same reusable product workflows with verify-only inputs; it does not update public channels. Desktop package smoke covers extracted DEB, RPM, AppImage, NSIS and DMG payloads. Existing Electron releases remain immutable and continue to use their original metadata.
+The Tauri coordinator is the sole Host release owner. The retired Electron and P9 RC dispatchers must not publish new Host builds. Default Host build, lint, test and development commands exclude retired Electron workspaces. Their manifests remain temporarily for lockfile compatibility, but cannot participate in the active Tauri build graph. Integration acceptance calls the same reusable product workflows with verify-only inputs; it does not update public channels. Desktop package smoke covers extracted DEB, RPM, AppImage, NSIS and DMG payloads. Existing Electron releases remain immutable and continue to use their original metadata.
 
 Current triggers, source gates, signing, artifact recovery and cleanup procedures
 are maintained in the [release skill](../../.agents/skills/tx5dr-release/SKILL.md),

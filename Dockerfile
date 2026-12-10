@@ -32,6 +32,10 @@ RUN apt-get update && apt-get install -y \
     pkg-config \
     libasound2-dev \
     libpulse-dev \
+    libopus-dev \
+    libudev-dev \
+    libusb-1.0-0-dev \
+    portaudio19-dev \
     libx11-dev \
     libxrandr-dev \
     libxinerama-dev \
@@ -53,7 +57,7 @@ WORKDIR /app
 
 # 复制包管理文件以利用Docker缓存
 COPY package.json yarn.lock turbo.json ./
-RUN corepack prepare "$(node -p \"require('./package.json').packageManager\")" --activate && yarn --version
+RUN corepack prepare "$(node -p 'require("./package.json").packageManager')" --activate && yarn --version
 
 # 复制Yarn配置
 COPY .yarnrc.yml ./
