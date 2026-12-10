@@ -693,6 +693,10 @@ export class ConfigManager {
       if (key === 'operators' && Array.isArray(userConfig[key])) {
         result[key] = userConfig[key].map((operator: any) => ({ ...operator }));
       // 特殊处理 volumeGainMap：直接使用用户配置（不深度合并）
+      } else if (key === 'decodeWindowSettings' || key === 'nativeDecodePreferences') {
+        // These are complete saved receiver settings. Deep-merging maximum
+        // defaults would silently reinsert overrides a user cleared after upgrade.
+        result[key] = userConfig[key];
       } else if (key === 'volumeGainMap' && typeof userConfig[key] === 'object') {
         result[key] = userConfig[key];
       // 特殊处理 profiles 数组：直接使用用户配置

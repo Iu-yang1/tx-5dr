@@ -60,6 +60,19 @@ describe('ConfigManager audio identity persistence', () => {
     await rm(configDir, { recursive: true, force: true });
   });
 
+  it('does not restore maximum overrides after a user changes them and restarts', async () => {
+    await configManager.updateDecodeWindowSettings({decodeDepth:1,ft8:{preset:'balanced',tuning:{}},ft4:{preset:'lightweight'}});
+    const state=configManager.getNativeDecodePreferencesState();
+    await configManager.updateNativeDecodePreferences('Q65',state.revision,{...state.preferences.Q65,depth:1,averaging:false});
+    await configManager.flush();
+    resetSingletons();
+    configManager=ConfigManager.getInstance();
+    await configManager.initialize();
+    expect(configManager.getDecodeWindowSettings()).toEqual({decodeDepth:1,ft8:{preset:'balanced',tuning:{}},ft4:{preset:'lightweight'}});
+    expect(configManager.getNativeDecodePreferencesState().preferences.Q65).toMatchObject({depth:1,averaging:false});
+    expect(configManager.getNativeDecodePreferencesState().revision).toBe(state.revision+1);
+  });
+
   it('persists the N1MM interface settings across a fresh ConfigManager instance',async()=>{
     const initial=configManager.getN1MMInterfaceConfig();
     const config={...initial,cat:{...initial.cat,enabled:true,port:14533,com:'COM42'},winkey:{...initial.winkey,enabled:true,com:'COM43'},udp:{...initial.udp,stationCall:'BG8GLR'},fastPoll:true};
