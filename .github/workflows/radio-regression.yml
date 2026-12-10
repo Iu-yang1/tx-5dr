@@ -14,22 +14,21 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  TAURI_CANDIDATE: ${{ (github.event.pull_request.head.ref || github.ref_name) == 'integration/tauri-v2-20261209' }}
-
 jobs:
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.15.1'
-      - name: Enable Yarn
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Detect actual desktop runtime from checked-out source
+        shell: bash
         run: |
-          corepack enable
-          corepack prepare yarn@4.12.0 --activate
+          if [ -f packages/tauri-app/src-tauri/Cargo.toml ] && [ ! -f packages/electron-preload/tsconfig.json ]; then
+            echo 'TAURI_CANDIDATE=true' >> "$GITHUB_ENV"
+          else
+            echo 'TAURI_CANDIDATE=false' >> "$GITHUB_ENV"
+          fi
       - name: Verify Host version consistency
         run: node scripts/check-version-consistency.mjs
       - name: System dependencies
@@ -157,13 +156,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.15.1'
-      - name: Enable Yarn
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Detect actual desktop runtime from checked-out source
+        shell: bash
         run: |
-          corepack enable
-          corepack prepare yarn@4.12.0 --activate
+          if [ -f packages/tauri-app/src-tauri/Cargo.toml ] && [ ! -f packages/electron-preload/tsconfig.json ]; then
+            echo 'TAURI_CANDIDATE=true' >> "$GITHUB_ENV"
+          else
+            echo 'TAURI_CANDIDATE=false' >> "$GITHUB_ENV"
+          fi
       - name: System dependencies
         run: |
           sudo apt-get update -qq

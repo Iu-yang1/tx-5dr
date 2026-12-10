@@ -32,11 +32,11 @@ process.once('message', (raw: unknown) => {
     process.exitCode = 1;
     return;
   }
-  process.send(reply, (error) => {
+  process.send(reply, (error: Error | null) => {
     if (!error) return;
     process.stderr.write('Native TX IPC send failed: ' + error.message + '\n');
     process.exitCode = 1;
     clearTimeout(timeout);
-    if (process.connected) process.disconnect();
+    if (process.connected) process.disconnect?.();
   });
 });

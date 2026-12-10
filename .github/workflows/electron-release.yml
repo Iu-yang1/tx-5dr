@@ -37,9 +37,27 @@ permissions:
   contents: write
 
 jobs:
+  legacy-runtime:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.runtime.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: runtime
+        shell: bash
+        run: |
+          if [ -f packages/tauri-app/src-tauri/Cargo.toml ] && [ ! -f packages/electron-preload/tsconfig.json ]; then
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            echo 'Tauri source: use the artifact-only app-release workflow during migration.'
+          else
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
   build:
+    needs: legacy-runtime
     # Explicit merge opt-out: preserve normal nightly behavior for later pushes.
-    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip release]')) }}
+    if: ${{ needs.legacy-runtime.outputs.enabled == 'true' && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip release]')) }}
     strategy:
       fail-fast: false
       matrix:

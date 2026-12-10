@@ -28,6 +28,10 @@ jobs:
         run: |
           set -euo pipefail
           test "${GITHUB_REF}" = 'refs/heads/main' || { echo 'Only main can request official release'; exit 1; }
+          if [ -f packages/tauri-app/src-tauri/Cargo.toml ] && [ ! -f packages/electron-preload/tsconfig.json ]; then
+            echo 'Tauri publication orchestration is not yet enabled; use artifact verification.' >&2
+            exit 1
+          fi
           VERSION=$(tr -d '\r\n ' < release/official-version.txt)
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "Invalid version: $VERSION"; exit 1; }
           PACKAGE_VERSION=$(node -p "require('./package.json').version")

@@ -192,6 +192,20 @@ async function main() {
     run(process.execPath, ['scripts/build-mfsk-native.mjs']);
     run('yarn', ['build', '--filter=!@tx5dr/electron-main', '--filter=!@tx5dr/electron-preload'], { env: { ...process.env, NODE_ENV: 'production' } });
     run(process.execPath, ['scripts/verify-app-build-identity.mjs', '--distribution', 'app']);
+    if (args['prepackage-tests'] === 'true') {
+      run('yarn', ['workspace', '@tx5dr/desktop-supervisor', 'test']);
+      run('yarn', ['workspace', '@tx5dr/server', 'exec', 'vitest', 'run', '--pool=forks', '--maxWorkers=2',
+        'src/decode/__tests__/mfsk-worker-path.test.ts', 'src/decode/__tests__/MfskNativeAdapter.test.ts',
+        'src/decode/__tests__/MfskMultimodeRuntime.test.ts', 'src/decode/__tests__/MfskLiveRxService.test.ts',
+        'src/decode/__tests__/MfskNativeTxService.test.ts', 'src/plugin/__tests__/PluginManager.standard-qso.test.ts',
+        'src/websocket/__tests__/WSServer.test.ts', 'src/subsystems/__tests__/TransmissionPipeline.test.ts',
+        'src/scripts/__tests__/check-native-modules.test.ts', 'src/diagnostics/__tests__/DiagnosticLogUploadService.test.ts',
+        'src/observability/__tests__/TelemetryService.test.ts']);
+      run('yarn', ['workspace', '@tx5dr/web', 'exec', 'vitest', 'run',
+        'src/services/radioService.spectrum.test.ts', 'src/utils/pluginLocales.action.test.ts',
+        'src/utils/renderGlobeCard.test.ts', 'src/utils/liveDecodeCard.test.ts', 'src/utils/receptionPointCard.test.ts',
+        'src/components/logbook/LiveTargetCard.test.tsx']);
+    }
     run(process.execPath, ['scripts/prepare-app-resources.mjs', '--platform', platform, '--arch', arch]);
 
     // Stage-only CI exercises the same isolated runtime before spending time
@@ -202,6 +216,10 @@ async function main() {
         env: { ...process.env, SOURCE_SHA: headSha },
       });
       return;
+    }
+
+    if (args['prepackage-tests'] === 'true') {
+      run('cargo', ['test', '--locked', '--manifest-path', 'packages/tauri-app/src-tauri/Cargo.toml']);
     }
 
     // Prevent stale installers from satisfying acceptance after an incremental build.
