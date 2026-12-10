@@ -53,7 +53,7 @@ import { isPrepareShutdownSuccess } from './prepareShutdown.js';
 import { RemoteGatewaySupervisor, RemoteGatewayStartError } from './remoteGatewayProcess.js';
 import { registerSensitiveLogValue } from './sensitiveLog.js';
 import { classifyPhysicalMemoryPressure, MemorySnapshotHistory, type ProcessMemorySample } from './memoryPressure.js';
-import { sampleWebviewProcesses } from './processMemory.js';
+import { sampleWebviewProcesses, sampleMacosRendererMemory } from './processMemory.js';
 import { PublicTunnelManager, type PublicTunnelUpdate } from './publicTunnel.js';
 import { awaitServerReadyWithCleanup } from './serverStartupCleanup.js';
 import { DesktopSettingsStore, type DesktopSettings } from './settingsStore.js';
@@ -190,7 +190,10 @@ export class DesktopSupervisor {
     this.settingsStore = new DesktopSettingsStore(getAppConfigDir());
     this.publicTunnel = new PublicTunnelManager(getAppConfigDir());
     this.startupLogs = new StartupLogHub(getAppLogsDir());
-    this.memoryTimer = setInterval(() => void this.recordMemory('periodic'), 60_000);
+    this.memoryTimer = setInterval(() => {
+      // macOS XPC renderers require fresh PIDs from the native host.
+      if (process.platform !== 'darwin' || !process.env.TX5DR_SUPERVISOR_PARENT_PID) void this.recordMemory('periodic');
+    }, 60_000);
     this.memoryTimer.unref();
 
     this.browserLoginAuth = new BrowserLoginAuthService({
@@ -241,7 +244,12 @@ export class DesktopSupervisor {
     return this.memoryHistory.snapshot();
   }
 
-  private async recordMemory(reason: string): Promise<void> {
+  async recordNativeWebviewMemory(pids: number[] | null): Promise<void> {
+    if (process.platform !== 'darwin') throw new Error('native_webview_sample_not_supported');
+    await this.recordMemory('native-webviews', pids);
+  }
+
+  private async recordMemory(reason: string, nativePids?: number[] | null): Promise<void> {
     if (this.memorySampling || this.shuttingDown) return;
     this.memorySampling = true;
     const system = this.getMemoryPressure();
@@ -251,7 +259,9 @@ export class DesktopSupervisor {
       processes: [{ pid: process.pid, type: 'supervisor', privateKiB: null, workingSetKiB: rss }],
     };
     try {
-      const result = await sampleWebviewProcesses(Number(process.env.TX5DR_SUPERVISOR_PARENT_PID));
+      const result = nativePids === undefined
+        ? await sampleWebviewProcesses(Number(process.env.TX5DR_SUPERVISOR_PARENT_PID))
+        : await sampleMacosRendererMemory(nativePids);
       sample.webviewScope = result.scope;
       sample.processes.push(...result.processes);
     } catch {

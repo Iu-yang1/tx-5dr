@@ -99,3 +99,34 @@ export async function sampleWebviewProcesses(hostPid: number, platform = process
   }
   return { scope: 'host-descendants', processes };
 }
+
+// WKWebView's native PID list is supplied by the authenticated host, not by the
+// browser or a name-based global scan. The process table only supplies counters.
+export function normalizeRendererPids(value: unknown): number[] {
+  if (!Array.isArray(value) || value.length > 256 || value.some(pid => !Number.isSafeInteger(pid) || pid <= 1)) {
+    throw new Error('invalid_renderer_pids');
+  }
+  return [...new Set(value as number[])];
+}
+
+export function parseMacosRendererMemory(text: string, pids: number[]): ProcessMemory[] {
+  const wanted = new Set(pids);
+  const seen = new Set<number>();
+  return text.split(/\r?\n/).flatMap(line => {
+    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/);
+    if (!match) return [];
+    const pid = Number(match[1]), rss = Number(match[2]);
+    // A renderer can exit between the native PID query and ps. Check its
+    // process identity as well, to avoid counting an unrelated reused PID.
+    if (!wanted.has(pid) || seen.has(pid) || !/WebKit\.WebContent|WebKitWebProcess|\/WebContent$/i.test(match[3])) return [];
+    seen.add(pid);
+    return [{ pid, type: 'webview-renderer', workingSetKiB: rss, privateKiB: null }];
+  }).sort((a, b) => a.pid - b.pid);
+}
+
+export async function sampleMacosRendererMemory(pids: number[] | null): Promise<{ scope: Scope; processes: ProcessMemory[] }> {
+  if (pids === null) return { scope: 'unsupported', processes: [] };
+  if (!pids.length) return { scope: 'native-webview-pids', processes: [] };
+  const { stdout } = await exec('/bin/ps', ['-axo', 'pid=,rss=,comm='], { timeout: 10_000, maxBuffer: 8 * 1024 * 1024 });
+  return { scope: 'native-webview-pids', processes: parseMacosRendererMemory(stdout, pids) };
+}

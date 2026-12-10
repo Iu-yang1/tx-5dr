@@ -25,7 +25,7 @@ export interface ProcessMemorySample {
   at: number;
   reason: string;
   system: PhysicalMemoryPressure;
-  webviewScope?: 'host-descendants' | 'unsupported' | 'unavailable';
+  webviewScope?: 'host-descendants' | 'native-webview-pids' | 'unsupported' | 'unavailable';
   processes: Array<{
     pid: number;
     type: string;

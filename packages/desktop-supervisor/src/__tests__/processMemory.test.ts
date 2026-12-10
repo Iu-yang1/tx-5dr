@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLinuxProcessTable, parseWindowsProcessTable, selectWebviewProcesses, parseLinuxPrivateKiB, sampleWebviewProcesses } from '../processMemory.js';
+import { parseLinuxProcessTable, parseWindowsProcessTable, selectWebviewProcesses, parseLinuxPrivateKiB, sampleWebviewProcesses, parseMacosRendererMemory, normalizeRendererPids } from '../processMemory.js';
 
 describe('desktop WebView process attribution', () => {
   it('follows descendants and excludes renderers owned by other applications', () => {
@@ -27,4 +27,16 @@ describe('desktop WebView process attribution', () => {
     expect(await sampleWebviewProcesses(123, 'darwin')).toEqual({ scope: 'unsupported', processes: [] });
     expect(await sampleWebviewProcesses(NaN, 'linux')).toEqual({ scope: 'unavailable', processes: [] });
   });
+});
+
+it('attributes macOS XPC RSS only to native WebView PIDs and deduplicates shared processes', () => {
+  const pids = normalizeRendererPids([12, 12, 15, 16]);
+  expect(pids).toEqual([12, 15, 16]);
+  const text = '12 4096 /System/Library/.../com.apple.WebKit.WebContent\n13 8192 com.apple.WebKit.WebContent\n15 512 unrelated\n16 3072 /System/Library/.../WebContent\n12 4096 com.apple.WebKit.WebContent\n';
+  expect(parseMacosRendererMemory(text, pids)).toEqual([
+    { pid: 12, type: 'webview-renderer', workingSetKiB: 4096, privateKiB: null },
+    { pid: 16, type: 'webview-renderer', workingSetKiB: 3072, privateKiB: null },
+  ]);
+  expect(() => normalizeRendererPids(['12'])).toThrow('invalid_renderer_pids');
+  expect(() => normalizeRendererPids([0])).toThrow('invalid_renderer_pids');
 });

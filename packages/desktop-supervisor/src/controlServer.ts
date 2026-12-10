@@ -5,6 +5,7 @@ import { PublicTunnelUpdateSchema } from '@tx5dr/contracts';
 import { getAppCacheDir, getAppConfigDir, getAppDataDir, getAppLogsDir } from './appPaths.js';
 import { registerSensitiveLogValue } from './sensitiveLog.js';
 import { DesktopSupervisor } from './supervisor.js';
+import { normalizeRendererPids } from './processMemory.js';
 import { createLogger } from './utils/logger.js';
 
 const logger = createLogger('ControlServer');
@@ -120,6 +121,14 @@ export async function startControlServer(
 
     if (method === 'GET' && pathname === '/memory/pressure') {
       sendJson(res, 200, supervisor.getMemoryPressure());
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/memory/native-webviews') {
+      const body = await readJsonBody(req);
+      const pids = body.rendererPids === null ? null : normalizeRendererPids(body.rendererPids);
+      await supervisor.recordNativeWebviewMemory(pids);
+      sendJson(res, 200, { ok: true });
       return;
     }
 

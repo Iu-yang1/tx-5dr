@@ -8,6 +8,8 @@ mod tray;
 mod updater;
 mod windows;
 mod zoom;
+#[cfg(target_os = "macos")]
+mod webview_memory;
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -143,6 +145,9 @@ pub fn run() {
             // Create initial main window immediately displaying loading.html.
             windows::create_embedded_main_window(app.handle(), None)
                 .map_err(std::io::Error::other)?;
+
+            #[cfg(target_os = "macos")]
+            webview_memory::start(app.handle().clone());
 
             // Pump SSE events from the Node desktop supervisor to Tauri windows.
             let app_for_sse = app.handle().clone();

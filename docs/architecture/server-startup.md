@@ -270,3 +270,7 @@ The supervisor samples the Tauri host's descendant WebView processes asynchronou
 ### Windows browser-process failure
 
 A WebView2 browser-process exit takes the recreation path instead of the renderer reload path. It destroys the embedded/shell windows (remote station profiles are not deliberately destroyed), waits for their window registrations to disappear, and opens a fresh embedded main window against the ready server. Secondary embedded windows can be reopened through their original entry points. No server restart, data-directory deletion or PTT replay is performed. Manual tray recovery also recreates the embedded windows if normal navigation reports failure. Real WebView2 browser crash injection is still required.
+
+### macOS renderer RSS attribution
+
+The macOS host now queries each WKWebView's live content-process PID on its native UI thread through the optional WebKit `_webProcessIdentifier` SPI. The project already enables macOS private APIs for direct distribution. The selector is checked before use; unsupported OS versions report unavailable attribution without interrupting operation. The authenticated supervisor measures RSS only for these PIDs, verifies the WebKit process identity and deduplicates shared renderers. Private memory remains unknown rather than fabricating a value. No browser-supplied process identifiers are accepted through the public station bridge. This diagnostic is best-effort and not a release gate for radio operation.
