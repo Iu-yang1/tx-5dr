@@ -126,11 +126,15 @@ jobs:
 
       - name: Build and inspect the actual candidate installer
         run: node scripts/build-app-local-ci.mjs --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
-      - name: Supervisor and WebSocket regression
+      - name: Tauri Rust unit and bridge policy tests
+        run: cargo test --locked --manifest-path packages/tauri-app/src-tauri/Cargo.toml
+      - name: Supervisor and server IPC regression
         shell: bash
         run: |
           yarn workspace @tx5dr/desktop-supervisor test
-          yarn workspace @tx5dr/web exec vitest run src/services/radioService.spectrum.test.ts src/utils/pluginLocales.action.test.ts
+          yarn workspace @tx5dr/server exec vitest run --pool=forks --maxWorkers=2 src/decode/__tests__/mfsk-worker-path.test.ts src/decode/__tests__/MfskNativeAdapter.test.ts src/plugin/__tests__/PluginManager.standard-qso.test.ts src/websocket/__tests__/WSServer.test.ts src/subsystems/__tests__/TransmissionPipeline.test.ts
+      - name: Web plugin response and spectrum regression
+        run: yarn workspace @tx5dr/web exec vitest run src/services/radioService.spectrum.test.ts src/utils/pluginLocales.action.test.ts
       - name: Preserve candidate artifacts (not a release)
         uses: actions/upload-artifact@v4
         with:
