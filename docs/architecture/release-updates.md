@@ -24,16 +24,10 @@ artifacts while referenced by clients or manifests.
 Versioned manifests contain product, channel, version, source SHA, asset size,
 hash, installation metadata and release notes. Missing `schema_version` selects
 the explicit legacy decoder. Consumers validate the requested product/channel;
-CDN failure may use GitHub for the same target, never another channel. Once
+This fork defaults to GitHub Releases; an explicitly configured mirror may be used for the same target, never another channel. Once
 selected, a download/install is bound to its exact URL and checksum.
 
-Assets live under `tx-5dr/<product>/builds/<version>/`. The coordinator builds
-all Host products from one SHA and checks their required outputs before
-promotion. Version assets cannot be replaced with different bytes. Publication
-exposes the version Release, updates product pointers and Docker aliases, then
-commits the unified channel catalog. This sequence is serialized but is not an
-atomic transaction across providers; partial failure requires verified recovery.
-The website uses the stable catalog as its complete-release recommendation.
+Assets, the product manifests and catalog live on the immutable GitHub version Release. The coordinator builds all Host products from one SHA and checks required outputs and SHA-256 hashes before promotion. Version assets cannot be replaced with different bytes. Stable desktop compatibility uses `latest.json` in addition to `app-manifest.json`; nightly product pointers use the existing rolling GitHub Releases. Docker aliases are promoted separately; partial failure requires verified recovery. No OSS credentials are required by this fork.
 
 The Tauri coordinator is the sole Host release owner. The retired Electron and P9 RC dispatchers must not publish new Host builds. The retired Electron source workspaces and direct build dependencies are removed. The legacy installer migration identity and bridge compatibility remain intentionally supported. Integration acceptance calls the same reusable product workflows with verify-only inputs; it does not update public channels. Desktop package smoke covers extracted DEB, RPM, AppImage, NSIS and DMG payloads. Existing Electron releases remain immutable and continue to use their original metadata.
 
@@ -51,7 +45,7 @@ compatibility of Host data or third-party plugin data.
 
 | Distribution | Owner | Installation boundary |
 | --- | --- | --- |
-| Desktop App (`app`) | Desktop supervisor (`@tx5dr/desktop-supervisor`) + Tauri native Minisign updater (`@tx5dr/tauri-app`) | Minisign-verified Tauri updater or explicit package download; embedded Server does not keep a second preference |
+| Desktop App (`app`) | Desktop supervisor (`@tx5dr/desktop-supervisor`) + Tauri native Minisign updater (`@tx5dr/tauri-app`) | Explicit package download for unsigned fork releases; Minisign is still required for any automatic Tauri installation; embedded Server does not keep a second preference |
 | Linux Server | Shared server/CLI preference logic | Admin webpage selects; terminal CLI downloads, verifies and installs |
 | Android Runtime | Native shell; Server consumes its read-only state projection | Trusted local WebView can open native updates; LAN browsers cannot install |
 | Docker | Server preference projects the chosen target | Operator recreates container using image/digest and preserved volume; no Docker socket service |

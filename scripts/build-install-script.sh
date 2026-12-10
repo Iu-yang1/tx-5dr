@@ -57,7 +57,7 @@ install_src = re.sub(
 online_hook = '''
 # Auto-download latest nightly package when no local .deb/.rpm was provided.
 tx5dr_online_install_missing_package() {
-    local _dl_family _fallback_tag _asset_name _pkg_ext _fallback_url
+    local _dl_family _fallback_tag _asset_name _pkg_ext
     local _tmp_dir PKG_FILE _resolved_url _resolved_sha _preferred_source
     local _source _manifest_json _install_ok
     local -a _sources
@@ -71,7 +71,6 @@ tx5dr_online_install_missing_package() {
         _asset_name="TX-5DR-${_fallback_tag%-server}-server-linux-${ARCH}.deb"
     fi
     _pkg_ext="${_asset_name##*.}"
-    _fallback_url="$(get_github_release_asset_url "$_fallback_tag" "$_asset_name")"
     _resolved_url=""
     _resolved_sha=""
     _preferred_source="github"
@@ -91,7 +90,7 @@ tx5dr_online_install_missing_package() {
         if _manifest_json=$(fetch_server_manifest_from_source "$_source" 2>/dev/null); then
             _resolved_url=$(get_server_manifest_package_url_for_source "$_manifest_json" "${ARCH}" "$_pkg_ext" "$_source" 2>/dev/null || true)
             _resolved_sha=$(get_server_manifest_package_sha256 "$_manifest_json" "${ARCH}" "$_pkg_ext" 2>/dev/null || true)
-            if [[ -n "$_resolved_url" ]]; then
+            if [[ -n "$_resolved_url" && "$_resolved_sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
                 break
             fi
         fi

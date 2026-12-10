@@ -65,3 +65,16 @@ test('unsigned GitHub-only packages keep hashes and do not advertise automatic u
     assert.equal(asset.auto_update, undefined);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('fork release workflows do not require external signing or OSS secrets', async () => {
+  const workflows = ['app-release.yml', 'release.yml', 'retry-release-publication.yml', 'server-release.yml', 'tauri-migration-acceptance.yml'];
+  for (const workflow of workflows) {
+    const source = await readFile(new URL('../../.github/workflows/' + workflow, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /secrets\.(?:TAURI_SIGNING_PRIVATE_KEY|TAURI_UPDATER_PUBKEY|APPLE_CERTIFICATE_BASE64|APPLE_CERTIFICATE_PASSWORD|APPLE_ID|APPLE_APP_SPECIFIC_PASSWORD|APPLE_TEAM_ID|ALIYUN_ACCESS_KEY_ID|ALIYUN_ACCESS_KEY_SECRET|OSS_BUCKET|OSS_ENDPOINT|OSS_BASE_URL)\b/);
+    assert.doesNotMatch(source, /scripts\/install-ossutil\.sh/);
+  }
+  const publisher = await readFile(new URL('../publish-release.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(publisher, /process\.env\.OSS_/);
+  assert.match(publisher, /GitHub asset digest mismatch/);
+  assert.match(publisher, /Immutable asset conflict/);
+});
