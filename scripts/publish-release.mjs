@@ -5,7 +5,6 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { resolveHostVersion } from './host-version.mjs';
 import { validateReleaseVersion } from './resolve-release-identity.mjs';
-import { readReleaseResource } from './release-http.mjs';
 import { assertPluginMarketIndexAvailable, DEFAULT_PLUGIN_MARKET_INDEX_URL } from './plugin-market-gate.mjs';
 
 async function sha256(stream) {
@@ -18,7 +17,7 @@ const repo = process.env.GITHUB_REPOSITORY;
 const sha = process.env.SOURCE_SHA;
 const tagInput = process.env.RELEASE_VERSION || '';
 const channel = tagInput ? 'release' : 'nightly';
-for (const name of ['OSS_ACCESS_KEY_ID', 'OSS_ACCESS_KEY_SECRET', 'OSS_BUCKET', 'OSS_ENDPOINT', 'OSS_BASE_URL', 'GH_TOKEN', 'SOURCE_SHA', 'GITHUB_REPOSITORY']) {
+for (const name of ['GH_TOKEN', 'SOURCE_SHA', 'GITHUB_REPOSITORY']) {
   if (!process.env[name]) throw new Error(`Missing publication configuration: ${name}`);
 }
 if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Full source SHA required');
@@ -38,18 +37,10 @@ const date = run('git', ['show', '-s', '--format=%cI', sha]);
 const stamp = new Date(date).toISOString().replace(/[-:T]/g, '').slice(0, 12);
 const version = resolveHostVersion({ sourceVersion: root.version, channel, releaseVersion: tagInput, buildStamp: stamp, commit: sha });
 const tag = tagInput || `build-${version}`;
-const base = process.env.OSS_BASE_URL.replace(/\/+$/, '');
-const bucket = process.env.OSS_BUCKET;
-const region = process.env.OSS_REGION || /oss-([a-z0-9-]+)\.aliyuncs\.com/.exec(process.env.OSS_ENDPOINT)?.[1];
-if (!region) throw new Error('Missing OSS region');
+const base = 'https://github.com';
+const objectPrefix = `${repo}/releases/download/${tag}`;
 const staging = path.resolve('release-staging');
 await fs.mkdir(staging, { recursive: true });
-const config = path.join(process.env.RUNNER_TEMP || staging, 'tx5dr-oss.conf');
-await fs.writeFile(config, `[Credentials]\nlanguage=EN\nregion=${region}\nendpoint=${process.env.OSS_ENDPOINT}\naccessKeyID=${process.env.OSS_ACCESS_KEY_ID}\naccessKeySecret=${process.env.OSS_ACCESS_KEY_SECRET}\n`, { mode: 0o600 });
-// ossutil prints transfer progress for as long as an upload runs. Captured,
-// a slow upload overflowed the output buffer (spawnSync ENOBUFS) and killed
-// the publication; nothing reads it, so it goes straight to the job log.
-const oss = (...args) => { execFileSync('ossutil', [...args, '-c', config], { stdio: ['ignore', 'inherit', 'inherit'] }); };
 async function files(directory) {
   const result = [];
   for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
@@ -74,18 +65,22 @@ for (const file of inputFiles) {
   const allowed = product === 'docker' ? name === 'docker.json'
     : product === 'android-runtime' ? name.endsWith('.tar.gz')
     : product === 'server' ? /\.(deb|rpm)$/.test(name)
-    : /\.(dmg|tar\.gz|sig|zip|deb|rpm|7z|exe|AppImage)$/.test(name);
+    : /\.(dmg|tar\.gz|zip|deb|rpm|7z|exe|AppImage)$/.test(name);
   if (!allowed) throw new Error(`Unexpected distributable: ${name}`);
   await fs.copyFile(file, path.join(staging, product, name));
 }
-run('bash', ['scripts/build-install-script.sh']);
+execFileSync('bash', ['scripts/build-install-script.sh'], { stdio: 'inherit', env: {
+  ...process.env, TX5DR_GITHUB_REPO: repo, TX5DR_DOWNLOAD_BASE_URL: '',
+  TX5DR_INSTALL_RELEASE_TAG: channel === 'release' ? `${tag}-server` : 'nightly-server',
+  TX5DR_INSTALL_VERSION: version,
+} });
 await fs.writeFile(path.join(staging, 'server', 'install-online.sh'), (await fs.readFile('dist/install-online.sh', 'utf8')).replaceAll('TX5DR_UPDATE_CHANNEL:-nightly', `TX5DR_UPDATE_CHANNEL:-${channel}`));
 for (const product of Object.keys(products)) {
   const directory = path.join(staging, product);
   const output = path.join(staging, `${product}-manifest.json`);
-  const args = ['scripts/generate-oss-manifest.mjs', '--product', product, '--channel', channel, '--tag', tag, '--version', version, '--commit', sha, '--published-at', date, '--base-url', base, '--object-prefix', `tx-5dr/${product}/builds/${version}`, '--github-base-url', 'https://github.com', '--github-object-prefix', `${repo}/releases/download/${tag}`, '--release-notes', notes, '--output', output];
+  const args = ['scripts/generate-oss-manifest.mjs', '--product', product, '--channel', channel, '--tag', tag, '--version', version, '--commit', sha, '--published-at', date, '--base-url', base, '--object-prefix', objectPrefix, '--github-base-url', base, '--github-object-prefix', objectPrefix, '--cn-source', 'github', '--global-source', 'github', '--release-notes', notes, '--output', output];
   if (product === 'app') args.push('--desktop-runtime', 'tauri');
-  if (product === 'server') args.push('--online-installer-url', `${base}/tx-5dr/server/${channel}/install-online.sh`);
+  if (product === 'server') args.push('--online-installer-url', `${base}/${objectPrefix.split('/').map(encodeURIComponent).join('/')}/install-online.sh`);
   if (product !== 'docker') args.push('--assets-dir', directory);
   else {
     const image = JSON.parse(await fs.readFile(path.join(directory, 'docker.json')));
@@ -124,7 +119,7 @@ for (const product of Object.keys(products)) {
   for (const [platform, arch, type] of required) if (!manifest.assets.some(asset => asset.platform === platform && asset.arch === arch && asset.package_type === type)) throw new Error(`Missing ${product}/${platform}/${arch}/${type}`);
   for (const asset of manifest.assets) {
     if (!asset.sha256 || !asset.size) throw new Error('Incomplete artifact integrity metadata');
-    if (product === 'app' && ['exe', 'tar.gz', 'AppImage'].includes(asset.package_type) && !asset.tauri_update?.signature) throw new Error(`Missing Tauri updater signature: ${asset.name}`);
+    if (product === 'app' && asset.tauri_update) throw new Error(`Unexpected signed updater metadata in unsigned fork release: ${asset.name}`);
   }
   products[product] = manifest;
   await fs.writeFile(output, JSON.stringify(manifest, null, 2) + '\n');
@@ -136,7 +131,7 @@ const productDownloads = Object.entries(products).map(([product, manifest]) => {
   if (product === 'docker') links.push(`- Image: \`${manifest.docker_image}@${manifest.docker_digest}\``);
   return `### ${product}\n\n${links.join('\n')}`;
 }).join('\n\n');
-await fs.writeFile(path.join(staging, 'notes.md'), `${notes}\n\nSource: [${sha}](https://github.com/${repo}/commit/${sha})\n\n${productDownloads}\n\nAndroid APK is released independently: https://github.com/boybook/tx5dr-android-bridge/releases\n`);
+await fs.writeFile(path.join(staging, 'notes.md'), `${notes}\n\nFork distribution: unsigned installers, manual desktop updates via GitHub Releases. SHA-256 hashes are in the product manifests. macOS packages are not Developer ID signed or notarized.\n\nSource: [${sha}](https://github.com/${repo}/commit/${sha})\n\n${productDownloads}\n\nAndroid APK is released independently: https://github.com/boybook/tx5dr-android-bridge/releases\n`);
 let existing;
 try { existing = JSON.parse(run('gh', ['release', 'view', tag, '--repo', repo, '--json', 'isDraft,assets'])); }
 catch (error) {
@@ -149,6 +144,9 @@ for (const product of Object.keys(products)) {
   uploadFiles.push(path.join(staging, `${product}-manifest.json`));
 }
 uploadFiles.push(path.join(staging, 'catalog.json'));
+// Preserve the existing fork desktop feed for stable releases.
+await fs.copyFile(path.join(staging, 'app-manifest.json'), path.join(staging, 'latest.json'));
+uploadFiles.push(path.join(staging, 'latest.json'));
 // Existing assets must be byte-identical. Never overwrite a released version.
 for (const file of uploadFiles) {
   const name = path.basename(file);
@@ -172,29 +170,11 @@ for (const file of uploadFiles) {
     if (await sha256(createReadStream(path.join(verifyDir, path.basename(file)))) !== expectedHash) throw new Error(`GitHub asset verification failed: ${file}`);
   }
 }
-for (const [product, manifest] of Object.entries(products)) {
-  const localFiles = product === 'docker' ? [] : await files(path.join(staging, product));
-  for (const file of localFiles) {
-    const name = path.basename(file);
-    const asset = manifest.assets.find(item => item.name === name) ?? { name, sha256: await sha256(createReadStream(file)) };
-    const object = `tx-5dr/${product}/builds/${version}/${asset.name}`;
-    const objectUrl = `${base}/${object.split('/').map(encodeURIComponent).join('/')}`;
-    // A previously uploaded object's content is checked before any write.
-    const remote = await readReleaseResource(objectUrl);
-    if (remote.status === 200) {
-      if (remote.sha256 !== asset.sha256) throw new Error(`Immutable OSS conflict: ${object}`);
-    } else if (remote.status === 404) oss('cp', path.join(staging, product, asset.name), `oss://${bucket}/${object}`);
-    else throw new Error(`OSS preflight HTTP ${remote.status}`);
-    const verify = await readReleaseResource(objectUrl);
-    if (verify.status !== 200 || verify.sha256 !== asset.sha256) throw new Error(`CDN verification failed: ${object}`);
-  }
-  oss('cp', path.join(staging, `${product}-manifest.json`), `oss://${bucket}/tx-5dr/${product}/builds/${version}/latest.json`, '--force');
-}
 // Re-check the remote identity immediately before any user-visible channel promotion.
 if (channel === 'nightly') {
   if (run('git', ['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0] !== sha) {
     process.stdout.write('Superseded nightly: immutable candidate retained; channel promotion skipped.\n');
-    await fs.rm(config); process.exit(0);
+    process.exit(0);
   }
 } else {
   const refs = run('git', ['ls-remote', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).split('\n').map(line => line.split(/\s+/));
@@ -205,8 +185,6 @@ if (channel === 'nightly') {
 run('gh', ['release', 'edit', tag, '--repo', repo, '--draft=false', ...(channel === 'release' ? ['--latest'] : ['--prerelease', '--latest=false'])]);
 for (const [product, manifest] of Object.entries(products)) {
   const local = path.join(staging, `${product}-manifest.json`);
-  oss('cp', local, `oss://${bucket}/tx-5dr/${product}/${channel}/latest.json`, '--force');
-  if (product === 'server') oss('cp', path.join(staging, 'server', 'install-online.sh'), `oss://${bucket}/tx-5dr/server/${channel}/install-online.sh`, '--force');
   if (channel === 'nightly') {
     const rolling = `nightly-${product}`;
     let found = true;
@@ -217,24 +195,12 @@ for (const [product, manifest] of Object.entries(products)) {
     await fs.copyFile(local, legacy);
     const legacyAssets = product === 'docker' ? [] : (await files(path.join(staging, product))).filter(file => path.basename(file) !== 'latest.json');
     run('gh', ['release', 'upload', rolling, legacy, ...legacyAssets, '--repo', repo, '--clobber']);
-    if (product === 'app' || product === 'server') {
-      for (const file of [...legacyAssets, legacy]) oss('cp', file, `oss://${bucket}/tx-5dr/${product}/${rolling}/${path.basename(file)}`, '--force');
-    }
-    if (product === 'server') {
-      oss('cp', local, `oss://${bucket}/tx-5dr/server/latest.json`, '--force');
-      oss('cp', path.join(staging, 'server', 'install-online.sh'), `oss://${bucket}/tx-5dr/server/latest/install-online.sh`, '--force');
-    }
-    if (product === 'docker') oss('cp', local, `oss://${bucket}/tx-5dr/docker/latest.json`, '--force');
   }
   if (product === 'docker') {
     const aliases = channel === 'release' ? ['stable', 'latest', version] : ['nightly'];
     run('docker', ['buildx', 'imagetools', 'create', ...aliases.flatMap(alias => ['--tag', `${manifest.docker_image}:${alias}`]), `${manifest.docker_image}@${manifest.docker_digest}`]);
   }
 }
-oss('cp', path.join(staging, 'catalog.json'), `oss://${bucket}/tx-5dr/${channel}/catalog.json`, '--force');
-for (const product of Object.keys(products)) {
-  const response = await readReleaseResource(`${base}/tx-5dr/${product}/${channel}/latest.json`, 'json');
-  if (response.status !== 200 || response.value.commit !== sha) throw new Error(`Live channel verification failed: ${product}`);
-}
-await fs.rm(config);
-process.stdout.write(`Published ${version} from ${sha}; GitHub, assets and channel metadata verified.\n`);
+const published = JSON.parse(run('gh', ['release', 'view', tag, '--repo', repo, '--json', 'isDraft,tagName,assets']));
+if (published.isDraft || published.tagName !== tag || uploadFiles.some(file => !published.assets.some(asset => asset.name === path.basename(file)))) throw new Error('Published GitHub release verification failed');
+process.stdout.write(`Published ${version} from ${sha}; GitHub assets and metadata verified.\n`);

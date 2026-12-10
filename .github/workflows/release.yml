@@ -78,13 +78,27 @@ jobs:
       - run: yarn install --immutable
       - run: yarn check:versions && yarn check:i18n
       - run: node scripts/build-mfsk-native.mjs
-      - run: yarn build
-      - run: yarn lint --continue=always
+      - name: Build all source workspaces
+        id: source_build
+        run: yarn build --continue=dependencies-successful
+      - name: Lint all workspaces
+        if: ${{ !cancelled() && steps.source_build.outcome == 'success' }}
+        run: yarn lint --continue=always
       - name: Test browser and shared workspaces
-        run: yarn test --concurrency=1 --filter='!@tx5dr/server'
-      - name: Test native server directly
-        run: yarn workspace @tx5dr/server test
-      - run: node --test scripts/tests/release-policy.test.mjs scripts/tests/release-http.test.mjs scripts/tests/publication-retry.test.mjs scripts/tests/plugin-market-gate.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/windows-installer-hooks.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/host-build-entrypoints.test.mjs
+        if: ${{ !cancelled() && steps.source_build.outcome == 'success' }}
+        run: yarn test --continue=always --concurrency=1 --filter='!@tx5dr/server'
+      - name: Test native server unit suite
+        if: ${{ !cancelled() && steps.source_build.outcome == 'success' }}
+        run: yarn workspace @tx5dr/server test:unit
+      - name: Test virtual radio and decoder integration
+        if: ${{ !cancelled() && steps.source_build.outcome == 'success' }}
+        run: yarn workspace @tx5dr/server test:virtual-radio-integration
+      - name: Test logbook performance
+        if: ${{ !cancelled() && steps.source_build.outcome == 'success' }}
+        run: yarn workspace @tx5dr/server test:logbook-performance
+      - name: Test release policy and package integrity
+        if: ${{ !cancelled() && steps.source_build.outcome == 'success' }}
+        run: node --test scripts/tests/release-policy.test.mjs scripts/tests/release-http.test.mjs scripts/tests/publication-retry.test.mjs scripts/tests/plugin-market-gate.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/windows-installer-hooks.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/host-build-entrypoints.test.mjs
   app:
     needs: [plan, verify]
     if: needs.plan.outputs.build == 'true'
@@ -146,7 +160,6 @@ jobs:
         with:
           path: release-inputs
           pattern: tx*
-      - run: bash scripts/install-ossutil.sh
       - uses: docker/setup-buildx-action@v3
       - name: Select publication registry
         id: registry
@@ -175,10 +188,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
           SOURCE_SHA: ${{ needs.plan.outputs.sha }}
-          OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
-          OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
-          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
-          OSS_BASE_URL: ${{ secrets.OSS_BASE_URL }}
-          OSS_REGION: ${{ secrets.OSS_REGION }}
         run: node scripts/publish-release.mjs

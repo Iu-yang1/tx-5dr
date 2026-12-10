@@ -24,8 +24,8 @@ for f in "$COMMON" "$CHECKS" "$INSTALL"; do
     fi
 done
 
-REPO="${TX5DR_GITHUB_REPO:-${GITHUB_REPOSITORY:-boybook/tx-5dr}}"
-DEFAULT_DOWNLOAD_BASE_URL="https://tx5dr.oss-cn-hangzhou.aliyuncs.com"
+REPO="${TX5DR_GITHUB_REPO:-${GITHUB_REPOSITORY:-Iu-yang1/tx-5dr}}"
+DEFAULT_DOWNLOAD_BASE_URL=""
 DOWNLOAD_BASE_URL="${TX5DR_DOWNLOAD_BASE_URL:-$DEFAULT_DOWNLOAD_BASE_URL}"
 
 python3 - "$COMMON" "$CHECKS" "$INSTALL" "$OUTPUT" "$REPO" "$DOWNLOAD_BASE_URL" << 'PYEOF'
@@ -57,7 +57,7 @@ install_src = re.sub(
 online_hook = '''
 # Auto-download latest nightly package when no local .deb/.rpm was provided.
 tx5dr_online_install_missing_package() {
-    local _dl_family _fallback_tag _asset_name _pkg_ext _fallback_url
+    local _dl_family _fallback_tag _asset_name _pkg_ext
     local _tmp_dir PKG_FILE _resolved_url _resolved_sha _preferred_source
     local _source _manifest_json _install_ok
     local -a _sources
@@ -71,7 +71,6 @@ tx5dr_online_install_missing_package() {
         _asset_name="TX-5DR-${_fallback_tag%-server}-server-linux-${ARCH}.deb"
     fi
     _pkg_ext="${_asset_name##*.}"
-    _fallback_url="$(get_github_release_asset_url "$_fallback_tag" "$_asset_name")"
     _resolved_url=""
     _resolved_sha=""
     _preferred_source="github"
@@ -87,37 +86,29 @@ tx5dr_online_install_missing_package() {
         _sources=(github oss)
     fi
 
-    if [[ "$_fallback_tag" == "nightly-server" ]]; then
     for _source in "${_sources[@]}"; do
         if _manifest_json=$(fetch_server_manifest_from_source "$_source" 2>/dev/null); then
             _resolved_url=$(get_server_manifest_package_url_for_source "$_manifest_json" "${ARCH}" "$_pkg_ext" "$_source" 2>/dev/null || true)
             _resolved_sha=$(get_server_manifest_package_sha256 "$_manifest_json" "${ARCH}" "$_pkg_ext" 2>/dev/null || true)
-            if [[ -n "$_resolved_url" ]]; then
+            if [[ -n "$_resolved_url" && "$_resolved_sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
                 break
             fi
         fi
         log_warn "${_source} manifest unavailable or missing ${ARCH}/${_pkg_ext}; trying next source..."
     done
+    if [[ -z "$_resolved_url" || ! "$_resolved_sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        log_error "No verified package manifest; download the package from GitHub Releases manually."
+        exit 1
     fi
-    [[ -n "$_resolved_url" ]] || _resolved_url="$_fallback_url"
 
     _tmp_dir=$(mktemp -d)
     trap 'rm -rf "$_tmp_dir"' RETURN
     PKG_FILE="$_tmp_dir/$_asset_name"
 
     if ! tx5dr_download_package "$_resolved_url" "$_resolved_sha" "$PKG_FILE"; then
-        if [[ "$_resolved_url" != "$_fallback_url" ]]; then
-            log_warn "Primary download failed; falling back to GitHub release asset..."
-            tx5dr_download_package "$_fallback_url" "" "$PKG_FILE" || {
-                log_error "Download failed: $_fallback_url"
-                log_error "You can manually download and pass the package path as argument."
-                exit 1
-            }
-        else
-            log_error "Download failed: $_resolved_url"
-            log_error "You can manually download and pass the package path as argument."
-            exit 1
-        fi
+        log_error "Verified download failed: $_resolved_url"
+        log_error "You can manually download and pass the package path as argument."
+        exit 1
     fi
 
     log_ok "Downloaded: $PKG_FILE"
@@ -163,7 +154,8 @@ tx5dr_download_package() {
         return 1
     fi
 
-    if [[ -n "$expected_sha" ]] && command -v sha256sum &>/dev/null; then
+    if [[ -n "$expected_sha" ]]; then
+        command -v sha256sum &>/dev/null || return 1
         if ! printf "%s  %s\n" "$expected_sha" "$output" | sha256sum -c - >/dev/null 2>&1; then
             log_warn "Package checksum mismatch: $url"
             rm -f "$output"
@@ -185,6 +177,12 @@ if not re.fullmatch(r'(?:nightly|v\d+\.\d+\.\d+(?:-rc\.\d+)?)-server', release_t
     raise SystemExit('Invalid TX5DR_INSTALL_RELEASE_TAG: '+release_tag)
 repo_assignment = f'TX5DR_GITHUB_REPO="${{TX5DR_GITHUB_REPO:-{repo}}}"\n'
 release_assignment = f'TX5DR_INSTALL_RELEASE_TAG="${{TX5DR_INSTALL_RELEASE_TAG:-{release_tag}}}"\n'
+install_version = os.environ.get('TX5DR_INSTALL_VERSION', '')
+if install_version:
+    if not re.fullmatch(r'\d+\.\d+\.\d+(?:-nightly\.\d+\+g[0-9a-f]+)?', install_version):
+        raise SystemExit('Invalid installer version')
+    install_channel = 'nightly' if '-nightly.' in install_version else 'release'
+    release_assignment += f'TX5DR_UPDATE_CHANNEL="${{TX5DR_UPDATE_CHANNEL:-{install_channel}}}"\nTX5DR_UPDATE_VERSION="${{TX5DR_UPDATE_VERSION:-{install_version}}}"\n'
 download_base_assignment = ''
 if download_base_url:
     escaped = download_base_url.replace('\\', '\\\\').replace('"', '\\"')

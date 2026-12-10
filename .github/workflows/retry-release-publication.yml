@@ -42,7 +42,6 @@ jobs:
           run-id: ${{ inputs.run_id }}
           pattern: tx*
           path: release-inputs
-      - run: bash scripts/install-ossutil.sh
       - uses: docker/setup-buildx-action@v3
       - name: Select publication registry
         id: registry
@@ -71,12 +70,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ steps.identity.outputs.tag }}
           SOURCE_SHA: ${{ steps.identity.outputs.sha }}
-          OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
-          OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
-          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
-          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
-          OSS_BASE_URL: ${{ secrets.OSS_BASE_URL }}
-          OSS_REGION: ${{ secrets.OSS_REGION }}
         run: |
           cp "$RUNNER_TEMP/publication-tools/"*.mjs scripts/
           node scripts/publish-release.mjs

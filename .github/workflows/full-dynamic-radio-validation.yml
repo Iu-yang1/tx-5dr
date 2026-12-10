@@ -70,22 +70,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Enable Yarn
-        run: |
-          corepack enable
-          corepack prepare yarn@4.12.0 --activate
+      - uses: ./.github/actions/setup-node-yarn
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install native test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libasound2-dev libpulse-dev libhamlib-dev libhamlib4 libopus-dev build-essential python3-dev pkg-config
+          sudo apt-get install -y libasound2-dev libpulse-dev libhamlib-dev libhamlib4 libopus-dev build-essential python3-dev pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev libusb-1.0-0-dev portaudio19-dev
       - name: Install dependencies
         run: yarn install --immutable
       - name: Build all packages
         run: yarn build
       - name: Run remaining workspace test suites
         run: |
-          /usr/bin/time -v yarn turbo run test --filter='!@tx5dr/server' --concurrency=2
+          /usr/bin/time -v yarn turbo run test --filter='!@tx5dr/server' --concurrency=2 --continue=always
