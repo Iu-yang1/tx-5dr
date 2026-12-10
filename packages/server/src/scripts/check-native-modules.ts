@@ -1,8 +1,10 @@
-import { pathToFileURL } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { validateNativeModule, MFSK_NATIVE_MODULE_PATH } from '../decode/MfskNativeAdapter.js';
 
-const loadNative=createRequire(import.meta.url);
+const loadNative = createRequire(import.meta.url);
 
 /**
  * Native module diagnostic script — runs as an isolated child process.
@@ -89,9 +91,16 @@ export async function main(): Promise<number> {
   return allOk ? 0 : 1;
 }
 
-const isDirectRun = process.argv[1] ? import.meta.url === pathToFileURL(process.argv[1]).href : false;
+export function isDirectEntryRun(entry: string | undefined = process.argv[1], moduleUrl = import.meta.url): boolean {
+  if (!entry) return false;
+  try {
+    return fs.realpathSync(fileURLToPath(moduleUrl)) === fs.realpathSync(path.resolve(entry));
+  } catch {
+    return false;
+  }
+}
 
-if (isDirectRun) {
+if (isDirectEntryRun()) {
   main().then((exitCode) => {
     process.exitCode = exitCode;
   }).catch((err) => {

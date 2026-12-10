@@ -1353,6 +1353,7 @@ export class HamlibRuntime
           readback = await this.rig!.getVfoInfo(targetVfo);
           this.lastSuccessfulOperation = Date.now();
         } catch (error) {
+          if (this.nativeMonitor.failure) throw error;
           logger.warn('Operating-state target VFO readback failed', {
             targetVfo,
             error: this.getErrorMessage(error),
@@ -3817,6 +3818,7 @@ export class HamlibRuntime
         rigModel: this.meterRigMetadata?.rigModel ?? null,
       });
     } catch (error) {
+      if (this.nativeMonitor.failure) throw error;
       // Capability tables occasionally overstate old backend support. Falling
       // back preserves the exact pre-correlation write path for those radios.
       logger.warn('Yaesu dual-VFO correlation skipped because current VFO could not be read', {
@@ -3974,9 +3976,11 @@ export class HamlibRuntime
       this.lastSuccessfulOperation = Date.now();
       logger.debug(`PTT set: ${enabled ? 'TX' : 'RX'}`);
     } catch (error) {
+      // Preserve the native cause in the serialized error message.
+      const nativeError = error instanceof Error ? error : new Error(String(error));
       throw RadioError.pttActivationFailed(
-        `PTT ${enabled ? 'activation' : 'deactivation'} failed`,
-        error instanceof Error ? error : new Error(String(error))
+        `PTT ${enabled ? 'activation' : 'deactivation'} failed: ${nativeError.message}`,
+        nativeError
       );
     }
   }
