@@ -122,6 +122,9 @@ export default composeFT8ContestPlugin({
 `defaultContestSession()` 只保证当前
 Host 进程内的配置/投影 KV update 原子性，必须 `flush()` 后才 durable；QSO 数据
 则通过 Host plugin-session 的 revision-guarded batch 单独提交。
+`defaultContestLogbook()` 的非 QSO 配置状态默认属于操作员；适配已有全局状态时，
+应显式声明 `stateScope: 'global'`，并让 `stateKey` 与适配器已有的键一致。
+设置保存与页面投影必须读取同一状态所有者，不能分别使用 global 和 operator store。
 
 需要完整比赛应用层时，插件显式声明 `CONTEST_SESSION_PERMISSIONS`（即
 `logbook:session + plugin:event-bus`），并将 `defaultContestSession()` 交给组装器。
@@ -255,7 +258,7 @@ Host 会校验并冻结加载后的定义。不要在运行期修改 definition�
 
 ### 3.1 版本边界
 
-- TX-5DR `1.0.0-nightly.*` 是产品构建身份，只用于升级、诊断和 artifact 追踪。
+- TX-5DR `X.Y.Z` 或 `X.Y.Z-nightly.*` 是产品构建身份，只用于升级、诊断和 artifact 追踪；实际基础版本取自根 `package.json`。
 - `@tx5dr/plugin-api` SemVer 是插件兼容轴，Host 通过 `pluginApiVersion` 暴露内置版本。
 - `apiVersion: 2` 是运行时 ABI 代际，不是 npm package version。
 - 插件自己的 `version` 只用于 Marketplace 更新。
@@ -640,8 +643,13 @@ return {
 qsoCompletion: {
   record,
   lifecycleEpoch,
+  startedAt, // 可选：本次呼叫尝试开始时间（Unix ms）
 }
 ```
+
+`record.startTime` 是 ADIF 的建联时刻，不是尝试开始时刻。`startedAt` 让 Host 按
+整段呼叫尝试重建 `messageHistory`，避免对方延迟回复时只保留完成时隙附近的报文；
+省略时回退到 `record.startTime`。Host 对过旧的锚点做上限裁剪。
 
 Host 完成持久化后，可通过可选的 `settleQSOCompletion({ lifecycleEpoch, recordId,
 status })` 通知 runtime。旧 lifecycle 的结果不会成为新 QSO 的 RF 决策依据。
@@ -744,12 +752,6 @@ onLoad(ctx) {
 `voice-right-top`、`cw-left-top`、`cw-right-top`、`rtty-left-top`、`rtty-right-top`、`radio-control-toolbar`。
 运行期 panel 使用 `setPanelContributions()` / `clearPanelContributions()` 管理。
 
-工具栏按钮 (`radio-control-toolbar`) 支持通过 `ctx.ui.setPanelMeta()` 动态设置 `tone` 状态色：
-`default`、`primary`、`secondary`、`success`、`warning`、`danger`。
-例如：`ctx.ui.setPanelMeta('my-button', { tone: 'danger' })` 表示告警；恢复默认色
-可调用 `ctx.ui.setPanelMeta('my-button', { tone: 'default' })`。
-其他 panel 宿主可忽略这一可选属性。
-
 ### 7.4 iframe 页面
 
 ```ts
@@ -820,6 +822,10 @@ panels: [
 Web 打开新标签页，Android 在当前 WebView 中导航并使用系统返回栈。Host 会绑定按钮所属的
 `operatorId`；不同操作员以及同一操作员重复打开的页面使用相互独立的 page session，插件应通过
 `ctx.ui.listActivePageSessions(pageId)` 和 `ctx.ui.pushToSession(...)` 向所有需要更新的页面推送。
+`ctx.ui.pushToPage`、`ctx.ui.pushToSession` 和请求内的 `requestContext.page.push`
+统一交给 Host 的页面会话投递器：既写入有界 HTTP 拉取队列，也发出 WS 通知。
+独立页面因此可以接收定时器和其他页面触发的推送；重载或卸载插件会使旧会话失效，
+页面需要刷新后重新建立会话，不会自动恢复旧会话的权限。
 页面入口、路由、鉴权和 bridge 都由通用插件 Host 负责，插件不应自行调用 Electron IPC 或判断平台。
 需要打开官方网站等外部 HTTP(S) 链接时，页面应调用 `tx5dr.openExternal(url)`；Host 在 Electron
 中转交系统默认浏览器，在普通 Web 中打开新标签页，并拒绝非 HTTP(S) 协议。
@@ -862,6 +868,72 @@ Host 验证；不要相信 iframe 自行提交的 operatorId、callsign 或权�
   用于识别当前实例并清理插件资源。
 - UDP socket、event bus subscription 和外部客户端应保存自己的 cleanup handle，
   在 unload 时关闭；Host timer 会自动清理。
+
+### 自动禁用诊断
+
+#### 业务失败与运行异常
+
+插件负责在自己的协议/业务边界分类失败，Host 不根据 `timeout` 等消息文本或
+`ctx.log` 的日志级别猜测严重程度：
+
+| 层次 | 处理方与行为 |
+| --- | --- |
+| 可预期业务失败，如连接超时、服务离线、认证拒绝、限流 | 插件识别错误码/协议结果，更新自身连接状态、面板或页面提示，并按自身策略重试；hook 正常返回，不进入禁用计数 |
+| 未处理的程序异常或不满足约定的数据 | 异常逃出 hook 后进入 Host 连续错误追踪；同一 hook 连续失败达到阈值触发禁用 |
+| 生命周期或安全边界失败 | Host invocation 超时后撤销能力；取消后仍不结束则隔离。启动未完成就抛错、runtime 不兼容也保持现有保护 |
+
+`ctx.log.error()` 仅写日志，不表示 hook 执行失败。插件可以记录业务失败，但用户可见
+的连接状态、提示去重、退避重试和恢复提示仍由插件负责。不能只修改日志级别来分类，
+也不要用覆盖整个 hook 的无条件 `catch` 吞掉所有异常。
+
+网络请求应设置短于观察 hook 预算（目前 5 秒）的自身截止时间，并 `await` 请求和
+响应体读取。网络超时是业务结果；Host 的执行期限用于约束 callback 生命周期，两者
+含义不同。已经超过 Host 期限的任务不能因为声明为业务失败而继续使用能力。
+`onLoad` 应完成本地初始化并注册 Host timer，远端离线通常进入插件自身 degraded
+状态，之后通过新 timer invocation 重试，不应无限等待远端上线。
+
+例如，插件可在协议适配层将已知错误转换为自己的业务错误，再在 hook 内处理：
+
+```ts
+class RemoteUnavailable extends Error {}
+
+async function pollRemote(ctx) {
+  let state;
+  try {
+    // 此适配器必须设置网络 deadline，且只将已知协议/网络失败转换为
+    // RemoteUnavailable；未知异常直接向上抛出。使用具备 network 权限的 ctx。
+    await requestRemoteStatus(ctx);
+    state = { connected: true };
+  } catch (error) {
+    if (!(error instanceof RemoteUnavailable)) throw error;
+    ctx.log.warn('Remote service unavailable');
+    state = { connected: false, reason: 'remote-unavailable' };
+  }
+  // 插件面板通过自身 locale 解释状态；不要把凭据或原始远端响应发给前端。
+  ctx.ui.send('connection-status', state);
+}
+
+// hooks.onTimer 中 return pollRemote(ctx)，不要脱离 invocation 后台执行。
+```
+
+这沿用现有 hook 契约，不增加绕过禁用的错误标记，也不由 Host 替插件执行自动重连。
+
+#### 禁用证据
+
+Host 在同一 hook 连续失败 5 次、`onLoad` 失败、取消后任务未在宽限期内结束，
+或 strategy runtime 创建/校验失败时记录自动禁用原因。`PluginStatus.autoDisableInfo`
+是可选的运行时诊断快照，包含原因、时间、失败操作、来源操作员及触发禁用的错误；
+连续失败保留该 hook 的这 5 次错误，成功调用会重置该 hook 的计数和记录。
+禁用后的迟到回调不能清除禁用状态或覆盖诊断证据。消息沿用服务器日志脱敏规则。
+
+每次 hook 失败及最终禁用事件都会进入插件运行日志。诊断快照独立于滚动日志缓存，
+保留到实例被重建；重载/重启会创建新实例，不作为持久故障审计存储。
+连续错误仍按插件名停用全部实例，各实例携带相同的来源故障快照；其他失败保持
+现有实例隔离范围。插件列表优先投影被禁用的实例，前端通过状态标签查看该快照，
+无需根据日志文本推断原因。诊断快照及 `lastError` 仅管理员可读，HTTP 查询、
+WebSocket 初始快照和后续推送使用相同的服务端权限投影；操作员仅接收基础状态。
+插件运行日志实时推送和历史查询仍要求管理员权限。此诊断字段不改变配置启用状态与运行状态的区别，
+也不新增自动恢复或重试机制。
 
 ## 9. 测试与发布检查
 
@@ -1040,3 +1112,21 @@ instance and invalidates the cache on persistence failure. Its existing KV key,
 JSON format and synchronous KV costs remain. No migration, new worker, or new
 Host task mechanism is involved. Cold loading, native IPC and whole-file writes
 are measured separately from cooperative CPU work.
+
+## Declarative audio peers
+
+Plugins may declare `simulationScenarios` for FT8/FT4 and RTTY peer exchanges.
+The Host validates and freezes these declarations and owns decoding, scheduling,
+encoding and audio. An RTTY peer has no transmit slots: a received message is the
+text of one complete station transmission, and cycle counts in rules and timeouts
+count those transmissions. Built-in standard exchanges use the same contract as external
+plugins. Scenarios do not receive station strategy state or device handles.
+See [Station testing](architecture/station-testing.md) for evidence and lifetime.
+
+### Fork toolbar metadata extension
+
+工具栏按钮 (`radio-control-toolbar`) 支持通过 `ctx.ui.setPanelMeta()` 动态设置 `tone` 状态色：
+`default`、`primary`、`secondary`、`success`、`warning`、`danger`。
+例如：`ctx.ui.setPanelMeta('my-button', { tone: 'danger' })` 表示告警；恢复默认色
+可调用 `ctx.ui.setPanelMeta('my-button', { tone: 'default' })`。
+其他 panel 宿主可忽略这一可选属性。

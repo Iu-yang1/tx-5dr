@@ -72,3 +72,17 @@ assumptions against current dependencies, hardware, firmware, and captures.
 - Mark experiments and research with status, scope, and evidence date.
 - Keep credentials, personal account identifiers, and secret values out of the
   repository.
+
+## Upstream architecture and development references
+
+- [Release identity and update ownership](architecture/release-updates.md)
+- [Station testing and audio peers](architecture/station-testing.md)
+- [ICOM integration and protocol-library boundary](architecture/icom-integration.md)
+- [Assisted QSO queue and parallel protocol lanes](architecture/assisted-qso-queue.md)
+- [Contest logbook UI boundary](decisions/contest-logbook-ui-boundary.md)
+- [FT8/FT4 transmit envelope](decisions/ft8-ft4-tx-envelope.md)
+- [Station regression tests](development/station-testing.md)
+- [Logbook/sync performance tools](development/performance-checks.md)
+- [Application development](../.agents/skills/tx5dr-development/SKILL.md)
+- [Public Plugin API changes](../.agents/skills/tx5dr-plugin-api-change/SKILL.md)
+- [Release preparation, publication, recovery and cleanup](../.agents/skills/tx5dr-release/SKILL.md)
