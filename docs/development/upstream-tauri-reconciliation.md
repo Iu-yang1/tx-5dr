@@ -175,3 +175,13 @@ The actual PR #81 still points to `integration/upstream-backports-20261209`; the
 ## 2026-12-10 — revised operational scope
 
 The operator has explicitly dropped CQWW CW from this migration. N1MM/WinKeyer/SerialLoom-specific tests and mandatory installer helper checks are removed from candidate acceptance. Existing source is retained and Python contest helpers are copied only if present; normal CW and DeepCW, CAT/PTT, native digital modes, plugins and remote operation remain in scope. This is not a claim of contest interoperability. WebView2 browser-process failures now have an embedded-control recreation path; it is not yet compiled or fault-injected.
+
+
+## 2026-12-10 — candidate readiness check after revised scope
+
+- `c206cc6`: contest helper dependencies are optional; WebView2 browser failure recreates embedded controls.
+- `0e066da`: macOS renderer RSS attribution via native WKWebView PID, private-memory counter intentionally unknown, graceful unsupported-selector fallback.
+- `6fc1226`: updater verification-key presence is propagated from native config; re-resolve artifact before stopping the station, compare identity/URL/digest/signature in prepare RPC, serialize update operations, and restart the old application on native installation failure. Actual signing secrets and platform install test remain outstanding; an unsigned candidate is manually installable.
+- Standalone packaging tests at this revision: six passed using exact Git blob contents (two DMG/resource tests, four staging/isolation tests). No claim of native compilation or radio validation.
+- Git Tree re-audit against upstream `ab13a1758311f7c80ae39fb176d4b9781bcb17f2`, common ancestor `1567446b103b69ae34f9bae7cc7a6faeeaf802b6` and fork baseline `47fbf89a443cccf6a77ad377e98a9ddbfb92fd53`: 392 upstream-only paths equal upstream; 27 upstream-only paths were additionally modified in the candidate; 11 upstream-only paths retain fork distribution/legal/docs policy; 98 divergent overlapping paths, including 15 unchanged fork-policy paths. This is tree-level reconciliation only. The actual merge-tree preview now runs in CI and produces a report; no fabricated merge parent is recorded before review.
+- First nonpublishing candidate CI is enabled only on the exact integration branch and explicitly dispatched/PR paths. No main merge, tag or Release creation. Candidate artifacts do not establish a stable release. CQWW专项 validation is excluded.

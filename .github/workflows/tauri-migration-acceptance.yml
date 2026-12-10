@@ -2,6 +2,8 @@ name: Tauri migration acceptance (no publishing)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [integration/tauri-v2-20261209]
   pull_request:
     branches: [main]
     paths:
@@ -12,9 +14,42 @@ on:
       - '.github/workflows/tauri-migration-acceptance.yml'
 permissions:
   contents: read
+concurrency:
+  group: tauri-candidate-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   code-quality:
     uses: ./.github/workflows/aislop-native-auto-qso-review.yml
+  upstream-reconciliation-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Audit pinned upstream merge without modifying the branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=ab13a1758311f7c80ae39fb176d4b9781bcb17f2
+          git fetch --no-tags https://github.com/boybook/tx-5dr.git "$upstream"
+          mkdir -p merge-audit
+          git merge-base HEAD "$upstream" > merge-audit/merge-base.txt
+          git diff --name-status "$upstream" HEAD > merge-audit/candidate-vs-upstream.txt
+          status=0
+          git merge-tree --write-tree --messages HEAD "$upstream" > merge-audit/merge-tree.txt 2>&1 || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          echo "Merge preview exit: $status (1 = textual conflict; review required)" | tee merge-audit/status.txt
+          echo "Pinned upstream: $upstream" >> merge-audit/status.txt
+          echo "Candidate: $(git rev-parse HEAD)" >> merge-audit/status.txt
+          cat merge-audit/status.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tauri-upstream-reconciliation-audit
+          path: merge-audit/
+          if-no-files-found: error
   candidate:
     strategy:
       fail-fast: false

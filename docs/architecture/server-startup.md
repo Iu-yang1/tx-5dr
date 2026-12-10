@@ -274,3 +274,7 @@ A WebView2 browser-process exit takes the recreation path instead of the rendere
 ### macOS renderer RSS attribution
 
 The macOS host now queries each WKWebView's live content-process PID on its native UI thread through the optional WebKit `_webProcessIdentifier` SPI. The project already enables macOS private APIs for direct distribution. The selector is checked before use; unsupported OS versions report unavailable attribution without interrupting operation. The authenticated supervisor measures RSS only for these PIDs, verifies the WebKit process identity and deduplicates shared renderers. Private memory remains unknown rather than fabricating a value. No browser-supplied process identifiers are accepted through the public station bridge. This diagnostic is best-effort and not a release gate for radio operation.
+
+### Native updater transaction
+
+The host advertises native automatic update only when its compiled configuration includes a verification public key, and the selected architecture/runtime artifact carries a signature. A manual installer remains available without a key. The selected artifact is re-resolved and compared before station drain, then checked again in the authenticated prepare RPC. Native update operations are serialized. After a successful safe drain the supervisor marks its embedded runtime idle, and an installation failure requests application restart so a dead supervisor is not left behind. Production signing and upgrade testing require the matching signing key; candidate builds may remain unsigned.
