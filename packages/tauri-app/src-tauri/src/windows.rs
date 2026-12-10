@@ -132,20 +132,9 @@ fn enable_linux_media(window: &WebviewWindow) {
         if is_main {
             // A renderer termination is not a backend failure. Re-authenticate
             // against the existing station; never restart RF services here.
-            let last_recovery = std::cell::Cell::new(None::<std::time::Instant>);
             webview.inner().connect_web_process_terminated(move |_, reason| {
-                let now = std::time::Instant::now();
-                if last_recovery.get().is_some_and(|last| now.duration_since(last).as_secs() < 60) {
-                    eprintln!("Repeated main WebView termination; use tray recovery: {reason:?}");
-                    return;
-                }
-                last_recovery.set(Some(now));
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = reload_ready_main_after_renderer_exit(&app).await {
-                        eprintln!("Main WebView recovery failed: {error}");
-                    }
-                });
+                eprintln!("Main WebView terminated: {reason:?}");
+                queue_main_renderer_recovery(&app);
             });
         }
         if let Some(settings) = webview.inner().settings() {
@@ -175,7 +164,6 @@ fn enable_linux_media(window: &WebviewWindow) {
         let result = (|| -> Result<(), String> {
             let core = unsafe { webview.controller().CoreWebView2() }
                 .map_err(|e| e.to_string())?;
-            let mut last_recovery: Option<std::time::Instant> = None;
             let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()); };
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
@@ -185,18 +173,7 @@ fn enable_linux_media(window: &WebviewWindow) {
                 if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                     return Ok(());
                 }
-                let now = std::time::Instant::now();
-                if last_recovery.is_some_and(|last| now.duration_since(last).as_secs() < 60) {
-                    eprintln!("Repeated main WebView2 renderer termination; use tray recovery");
-                    return Ok(());
-                }
-                last_recovery = Some(now);
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = reload_ready_main_after_renderer_exit(&app).await {
-                        eprintln!("Main WebView2 recovery failed: {error}");
-                    }
-                });
+                queue_main_renderer_recovery(&app);
                 Ok(())
             }));
             let mut token = 0i64;
@@ -307,7 +284,34 @@ pub async fn navigate_main_to_embedded(app: &AppHandle, origin: String) -> Resul
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn claim_renderer_recovery(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    if last.is_some_and(|previous| now.saturating_duration_since(previous).as_secs() < 60) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+pub fn queue_main_renderer_recovery(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else { return; };
+    if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
+        return;
+    }
+    let allowed = state.last_renderer_recovery.lock()
+        .map(|mut last| claim_renderer_recovery(&mut last, std::time::Instant::now()))
+        .unwrap_or(false);
+    if !allowed {
+        eprintln!("Repeated main renderer termination; use tray recovery");
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = reload_ready_main_after_renderer_exit(&app).await {
+            eprintln!("Main renderer recovery failed: {error}");
+        }
+    });
+}
+
 async fn reload_ready_main_after_renderer_exit(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
@@ -946,4 +950,20 @@ async fn station_page_url(app: &AppHandle, meta: &WindowBridgeMeta, origin: &str
         }
     }
     raw
+}
+
+#[cfg(test)]
+mod renderer_recovery_tests {
+    use super::claim_renderer_recovery;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn duplicate_native_events_are_coalesced_across_platforms() {
+        let now = Instant::now();
+        let mut last = None;
+        assert!(claim_renderer_recovery(&mut last, now));
+        assert!(!claim_renderer_recovery(&mut last, now + Duration::from_secs(1)));
+        assert!(!claim_renderer_recovery(&mut last, now + Duration::from_secs(59)));
+        assert!(claim_renderer_recovery(&mut last, now + Duration::from_secs(60)));
+    }
 }
