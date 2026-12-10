@@ -133,8 +133,6 @@ async function startTurbo() {
     '--env-mode=loose',
     '--concurrency=20',
     '--filter=!@tx5dr/client-tools',
-    '--filter=!@tx5dr/electron-main',
-    '--filter=!@tx5dr/electron-preload',
   ];
   if (mode === 'web') {
     args.push('--filter=!@tx5dr/tauri-app', '--filter=!@tx5dr/desktop-supervisor');

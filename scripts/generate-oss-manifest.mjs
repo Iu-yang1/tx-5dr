@@ -279,7 +279,7 @@ function parseRecentCommits(value) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const product = requireArg(args, 'product');
-  const desktopRuntime = args['desktop-runtime'] || 'electron';
+  const desktopRuntime = args['desktop-runtime'] || 'tauri';
   if (!['electron', 'tauri'].includes(desktopRuntime)) throw new Error('Invalid --desktop-runtime (expected electron or tauri)');
   const channel = requireArg(args, 'channel');
   const tag = requireArg(args, 'tag');

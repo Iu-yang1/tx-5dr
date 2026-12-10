@@ -5,14 +5,15 @@ import { execFileSync } from 'node:child_process';
 
 const read = relative => readFileSync(new URL('../../' + relative, import.meta.url), 'utf8');
 
-test('the default Host tasks exclude retired Electron workspaces', () => {
-  const { scripts } = JSON.parse(read('package.json'));
-  for (const task of ['build', 'lint', 'test']) {
-    assert.match(scripts[task], new RegExp('^turbo run ' + task + '\\b'));
-    for (const name of ['electron-main', 'electron-preload']) {
-      assert.ok(scripts[task].includes("--filter='!@tx5dr/" + name + "'"), task + ': ' + name);
-    }
+test('Tauri is the only desktop build workspace and no Electron builder is installed', () => {
+  const root = JSON.parse(read('package.json'));
+  assert.equal(root.main, undefined);
+  for (const task of ['build', 'lint', 'test']) assert.equal(root.scripts[task], 'turbo run ' + task);
+  for (const dependency of ['electron', 'electron-builder', '@electron/rebuild']) {
+    assert.equal(root.devDependencies?.[dependency], undefined);
   }
+  assert.doesNotMatch(read('yarn.lock'), /"@tx5dr\/electron-(?:main|preload)@|"electron@npm:|"electron-builder@npm:|"@electron\/rebuild@npm:/);
+  assert.doesNotMatch(read('Dockerfile'), /COPY packages\/electron-(?:main|preload)\//);
 });
 
 test('Docker shell-form RUN instructions parse under POSIX sh', () => {

@@ -81,8 +81,9 @@ fi
 
 # --- Build ---
 if [[ "$SKIP_BUILD" == "false" ]]; then
-    log "Building project (yarn build)..."
+    log "Building native codec and project (yarn build)..."
     cd "$PROJECT_ROOT"
+    node scripts/build-mfsk-native.mjs
     yarn build
 else
     log "Skipping build (--no-build flag)."

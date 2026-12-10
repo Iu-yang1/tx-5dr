@@ -33,8 +33,6 @@ assertVersion(
 const hostPackages = [
   'packages/builtin-plugins',
   'packages/client-tools',
-  'packages/electron-main',
-  'packages/electron-preload',
   'packages/desktop-supervisor',
   'packages/tauri-app',
   'packages/server',
