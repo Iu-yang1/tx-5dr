@@ -50,7 +50,38 @@ jobs:
           name: tauri-upstream-reconciliation-audit
           path: merge-audit/
           if-no-files-found: error
+  lockfile-consistency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Reproduce canonical Yarn lockfile (resolution only)
+        env:
+          YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'
+          YARN_NODE_LINKER: node-modules
+          YARN_HTTP_TIMEOUT: '300000'
+        run: yarn install --mode=update-lockfile
+      - name: Preserve exact lockfile and diff
+        shell: bash
+        run: |
+          mkdir -p lockfile-audit
+          cp yarn.lock lockfile-audit/yarn.lock
+          git diff -- yarn.lock > lockfile-audit/yarn-lock.patch
+          git rev-parse HEAD > lockfile-audit/source-sha.txt
+          git hash-object yarn.lock > lockfile-audit/blob-sha.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-lockfile-audit
+          path: lockfile-audit/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require committed lockfile equality
+        run: git diff --exit-code -- yarn.lock
   candidate:
+    needs: lockfile-consistency
     strategy:
       fail-fast: false
       matrix:
