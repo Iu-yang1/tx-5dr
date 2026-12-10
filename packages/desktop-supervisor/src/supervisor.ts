@@ -45,6 +45,7 @@ import { getMessages } from './i18n.js';
 import {
   buildChildRuntimeEnv,
   buildNativeModuleCheckExitResult,
+  buildNativeModuleSpawnFailureResult,
   isDegradableNativeModuleCheckFailure,
   type NativeModuleCheckModuleResult,
   type NativeModuleCheckResult,
@@ -576,14 +577,7 @@ export class DesktopSupervisor {
       });
       child.once('error', (error) => {
         clearTimeout(timer);
-        resolve({
-          success: false,
-          modules: [{ name: 'node', ok: false, error: error.message }],
-          crashedModule: null,
-          exitCode: 1,
-          signal: null,
-          timeout: false,
-        });
+        resolve(buildNativeModuleSpawnFailureResult(this.getNodeBinary(), error));
       });
     });
   }

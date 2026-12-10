@@ -188,6 +188,8 @@ jobs:
       - name: Native preflight and diagnostic gateway regressions
         if: env.TAURI_CANDIDATE == 'true'
         run: yarn workspace @tx5dr/server exec vitest run src/scripts/__tests__/check-native-modules.test.ts src/diagnostics/__tests__/DiagnosticLogUploadService.test.ts src/observability/__tests__/TelemetryService.test.ts --maxWorkers=2
+      - name: Hamlib host graceful shutdown and parent scheduling regressions
+        run: yarn workspace @tx5dr/server exec vitest run src/radio/connections/hamlib/__tests__/ProcessHamlibTransport.test.ts src/radio/connections/hamlib/__tests__/HamlibTransport.retirement.test.ts --maxWorkers=1
       - name: Upstream backport service regressions
         run: yarn workspace @tx5dr/server exec vitest run src/radio/connections/meter/profiles/__tests__/xiegu.test.ts src/radio/__tests__/TuneToneController.test.ts src/transmission/__tests__/PhysicalTxCoordinator.test.ts src/plugin/__tests__/LogbookSyncHost.test.ts --maxWorkers=2
       - name: Upstream backport logbook plugin regressions
