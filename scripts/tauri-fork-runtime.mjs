@@ -4,6 +4,11 @@ import { execFileSync } from 'node:child_process';
 
 export const FORK_RUNTIME_FILES = [
   'packages/mfsk-native/mfsk-native.node',
+];
+
+// Legacy contest helpers remain available when present, but are not prerequisites
+// for building or operating the normal desktop radio application.
+const OPTIONAL_CONTEST_FILES = [
   'packages/client-tools/src/n1mm-entry-agent.py',
   'packages/client-tools/src/n1mm-winkey-proxy.py',
 ];
@@ -19,7 +24,11 @@ export function verifyForkRuntimeFiles(appRoot) {
 
 export function stageForkRuntime(projectRoot, appRoot) {
   verifyForkRuntimeFiles(projectRoot);
-  for (const relative of FORK_RUNTIME_FILES) {
+  const optional = OPTIONAL_CONTEST_FILES.filter(relative => {
+    const file = path.join(projectRoot, relative);
+    return fs.existsSync(file) && fs.statSync(file).isFile() && fs.statSync(file).size > 0;
+  });
+  for (const relative of [...FORK_RUNTIME_FILES, ...optional]) {
     const destination = path.join(appRoot, relative);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.join(projectRoot, relative), destination);

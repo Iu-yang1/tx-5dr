@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { FORK_RUNTIME_FILES, productionCodecIsolation, stageForkRuntime, verifyForkRuntimeFiles, verifyNoComparisonCodec } from '../tauri-fork-runtime.mjs';
 
-test('stages fork codec and N1MM tools in their canonical layout', () => {
+test('stages the mandatory native codec without requiring contest tools', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tx5dr-fork-runtime-'));
   try {
     const source = path.join(root, 'source');
@@ -55,4 +55,21 @@ test('esbuild plugin substitutes the two comparison entrypoints and rejects dire
   }
   const reject = resolvers.find(x => x.opts.filter.test('wsjtx-lib')).fn({path:'wsjtx-lib'});
   assert.match(reject.errors[0].text, /Unexpected production/);
+});
+
+test('retains existing optional contest tools without making them a codec prerequisite', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tx5dr-optional-contest-'));
+  try {
+    const source = path.join(root, 'source'), dest = path.join(root, 'app');
+    const helper = 'packages/client-tools/src/n1mm-entry-agent.py';
+    for (const rel of [...FORK_RUNTIME_FILES, helper]) {
+      const file = path.join(source, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, rel);
+    }
+    stageForkRuntime(source, dest);
+    verifyForkRuntimeFiles(dest);
+    assert.equal(fs.readFileSync(path.join(dest, helper), 'utf8'), helper);
+    assert.equal(fs.existsSync(path.join(dest, 'packages/client-tools/src/n1mm-winkey-proxy.py')), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

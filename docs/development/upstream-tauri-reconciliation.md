@@ -170,3 +170,8 @@ The actual PR #81 still points to `integration/upstream-backports-20261209`; the
 - `8eb3a40`: Windows/Linux host-descendant WebView memory sampling, with explicit unavailable/private-memory states and macOS attribution marked unsupported.
 - `2b15d3d`: packaged six-mode live/TX/simulation probes and desktop runtime/architecture update selection. Unsigned Tauri packages can be offered as manual downloads, not native auto-update payloads. Production updater signing key and signed upgrade installation remain unverified.
 - Candidate workflow now includes N1MM/WinKeyer/SerialLoom regression and reusable aislop quality gate. No Actions run was dispatched. Local standalone packaging tests passed before the latest DMG cleanup refinement; the workspace, native codecs, Rust and GUI are not yet validated. Upstream merge ancestry remains pending semantic review; no main merge or release.
+
+
+## 2026-12-10 — revised operational scope
+
+The operator has explicitly dropped CQWW CW from this migration. N1MM/WinKeyer/SerialLoom-specific tests and mandatory installer helper checks are removed from candidate acceptance. Existing source is retained and Python contest helpers are copied only if present; normal CW and DeepCW, CAT/PTT, native digital modes, plugins and remote operation remain in scope. This is not a claim of contest interoperability. WebView2 browser-process failures now have an embedded-control recreation path; it is not yet compiled or fault-injected.

@@ -150,6 +150,7 @@ fn enable_linux_media(window: &WebviewWindow) {
         Microsoft::Web::WebView2::Win32::{
             COREWEBVIEW2_PROCESS_FAILED_KIND,
             COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         },
         ProcessFailedEventHandler,
     };
@@ -168,12 +169,13 @@ fn enable_linux_media(window: &WebviewWindow) {
                 let Some(args) = args else { return Ok(()); };
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                 unsafe { args.ProcessFailedKind(&mut kind)?; }
-                // Browser process exit requires recreating the WebView environment.
-                // GPU/utility exits may self-heal. Reload only main renderer exits.
-                if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-                    return Ok(());
+                // A dead browser process cannot be repaired by navigation.
+                // GPU/utility process exits are handled by WebView2 itself.
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                    queue_main_recovery(&app, true);
+                } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    queue_main_renderer_recovery(&app);
                 }
-                queue_main_renderer_recovery(&app);
                 Ok(())
             }));
             let mut token = 0i64;
@@ -293,6 +295,10 @@ fn claim_renderer_recovery(last: &mut Option<std::time::Instant>, now: std::time
 }
 
 pub fn queue_main_renderer_recovery(app: &AppHandle) {
+    queue_main_recovery(app, false);
+}
+
+fn queue_main_recovery(app: &AppHandle, recreate: bool) {
     let Some(state) = app.try_state::<AppState>() else { return; };
     if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
         return;
@@ -306,13 +312,13 @@ pub fn queue_main_renderer_recovery(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = reload_ready_main_after_renderer_exit(&app).await {
+        if let Err(error) = reload_ready_main_after_renderer_exit(&app, recreate).await {
             eprintln!("Main renderer recovery failed: {error}");
         }
     });
 }
 
-async fn reload_ready_main_after_renderer_exit(app: &AppHandle) -> Result<(), String> {
+async fn reload_ready_main_after_renderer_exit(app: &AppHandle, recreate: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
         return Ok(());
@@ -326,7 +332,39 @@ async fn reload_ready_main_after_renderer_exit(app: &AppHandle) -> Result<(), St
     if state.is_quitting.load(Ordering::SeqCst) {
         return Ok(());
     }
+    if recreate {
+        recreate_embedded_webviews(app).await?;
+    }
     navigate_main_to_embedded(app, origin).await
+}
+
+// Browser failure invalidates controls sharing the embedded data directory.
+// Close those controls, wait until their native handles and registrations have
+// gone away, then create the main window against the existing supervisor.
+async fn recreate_embedded_webviews(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let labels: Vec<String> = app.webview_windows().into_iter()
+        .filter_map(|(label, window)| {
+            let embedded = state.get_window_meta(&label).is_some_and(|meta| meta.kind != SenderKind::Remote);
+            if embedded || label == "main" {
+                Some((label, window))
+            } else {
+                None
+            }
+        })
+        .map(|(label, window)| window.destroy().map(|_| label).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    for _ in 0..100 {
+        if state.is_quitting.load(Ordering::SeqCst) {
+            return Err("desktop_shutting_down".into());
+        }
+        if labels.iter().all(|label| app.get_webview_window(label).is_none() && state.get_window_meta(label).is_none()) {
+            create_embedded_main_window(app, None)?;
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Err("webview_destroy_timeout".into())
 }
 
 // Explicit user recovery: reuse a healthy radio server, only start it again
@@ -343,6 +381,10 @@ pub async fn recover_main_window(app: &AppHandle) -> Result<(), String> {
     let origin = info.get("webUrl").and_then(Value::as_str)
         .ok_or_else(|| "station_origin_unavailable".to_string())?.to_string();
     ensure_main_window_visible(app).await?;
+    if navigate_main_to_embedded(app, origin.clone()).await.is_ok() {
+        return Ok(());
+    }
+    recreate_embedded_webviews(app).await?;
     navigate_main_to_embedded(app, origin).await
 }
 
