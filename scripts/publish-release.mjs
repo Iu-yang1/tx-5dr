@@ -85,6 +85,7 @@ for (const product of Object.keys(products)) {
   const output = path.join(staging, `${product}-manifest.json`);
   const args = ['scripts/generate-oss-manifest.mjs', '--product', product, '--channel', channel, '--tag', tag, '--version', version, '--commit', sha, '--published-at', date, '--base-url', base, '--object-prefix', `tx-5dr/${product}/builds/${version}`, '--github-base-url', 'https://github.com', '--github-object-prefix', `${repo}/releases/download/${tag}`, '--release-notes', notes, '--output', output];
   if (product === 'app') args.push('--desktop-runtime', 'tauri');
+  if (product === 'server') args.push('--online-installer-url', `${base}/tx-5dr/server/${channel}/install-online.sh`);
   if (product !== 'docker') args.push('--assets-dir', directory);
   else {
     const image = JSON.parse(await fs.readFile(path.join(directory, 'docker.json')));

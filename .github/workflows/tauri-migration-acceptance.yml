@@ -28,6 +28,13 @@ on:
       - '.nvmrc'
       - '.github/actions/setup-node-yarn/**'
       - '.github/workflows/app-release.yml'
+      - '.github/workflows/server-release.yml'
+      - '.github/workflows/android-runtime-release.yml'
+      - '.github/workflows/docker-release.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/retry-release-publication.yml'
+      - 'linux/**'
+      - 'Dockerfile'
       - '.github/workflows/tauri-migration-acceptance.yml'
 permissions:
   contents: read
@@ -61,6 +68,8 @@ jobs:
           echo "Pinned upstream: $upstream" >> merge-audit/status.txt
           echo "Candidate: $(git rev-parse HEAD)" >> merge-audit/status.txt
           cat merge-audit/status.txt >> "$GITHUB_STEP_SUMMARY"
+          grep '^CONFLICT' merge-audit/merge-tree.txt | tee merge-audit/conflicts.txt || true
+          cat merge-audit/conflicts.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -127,7 +136,7 @@ jobs:
           mkdir -p resources/bin/linux-x64
           install -m 0755 "$(command -v node)" resources/bin/linux-x64/node
       - name: Compile and test isolated staged runtime before native packaging
-        run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only
+        run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only --channel nightly
         env:
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
   candidate:
@@ -154,6 +163,9 @@ jobs:
 
   docker:
     needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/docker-release.yml
     with:
       source_ref: ${{ github.sha }}

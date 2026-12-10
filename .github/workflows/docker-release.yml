@@ -14,6 +14,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,22 +31,42 @@ jobs:
           echo "stamp=$(node scripts/host-version.mjs --build-stamp-of HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
           echo "channel=$([ -n "$VERSION" ] && echo release || echo nightly)" >> "$GITHUB_OUTPUT"
+      - name: Resolve fork-owned registry
+        id: registry
+        shell: bash
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_HUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKER_USERNAME" ] && [ -n "$DOCKER_TOKEN" ]; then
+            echo "image=$DOCKER_USERNAME/tx-5dr" >> "$GITHUB_OUTPUT"
+            echo "hub=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+            echo "hub=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
-        if: ${{ !inputs.verify_only }}
+        if: ${{ !inputs.verify_only && steps.registry.outputs.hub == 'true' }}
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_TOKEN }}
+      - uses: docker/login-action@v3
+        if: ${{ !inputs.verify_only && steps.registry.outputs.hub != 'true' }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - uses: docker/build-push-action@v6
         id: build
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ !inputs.verify_only }}
-          tags: ${{ secrets.DOCKER_HUB_USERNAME || github.repository_owner }}/tx-5dr:candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          cache-from: type=registry,ref=${{ secrets.DOCKER_HUB_USERNAME || github.repository_owner }}/tx-5dr:buildcache
-          cache-to: ${{ !inputs.verify_only && format('type=registry,ref={0}/tx-5dr:buildcache,mode=max', secrets.DOCKER_HUB_USERNAME) || '' }}
+          tags: ${{ steps.registry.outputs.image }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          cache-from: type=registry,ref=${{ steps.registry.outputs.image }}:buildcache
+          cache-to: ${{ !inputs.verify_only && format('type=registry,ref={0}:buildcache,mode=max', steps.registry.outputs.image) || '' }}
           build-args: |
             BUILD_DATE=${{ steps.identity.outputs.date }}
             BUILD_STAMP=${{ steps.identity.outputs.stamp }}
@@ -59,7 +82,7 @@ jobs:
           # index digest with "cannot overwrite digest" before the container
           # starts, so smoke the exact candidate tag and record the immutable
           # build digest separately below.
-          IMAGE: ${{ secrets.DOCKER_HUB_USERNAME }}/tx-5dr:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          IMAGE: ${{ steps.registry.outputs.image }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
           SOURCE_SHA: ${{ inputs.source_ref }}
         run: |
           set -euo pipefail
@@ -80,7 +103,7 @@ jobs:
       - name: Record immutable image identity
         if: ${{ !inputs.verify_only }}
         env:
-          IMAGE: ${{ secrets.DOCKER_HUB_USERNAME }}/tx-5dr
+          IMAGE: ${{ steps.registry.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           mkdir -p docker-artifact

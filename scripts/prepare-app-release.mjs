@@ -11,6 +11,7 @@ const SUPERVISOR_PACKAGE_PATH = path.join(PROJECT_ROOT, 'packages', 'desktop-sup
 const TAURI_PACKAGE_PATH = path.join(PROJECT_ROOT, 'packages', 'tauri-app', 'package.json');
 const TAURI_CONF_PATH = path.join(PROJECT_ROOT, 'packages', 'tauri-app', 'src-tauri', 'tauri.conf.json');
 const CARGO_TOML_PATH = path.join(PROJECT_ROOT, 'packages', 'tauri-app', 'src-tauri', 'Cargo.toml');
+const CARGO_LOCK_PATH = path.join(PROJECT_ROOT, 'packages', 'tauri-app', 'src-tauri', 'Cargo.lock');
 const BUILD_INFO_PATH = path.join(PROJECT_ROOT, 'packages', 'server', 'src', 'generated', 'buildInfo.json');
 const SERVER_BUILD_INFO_SCRIPT = path.join(PROJECT_ROOT, 'scripts', 'prepare-server-build-info.mjs');
 
@@ -109,6 +110,12 @@ async function main() {
   await fs.writeFile(TAURI_CONF_PATH, `${JSON.stringify(tauriConf, null, 2)}\n`);
 
   await updateCargoVersion(CARGO_TOML_PATH, bundleVersion);
+  // This workspace package has no registry checksum. Update only its own lock
+  // entry so nightly metadata does not invalidate cargo test --locked.
+  const lock = await fs.readFile(CARGO_LOCK_PATH, 'utf8');
+  const entry = /(\[\[package\]\]\r?\nname = "tx5dr-app"\r?\nversion = ")[^"]+(")/g;
+  if ([...lock.matchAll(entry)].length !== 1) throw new Error('Expected exactly one tx5dr-app Cargo.lock entry');
+  await fs.writeFile(CARGO_LOCK_PATH, lock.replace(entry, (_, before, after) => before + bundleVersion + after));
 
   process.stdout.write(`${JSON.stringify(buildInfo, null, 2)}\n`);
 }

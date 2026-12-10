@@ -10,7 +10,7 @@ export function verifyPublicationRetry(run, jobs, repository) {
   assert.match(run.head_branch, /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/);
   assert.match(run.head_sha, /^[a-f0-9]{40}$/);
   const required = [
-    'verify', 'docker / build', 'android / Build Android Runtime (Linux arm64)',
+    'verify', 'code-quality / code-quality', 'docker / build', 'android / Build Android Runtime (Linux arm64)',
     'server / Build Server Package (Linux arm64)', 'server / Build Server Package (Linux amd64)',
     'app / build (windows-2022, win32, x64, tx-5dr-windows-x64)',
     'app / build (macos-latest, darwin, arm64, tx-5dr-macos-arm64)',

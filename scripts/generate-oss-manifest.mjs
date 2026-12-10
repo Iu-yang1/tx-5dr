@@ -350,7 +350,7 @@ async function main() {
         const stableUrl = isGitHubReleaseBase
           ? joinUrl(baseUrl, `${objectPrefix}/install-online.sh`)
           : joinUrl(baseUrl, 'tx-5dr/server/latest/install-online.sh');
-        manifest.latest_url_install_online = stableUrl;
+        manifest.latest_url_install_online = args['online-installer-url'] ? ensureAbsoluteUrl(args['online-installer-url']) : stableUrl;
         manifest.latest_sha256_install_online = asset.sha256;
       }
     }

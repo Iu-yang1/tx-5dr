@@ -128,6 +128,18 @@ test('nightly manifest and installer URLs preserve SemVer build metadata', async
       assert.ok(!url.includes('+'), url);
       assert.ok(decodeURIComponent(new URL(url).pathname).includes(version));
     }
+    // The coordinator publishes a channel-specific alias without changing the
+    // immutable URL for the installation asset.
+    execFileSync(process.execPath, ['scripts/generate-oss-manifest.mjs',
+      '--product', 'server', '--channel', 'nightly', '--tag', `build-${version}`,
+      '--version', version, '--commit', 'b45ca66'.padEnd(40, '0'),
+      '--published-at', '2026-10-25T04:40:00Z', '--assets-dir', assets,
+      '--base-url', 'https://dl.tx5dr.com', '--object-prefix', `tx-5dr/server/builds/${version}`,
+      '--online-installer-url', 'https://dl.tx5dr.com/tx-5dr/server/nightly/install-online.sh',
+      '--output', output]);
+    const channelManifest = JSON.parse(await fs.readFile(output, 'utf8'));
+    assert.equal(channelManifest.latest_url_install_online, 'https://dl.tx5dr.com/tx-5dr/server/nightly/install-online.sh');
+    assert.equal(channelManifest.assets.find(asset => asset.name === 'install-online.sh')?.url, `${manifest.base_url}/install-online.sh`);
     const urls = execFileSync('bash', ['-c',
       'source linux/lib/common.sh; get_server_manifest_url; echo; get_server_github_manifest_url'], {
       encoding: 'utf8', env: { ...process.env, TX5DR_DOWNLOAD_BASE_URL: 'https://dl.tx5dr.com', TX5DR_GITHUB_REPO: 'boybook/tx-5dr', TX5DR_UPDATE_CHANNEL: 'nightly', TX5DR_UPDATE_VERSION: version },
