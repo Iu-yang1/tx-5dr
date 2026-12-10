@@ -69,24 +69,24 @@ jobs:
             echo "version=${HOST_VERSION}" >> $GITHUB_OUTPUT
             echo "channel=nightly" >> $GITHUB_OUTPUT
             echo "channel_path=nightly" >> $GITHUB_OUTPUT
-            echo "object_prefix=tx-5dr/android-runtime/nightly" >> $GITHUB_OUTPUT
+            echo "object_prefix=${GITHUB_REPOSITORY}/releases/download/nightly-android-runtime" >> $GITHUB_OUTPUT
           else
             VERSION_NO_V="${{ inputs.version }}"
             echo "tag=${{ inputs.version }}-android-runtime" >> $GITHUB_OUTPUT
             echo "version=${VERSION_NO_V#v}" >> $GITHUB_OUTPUT
             echo "channel=release" >> $GITHUB_OUTPUT
             echo "channel_path=release" >> $GITHUB_OUTPUT
-            echo "object_prefix=tx-5dr/android-runtime/${{ inputs.version }}-android-runtime" >> $GITHUB_OUTPUT
+            echo "object_prefix=${GITHUB_REPOSITORY}/releases/download/${{ inputs.version }}" >> $GITHUB_OUTPUT
           fi
 
       - name: Build Android portable runtime
         shell: bash
         env:
-          TX5DR_ANDROID_RUNTIME_BASE_URL: https://dl.tx5dr.com
+          TX5DR_ANDROID_RUNTIME_BASE_URL: https://github.com
           TX5DR_ANDROID_RUNTIME_OBJECT_PREFIX: ${{ steps.release_info.outputs.object_prefix }}
         run: |
           yarn check:versions
-          BASE_URL="${TX5DR_ANDROID_RUNTIME_BASE_URL:-https://dl.tx5dr.com}"
+          BASE_URL="${TX5DR_ANDROID_RUNTIME_BASE_URL:-https://github.com}"
           scripts/package-android-runtime.sh \
             --release-version "${{ inputs.version }}" \
             --channel "${{ steps.release_info.outputs.channel }}" \

@@ -53,10 +53,10 @@ async function main() {
     if (!['--yes', '--allow-downgrade', '--force', '--check'].includes(args[i])) throw new Error(`Unknown option: ${args[i]}`);
   }
   const channel = UpdatePreferencesSchema.parse({ channel: option('--channel') ?? (await getUpdatePreferences()).channel }).channel;
-  const base = (process.env.TX5DR_DOWNLOAD_BASE_URL || 'https://dl.tx5dr.com').replace(/\/$/, '');
+  const base = process.env.TX5DR_DOWNLOAD_BASE_URL || null;
   const version = option('--version');
   if (version && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Invalid version');
-  const manifest = (await fetchChannelManifest('server', channel, base, version).catch(error => {
+  const manifest = (await fetchChannelManifest('server', channel, base, version, { githubRepository: 'Iu-yang1/tx-5dr' }).catch(error => {
     if (error instanceof EmptyReleaseChannelError) {
       throw new Error(version
         ? `Server version ${version} is not published in the ${channel} channel.`

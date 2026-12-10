@@ -40,3 +40,28 @@ test('Tauri signature and unsigned candidate assets do not advertise Electron up
   assert.equal(windows.tauri_update, undefined);
   assert.equal(windows.auto_update, undefined);
 });
+
+test('unsigned GitHub-only packages keep hashes and do not advertise automatic updates', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tx5dr-github-only-'));
+  try {
+    const assets = path.join(dir, 'assets');
+    await mkdir(assets);
+    const name = 'TX-5DR-v1.0.9-windows-x64-setup.exe';
+    await writeFile(path.join(assets, name), 'unsigned');
+    const output = path.join(dir, 'manifest.json');
+    const prefix = 'Iu-yang1/tx-5dr/releases/download/v1.0.9';
+    execFileSync(process.execPath, [script, '--product', 'app', '--desktop-runtime', 'tauri',
+      '--channel', 'release', '--tag', 'v1.0.9', '--version', '1.0.9', '--commit', 'a'.repeat(40),
+      '--published-at', '2026-12-10T00:00:00Z', '--base-url', 'https://github.com', '--object-prefix', prefix,
+      '--github-base-url', 'https://github.com', '--github-object-prefix', prefix, '--cn-source', 'github',
+      '--global-source', 'github', '--assets-dir', assets, '--output', output]);
+    const [asset] = JSON.parse(await readFile(output, 'utf8')).assets;
+    for (const key of ['url', 'url_cn', 'url_global', 'url_github', 'url_oss']) {
+      assert.equal(asset[key], 'https://github.com/' + prefix + '/' + name);
+    }
+    assert.match(asset.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(asset.size, 8);
+    assert.equal(asset.tauri_update, undefined);
+    assert.equal(asset.auto_update, undefined);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

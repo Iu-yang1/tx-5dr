@@ -119,50 +119,6 @@ jobs:
 
       - name: Packaging unit tests
         run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/windows-installer-hooks.test.mjs
-      - name: Verify macOS signing secrets (release builds)
-        if: matrix.platform == 'darwin' && !inputs.verify_only
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          MACOS_CERTIFICATE_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PWD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
-            if [ -z "${!name:-}" ]; then
-              echo "Missing required macOS signing secret: ${name}" >&2
-              exit 1
-            fi
-          done
-
-      - name: Import Code Signing Certificate (macOS)
-        if: matrix.platform == 'darwin' && !inputs.verify_only
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          MACOS_CERTIFICATE_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
-          security create-keychain -p actions temp.keychain
-          security default-keychain -s temp.keychain
-          security unlock-keychain -p actions temp.keychain
-          security import certificate.p12 -k temp.keychain -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign -T /usr/bin/productbuild
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions temp.keychain
-          security set-keychain-settings -t 3600 -u temp.keychain
-          rm -f certificate.p12
-
-          CERT_IDENTITY=$(security find-identity -v -p codesigning temp.keychain | grep "Developer ID Application" | head -1 | grep -o '"[^"]*"' | tr -d '"')
-          if [ -z "$CERT_IDENTITY" ]; then
-            echo "Developer ID Application certificate not found in temp.keychain" >&2
-            exit 1
-          fi
-          echo "TX5DR_CODESIGN_IDENTITY_FULL=${CERT_IDENTITY}" >> "$GITHUB_ENV"
-          echo "APPLE_SIGNING_IDENTITY=${CERT_IDENTITY}" >> "$GITHUB_ENV"
-          echo "Imported signing identity: ${CERT_IDENTITY}"
-
       - name: Prepare portable Node runtime and MSVC CRT
         shell: bash
         run: |
@@ -243,15 +199,8 @@ jobs:
       - name: Build and inspect the actual candidate installer
         shell: bash
         env:
-          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY || vars.TAURI_UPDATER_PUBKEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ !inputs.verify_only && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ !inputs.verify_only && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ !inputs.verify_only && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ !inputs.verify_only && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ !inputs.verify_only && secrets.APPLE_TEAM_ID || '' }}
           TX5DR_CLUBLOG_API_KEY: ${{ secrets.CLUBLOG_API_KEY }}
           RELEASE_VERSION: ${{ inputs.version }}
-          VERIFY_ONLY: ${{ inputs.verify_only }}
           NO_STRIP: ${{ matrix.platform == 'linux' && 'true' || '' }}
           APPIMAGE_EXTRACT_AND_RUN: ${{ matrix.platform == 'linux' && '1' || '' }}
           FULL_BUNDLES: ${{ inputs.full_bundles }}
@@ -259,9 +208,6 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          if [ "$VERIFY_ONLY" != true ]; then
-            test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$TAURI_UPDATER_PUBKEY" || { echo "Tauri signing key and public key required" >&2; exit 1; }
-          fi
           CHANNEL=nightly
           if [ -n "$RELEASE_VERSION" ]; then CHANNEL=release; test "$RELEASE_VERSION" = "v$(node -p "require('./package.json').version")"; fi
           args=(--platform "$PLATFORM" --arch "$ARCH" --prepackage-tests --channel "$CHANNEL")
@@ -270,14 +216,10 @@ jobs:
             args+=(--bundles deb,rpm,appimage)
           fi
           node scripts/build-app-local-ci.mjs "${args[@]}"
-          if [ "$PLATFORM" = darwin ] && [ "$VERIFY_ONLY" != true ]; then
-            codesign --verify --deep --strict --verbose=2 packages/tauri-app/src-tauri/target/release/bundle/macos/TX-5DR.app
-          fi
       - name: Collect and normalize release artifacts
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
-          HAS_TAURI_SIGNING_KEY: ${{ !inputs.verify_only && 'true' || 'false' }}
           FULL_BUNDLES: ${{ inputs.full_bundles }}
         run: |
           set -euo pipefail
@@ -300,7 +242,6 @@ jobs:
             local dir="$1"
             local pattern="$2"
             local dest="$3"
-            local copy_sig="${4:-false}"
             local matches
             matches="$(find "$dir" -maxdepth 1 -name "$pattern" -type f 2>/dev/null | sort)"
             local count
@@ -313,27 +254,17 @@ jobs:
             local src
             src="$(printf '%s\n' "$matches" | sed '/^$/d' | head -1)"
             cp "$src" "$dest"
-            if [ "$copy_sig" = "true" ]; then
-              if [ -f "${src}.sig" ]; then
-                cp "${src}.sig" "${dest}.sig"
-              elif [ "$HAS_TAURI_SIGNING_KEY" = "true" ]; then
-                echo "Missing expected Tauri updater signature: ${src}.sig" >&2
-                exit 1
-              fi
-            fi
           }
 
           if [ "$PLATFORM" = "darwin" ]; then
-            copy_single "${BUNDLE_DIR}/dmg" "*.dmg" "release-artifacts/${PREFIX}-macos-${ARCH}.dmg" false
+            copy_single "${BUNDLE_DIR}/dmg" "*.dmg" "release-artifacts/${PREFIX}-macos-${ARCH}.dmg"
             if find "${BUNDLE_DIR}/macos" -maxdepth 2 -name "*.app.tar.gz" -type f | grep -q .; then
-              copy_single "${BUNDLE_DIR}/macos" "*.app.tar.gz" "release-artifacts/${PREFIX}-macos-${ARCH}.app.tar.gz" true
-            elif [ "$HAS_TAURI_SIGNING_KEY" = true ]; then
-              echo "Missing signed macOS updater archive" >&2; exit 1
+              copy_single "${BUNDLE_DIR}/macos" "*.app.tar.gz" "release-artifacts/${PREFIX}-macos-${ARCH}.app.tar.gz"
             else
               tar -czf "release-artifacts/${PREFIX}-macos-${ARCH}.app.tar.gz" -C "${BUNDLE_DIR}/macos" "TX-5DR.app"
             fi
           elif [ "$PLATFORM" = "win32" ]; then
-            copy_single "${BUNDLE_DIR}/nsis" "*-setup.exe" "release-artifacts/${PREFIX}-windows-${ARCH}-setup.exe" true
+            copy_single "${BUNDLE_DIR}/nsis" "*-setup.exe" "release-artifacts/${PREFIX}-windows-${ARCH}-setup.exe"
             PORTABLE_DIR="release-portable/TX-5DR"
             rm -rf release-portable
             mkdir -p "${PORTABLE_DIR}"
@@ -346,10 +277,10 @@ jobs:
             (cd release-portable && 7z a -tzip "../release-artifacts/${PREFIX}-windows-${ARCH}.zip" TX-5DR >/dev/null)
             rm -rf release-portable
           else
-            copy_single "${BUNDLE_DIR}/deb" "*.deb" "release-artifacts/${PREFIX}-linux-${ARCH}.deb" false
+            copy_single "${BUNDLE_DIR}/deb" "*.deb" "release-artifacts/${PREFIX}-linux-${ARCH}.deb"
             if [ "$FULL_BUNDLES" = true ]; then
-              copy_single "${BUNDLE_DIR}/rpm" "*.rpm" "release-artifacts/${PREFIX}-linux-${ARCH}.rpm" false
-              copy_single "${BUNDLE_DIR}/appimage" "*.AppImage" "release-artifacts/${PREFIX}-linux-${ARCH}.AppImage" true
+              copy_single "${BUNDLE_DIR}/rpm" "*.rpm" "release-artifacts/${PREFIX}-linux-${ARCH}.rpm"
+              copy_single "${BUNDLE_DIR}/appimage" "*.AppImage" "release-artifacts/${PREFIX}-linux-${ARCH}.AppImage"
             fi
           fi
 

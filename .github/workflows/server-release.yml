@@ -101,8 +101,6 @@ jobs:
 
       - name: Build server packages (deb + rpm)
         run: bash scripts/package-linux.sh both --no-build
-        env:
-          TX5DR_DOWNLOAD_BASE_URL: ${{ secrets.OSS_BASE_URL }}
 
       - name: Verify packaged server and Image Radio runtime
         shell: bash

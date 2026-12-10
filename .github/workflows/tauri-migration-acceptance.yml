@@ -139,8 +139,6 @@ jobs:
           install -m 0755 "$(command -v node)" resources/bin/linux-x64/node
       - name: Compile and test isolated staged runtime before native packaging
         run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only --channel nightly --prepackage-tests
-        env:
-          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
   candidate:
     needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
     uses: ./.github/workflows/app-release.yml

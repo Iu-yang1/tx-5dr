@@ -100,10 +100,10 @@ export async function getSystemUpdateStatus(): Promise<SystemUpdateStatus> {
       targetChannel = (await getUpdatePreferences()).channel;
     }
     const product = target === 'linux-server' ? 'server' : target;
-    const { manifest, source } = await fetchChannelManifest(product, targetChannel, process.env.TX5DR_DOWNLOAD_BASE_URL || 'https://dl.tx5dr.com');
+    const { manifest, source } = await fetchChannelManifest(product, targetChannel, process.env.TX5DR_DOWNLOAD_BASE_URL || null, undefined, { githubRepository: 'Iu-yang1/tx-5dr' });
     let stableAvailable = false;
     if (local.channel === 'nightly' && targetChannel === 'nightly') {
-      try { await fetchChannelManifest(product, 'release', process.env.TX5DR_DOWNLOAD_BASE_URL || 'https://dl.tx5dr.com'); stableAvailable = true; } catch { /* Optional migration discovery. */ }
+      try { await fetchChannelManifest(product, 'release', process.env.TX5DR_DOWNLOAD_BASE_URL || null, undefined, { githubRepository: 'Iu-yang1/tx-5dr' }); stableAvailable = true; } catch { /* Optional migration discovery. */ }
     }
     const latestVersion = normalizeVersion(manifest.version) || null;
     const latestCommit = normalizeCommit(manifest.commit);

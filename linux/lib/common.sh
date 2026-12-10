@@ -292,7 +292,7 @@ read_env_file_value() {
 
 # Load TX-5DR config
 load_config() {
-    local default_download_base_url="https://tx5dr.oss-cn-hangzhou.aliyuncs.com"
+    local default_download_base_url=""
     if [[ -f /etc/tx5dr/config.env ]]; then
         # shellcheck disable=SC1091
         source /etc/tx5dr/config.env 2>/dev/null || true
@@ -307,7 +307,7 @@ load_config() {
     CONFIG_DIR="${TX5DR_CONFIG_DIR:-/var/lib/tx5dr/config}"
     DATA_DIR="${TX5DR_DATA_DIR:-/var/lib/tx5dr}"
     PLUGIN_DIR="${DATA_DIR%/}/plugins"
-    TX5DR_GITHUB_REPO="${TX5DR_GITHUB_REPO:-boybook/tx-5dr}"
+    TX5DR_GITHUB_REPO="${TX5DR_GITHUB_REPO:-Iu-yang1/tx-5dr}"
     TX5DR_DOWNLOAD_BASE_URL="${TX5DR_DOWNLOAD_BASE_URL:-$default_download_base_url}"
     TX5DR_DOWNLOAD_SOURCE="${TX5DR_DOWNLOAD_SOURCE:-auto}"
 }
@@ -339,18 +339,23 @@ get_server_github_manifest_url() {
     if [[ -n "${TX5DR_UPDATE_VERSION:-}" ]]; then
         local tag="v${TX5DR_UPDATE_VERSION}"
         [[ "${TX5DR_UPDATE_CHANNEL:-nightly}" == nightly ]] && tag="build-${TX5DR_UPDATE_VERSION}"
-        printf "https://github.com/%s/releases/download/%s/server-manifest.json" "${TX5DR_GITHUB_REPO:-boybook/tx-5dr}" "${tag//+/%2B}"
+        printf "https://github.com/%s/releases/download/%s/server-manifest.json" "${TX5DR_GITHUB_REPO:-Iu-yang1/tx-5dr}" "${tag//+/%2B}"
     elif [[ "${TX5DR_UPDATE_CHANNEL:-nightly}" == release ]]; then
-        printf "https://github.com/%s/releases/latest/download/server-manifest.json" "${TX5DR_GITHUB_REPO:-boybook/tx-5dr}"
+        printf "https://github.com/%s/releases/latest/download/server-manifest.json" "${TX5DR_GITHUB_REPO:-Iu-yang1/tx-5dr}"
     else
-        printf "https://github.com/%s/releases/download/nightly-server/latest.json" "${TX5DR_GITHUB_REPO:-boybook/tx-5dr}"
+        printf "https://github.com/%s/releases/download/nightly-server/latest.json" "${TX5DR_GITHUB_REPO:-Iu-yang1/tx-5dr}"
     fi
 }
 
 get_server_latest_install_script_url() {
     local base_url
-    base_url=$(get_download_base_url) || return 1
-    printf "%s/tx-5dr/server/latest/install-online.sh" "$base_url"
+    if base_url=$(get_download_base_url); then
+        printf "%s/tx-5dr/server/latest/install-online.sh" "$base_url"
+    elif [[ "${TX5DR_UPDATE_CHANNEL:-nightly}" == release ]]; then
+        printf "https://github.com/%s/releases/latest/download/install-online.sh" "${TX5DR_GITHUB_REPO:-Iu-yang1/tx-5dr}"
+    else
+        get_github_release_asset_url nightly-server install-online.sh
+    fi
 }
 
 normalize_remote_url() {
@@ -373,7 +378,7 @@ normalize_remote_url() {
 
 get_github_release_asset_url() {
     local tag="$1" asset_name="$2"
-    printf "https://github.com/%s/releases/download/%s/%s" "${TX5DR_GITHUB_REPO:-boybook/tx-5dr}" "$tag" "$asset_name"
+    printf "https://github.com/%s/releases/download/%s/%s" "${TX5DR_GITHUB_REPO:-Iu-yang1/tx-5dr}" "$tag" "$asset_name"
 }
 
 fetch_server_manifest() {
