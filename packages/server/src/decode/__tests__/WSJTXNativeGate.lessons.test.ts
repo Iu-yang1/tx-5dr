@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 // Characterization of ft8-lessons TX-04 (same lesson as DEC-10): wsjtx-lib
-// keeps process-wide static state, so every in-process native call (encode and
-// message preflight) runs one at a time through WSJTXNativeGate. Describes
-// current behavior; does not change it.
+// keeps process-wide static state, so legacy in-process native calls run one
+// at a time through WSJTXNativeGate. Production preflight uses the separate
+// Rust MFSK encoder and must not depend on the comparison backend.
 
 const native = vi.hoisted(() => ({
   active: 0,
@@ -37,6 +37,7 @@ vi.mock('wsjtx-lib', () => {
 import { WSJTXNativeGate } from '../WSJTXNativeGate.js';
 import { WSJTXEncodeWorkQueue } from '../WSJTXEncodeWorkQueue.js';
 import { DigitalMessagePreflightService } from '../DigitalMessagePreflightService.js';
+import type { MfskNativeModule } from '../MfskNativeAdapter.js';
 
 function deferred() {
   let resolve!: () => void;
@@ -51,11 +52,12 @@ async function flush(): Promise<void> {
 /** Releases native calls one by one until `done` settles. */
 async function drainNativeCalls(done: Promise<unknown>): Promise<void> {
   let settled = false;
-  void done.finally(() => { settled = true; });
+  void done.then(() => { settled = true; }, () => { settled = true; });
   while (!settled) {
     await flush();
     native.releases.shift()?.();
   }
+  await done;
 }
 
 function resetNative(): void {
@@ -105,11 +107,21 @@ describe('TX-04 WSJTXNativeGate', () => {
     await expect(next).resolves.toBe('ran');
   });
 
-  it('serializes encode and message preflight across both services', async () => {
+  it('serializes legacy encodes while production preflight uses the separate native codec', async () => {
     resetNative();
     // Even a queue configured for two concurrent encodes must not overlap native calls.
     const queue = new WSJTXEncodeWorkQueue(2);
-    const preflight = new DigitalMessagePreflightService();
+    const encodeSlotted = vi.fn((_mode: string, text: string, _frequency: number) => ({
+      canonicalText: text,
+      sampleRate: 12000,
+      sampleCount: 2,
+      pcmF32Le: Buffer.alloc(8),
+    }));
+    const preflight = new DigitalMessagePreflightService(() => ({
+      ready: true,
+      module: { encodeSlotted } as unknown as MfskNativeModule,
+      version: 'test', nativeModes: ['FT8', 'FT4'],
+    }));
     const encoded = new Promise<void>((resolve) => {
       let count = 0;
       queue.on('encodeComplete', () => { count += 1; if (count === 2) resolve(); });
@@ -122,10 +134,18 @@ describe('TX-04 WSJTXNativeGate', () => {
       encoded,
     ]);
     await drainNativeCalls(work);
+    const [, , preflightResult] = await work;
     await queue.destroy();
 
+    expect(preflightResult).toEqual({
+      encodable: true, requestedText: 'JA1AAA BG5DRB -10', transmittedText: 'JA1AAA BG5DRB -10',
+    });
+    expect(encodeSlotted).toHaveBeenCalledExactlyOnceWith('FT8', 'JA1AAA BG5DRB -10', 1500);
     expect(native.maxActive).toBe(1);
-    expect(native.order).toHaveLength(6);
+    expect(native.order).toHaveLength(4);
+    expect(native.order.filter(entry => entry.startsWith('start ')).sort()).toEqual([
+      'start CQ BG4IAJ OM96', 'start CQ BG5DRB PL09',
+    ]);
     for (let i = 0; i < native.order.length; i += 2) {
       // Every start is immediately followed by its own end.
       expect(native.order[i + 1]).toBe(native.order[i]!.replace('start', 'end'));

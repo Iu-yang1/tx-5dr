@@ -32,7 +32,7 @@ function harness(options: HarnessOptions = {}) {
     cancelSession: (id, reason) => cancelled.push({ id, reason }),
   }, audio, {
     hasActiveTransmissionsInCurrentCycle: info => options.transmitting?.(info) ?? false,
-  }, () => false, undefined, undefined, options.now);
+  }, () => false, undefined, undefined, undefined, options.now);
   scheduler.start();
   return { clock, scheduler, requests, cancelled };
 }
@@ -44,6 +44,7 @@ test('decode request timestamp comes from the injected calibrated clock', async 
   try {
     h.clock.emit('subWindow', slotInfo(1), 0); await flush();
     assert.equal(h.requests[0].timestamp, calibratedNow);
+    assert.equal(h.requests[0].decoderTuning, undefined);
   } finally { h.scheduler.stop(); }
 });
 

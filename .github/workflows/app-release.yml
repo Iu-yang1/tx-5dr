@@ -77,7 +77,25 @@ jobs:
         run: node -e 'if(process.platform!==process.argv[1]||process.arch!==process.argv[2])throw Error("Wrong runner architecture")' "${{ matrix.platform }}" "${{ matrix.arch }}"
       - name: Install pinned workspace dependencies
         shell: bash
-        run: yarn install --immutable --inline-builds
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            log=$(mktemp)
+            status=0
+            yarn install --immutable --inline-builds 2>&1 | tee "$log" || status=$?
+            if [ "$status" -eq 0 ]; then
+              rm -f "$log"
+              break
+            fi
+            # Yarn 4.12 can abort with an empty event loop during resolution.
+            # Retry only that internal failure, never a real install/lockfile error.
+            if [ "$attempt" -eq 3 ] || [ "$status" -ne 42 ] || ! grep -Fq 'Yarn is terminating due to an unexpected empty event loop' "$log"; then
+              rm -f "$log"
+              exit "$status"
+            fi
+            rm -f "$log"
+            sleep "$((attempt * 5))"
+          done
         env:
           YARN_HTTP_TIMEOUT: '300000'
           YARN_NODE_LINKER: node-modules
