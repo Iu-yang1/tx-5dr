@@ -53,7 +53,7 @@ if [[ "${NO_BUILD:-0}" != "1" ]]; then
     exit 2
   fi
   node "$PROJECT_ROOT/scripts/prepare-server-build-info.mjs" "${BUILD_INFO_ARGS[@]}"
-  (cd "$PROJECT_ROOT" && yarn build)
+  (cd "$PROJECT_ROOT" && node scripts/build-mfsk-native.mjs && yarn build)
 fi
 
 BUILD_INFO_PATH="$PROJECT_ROOT/packages/server/src/generated/buildInfo.json"
@@ -76,6 +76,9 @@ for pkg in builtin-plugins client-tools contracts core plugin-api rigctld-server
     cp "$PROJECT_ROOT/packages/client-tools/src/"*.js "$APP_ROOT/packages/client-tools/src/"
   fi
 done
+mkdir -p "$APP_ROOT/packages/mfsk-native"
+cp "$PROJECT_ROOT/packages/mfsk-native/mfsk-native.node" "$APP_ROOT/packages/mfsk-native/mfsk-native.node"
+node "$PROJECT_ROOT/scripts/prune-wsjtx-comparison.mjs" "$APP_ROOT"
 cp -R "$PROJECT_ROOT/resources/models" "$APP_ROOT/resources/models"
 cp -R "$PROJECT_ROOT/resources/licenses" "$APP_ROOT/resources/licenses"
 cp "$PROJECT_ROOT/resources/README.txt" "$APP_ROOT/resources/README.txt"
@@ -98,6 +101,7 @@ NM="$APP_ROOT/node_modules"
 
 echo "Cleaning Android runtime node_modules..."
 REMOVE_PACKAGES=(
+  wsjtx-lib
   electron @electron electron-builder @electron-builder electron-squirrel-startup
   electron-installer-common electron-installer-debian electron-installer-redhat
   rollup @rollup vite @vitejs esbuild @esbuild postject sucrase
@@ -210,6 +214,8 @@ if [[ -f "$WSJTX_CORE" ]] && command -v readelf >/dev/null 2>&1; then
   fi
 fi
 
+node "$PROJECT_ROOT/scripts/audit-wsjtx-production.mjs" "$APP_ROOT"
+(cd "$PROJECT_ROOT" && node --input-type=module -e 'import {verifyPackagedMfsk} from "./scripts/tauri-fork-runtime.mjs"; console.log(verifyPackagedMfsk(process.argv[1],process.execPath))' "$APP_ROOT")
 tar -C "$APP_ROOT" -czf "$DIST_DIR/$ARTIFACT_NAME" .
 SHA256="$(shasum -a 256 "$DIST_DIR/$ARTIFACT_NAME" | awk '{print $1}')"
 SIZE="$(node -e 'process.stdout.write(String(require("node:fs").statSync(process.argv[1]).size))' "$DIST_DIR/$ARTIFACT_NAME")"

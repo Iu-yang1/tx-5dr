@@ -84,6 +84,7 @@ for (const product of Object.keys(products)) {
   const directory = path.join(staging, product);
   const output = path.join(staging, `${product}-manifest.json`);
   const args = ['scripts/generate-oss-manifest.mjs', '--product', product, '--channel', channel, '--tag', tag, '--version', version, '--commit', sha, '--published-at', date, '--base-url', base, '--object-prefix', `tx-5dr/${product}/builds/${version}`, '--github-base-url', 'https://github.com', '--github-object-prefix', `${repo}/releases/download/${tag}`, '--release-notes', notes, '--output', output];
+  if (product === 'app') args.push('--desktop-runtime', 'tauri');
   if (product !== 'docker') args.push('--assets-dir', directory);
   else {
     const image = JSON.parse(await fs.readFile(path.join(directory, 'docker.json')));
@@ -120,7 +121,10 @@ for (const product of Object.keys(products)) {
         ? [['android', 'arm64', 'tar.gz']]
         : [];
   for (const [platform, arch, type] of required) if (!manifest.assets.some(asset => asset.platform === platform && asset.arch === arch && asset.package_type === type)) throw new Error(`Missing ${product}/${platform}/${arch}/${type}`);
-  for (const asset of manifest.assets) if (!asset.sha256 || !asset.size) throw new Error('Incomplete artifact integrity metadata');
+  for (const asset of manifest.assets) {
+    if (!asset.sha256 || !asset.size) throw new Error('Incomplete artifact integrity metadata');
+    if (product === 'app' && ['exe', 'tar.gz', 'AppImage'].includes(asset.package_type) && !asset.tauri_update?.signature) throw new Error(`Missing Tauri updater signature: ${asset.name}`);
+  }
   products[product] = manifest;
   await fs.writeFile(output, JSON.stringify(manifest, null, 2) + '\n');
 }

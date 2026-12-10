@@ -123,7 +123,7 @@ test('nightly manifest and installer URLs preserve SemVer build metadata', async
     // versioned asset itself must retain the immutable build identity.
     assert.equal(manifest.latest_url_install_online, 'https://dl.tx5dr.com/tx-5dr/server/latest/install-online.sh');
     assert.equal(manifest.assets.find(asset => asset.name === 'install-online.sh')?.url, `${manifest.base_url}/install-online.sh`);
-    for (const url of [manifest.base_url, manifest.assets[0].url, manifest.assets[0].url_github]) {
+    for (const url of [manifest.base_url, ...manifest.assets.flatMap(asset => [asset.url, asset.url_oss, asset.url_github])]) {
       assert.ok(url.includes('%2B'), url);
       assert.ok(!url.includes('+'), url);
       assert.ok(decodeURIComponent(new URL(url).pathname).includes(version));

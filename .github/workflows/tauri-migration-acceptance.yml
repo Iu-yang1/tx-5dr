@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       full_bundles:
-        description: Also generate Linux RPM and AppImage (DEB is runtime-smoked)
+        description: Also build and smoke Linux RPM and AppImage
         type: boolean
-        default: false
+        default: true
   push:
     branches: [integration/tauri-v2-20261209]
   pull_request:
@@ -131,9 +131,30 @@ jobs:
         env:
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
   candidate:
-    needs: [lockfile-consistency, staged-runtime, code-quality]
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
     uses: ./.github/workflows/app-release.yml
     with:
       source_ref: ${{ github.sha }}
       verify_only: true
-      full_bundles: ${{ github.event_name == 'workflow_dispatch' && inputs.full_bundles || false }}
+      full_bundles: ${{ github.event_name != 'workflow_dispatch' || inputs.full_bundles }}
+
+  server:
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    uses: ./.github/workflows/server-release.yml
+    with:
+      source_ref: ${{ github.sha }}
+      verify_only: true
+
+  android:
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    uses: ./.github/workflows/android-runtime-release.yml
+    with:
+      source_ref: ${{ github.sha }}
+      verify_only: true
+
+  docker:
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    uses: ./.github/workflows/docker-release.yml
+    with:
+      source_ref: ${{ github.sha }}
+      verify_only: true

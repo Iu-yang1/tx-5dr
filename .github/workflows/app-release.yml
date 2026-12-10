@@ -1,11 +1,12 @@
 name: Build desktop app (Tauri, artifact-only during migration)
 
-# Upstream app-release.yml uses workflow_call and a fixed source SHA.
-# The fork intentionally enables only artifact verification until the release
-# orchestrator, signing credentials and publication policy are reconciled.
+# Fixed source identity; the same native package path is used for candidates and releases.
 on:
   workflow_call:
     inputs:
+      version:
+        type: string
+        default: ''
       source_ref:
         type: string
         required: true
@@ -14,7 +15,7 @@ on:
         default: true
       full_bundles:
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
 jobs:
@@ -23,17 +24,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2022, platform: win32, arch: x64 }
-          - { os: macos-latest, platform: darwin, arch: arm64 }
-          - { os: macos-15-intel, platform: darwin, arch: x64 }
-          - { os: ubuntu-24.04, platform: linux, arch: x64 }
-          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          - os: windows-2022
+            platform: win32
+            arch: x64
+            artifact_name: tx-5dr-windows-x64
+
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+            artifact_name: tx-5dr-macos-arm64
+
+          - os: macos-15-intel
+            platform: darwin
+            arch: x64
+            artifact_name: tx-5dr-macos-x64
+
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            artifact_name: tx-5dr-linux-x64
+
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            artifact_name: tx-5dr-linux-arm64
+
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - name: Require verify-only during migration
-        if: inputs.verify_only != true
-        run: exit 1
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}
@@ -53,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libpulse-dev libopus-dev portaudio19-dev libudev-dev libusb-1.0-0-dev libfuse2t64 file squashfs-tools build-essential python3-dev pkg-config xz-utils rpm cpio
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libpulse-dev libopus-dev portaudio19-dev libudev-dev libusb-1.0-0-dev libfuse2t64 file squashfs-tools build-essential python3-dev pkg-config xz-utils rpm rpm2cpio cpio libhamlib-dev libhamlib4
       - name: Assert native runner architecture
         shell: bash
         run: node -e 'if(process.platform!==process.argv[1]||process.arch!==process.argv[2])throw Error("Wrong runner architecture")' "${{ matrix.platform }}" "${{ matrix.arch }}"
@@ -83,6 +101,50 @@ jobs:
 
       - name: Packaging unit tests
         run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/windows-installer-hooks.test.mjs
+      - name: Verify macOS signing secrets (release builds)
+        if: matrix.platform == 'darwin' && !inputs.verify_only
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PWD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing required macOS signing secret: ${name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Import Code Signing Certificate (macOS)
+        if: matrix.platform == 'darwin' && !inputs.verify_only
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
+          security create-keychain -p actions temp.keychain
+          security default-keychain -s temp.keychain
+          security unlock-keychain -p actions temp.keychain
+          security import certificate.p12 -k temp.keychain -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions temp.keychain
+          security set-keychain-settings -t 3600 -u temp.keychain
+          rm -f certificate.p12
+
+          CERT_IDENTITY=$(security find-identity -v -p codesigning temp.keychain | grep "Developer ID Application" | head -1 | grep -o '"[^"]*"' | tr -d '"')
+          if [ -z "$CERT_IDENTITY" ]; then
+            echo "Developer ID Application certificate not found in temp.keychain" >&2
+            exit 1
+          fi
+          echo "TX5DR_CODESIGN_IDENTITY_FULL=${CERT_IDENTITY}" >> "$GITHUB_ENV"
+          echo "APPLE_SIGNING_IDENTITY=${CERT_IDENTITY}" >> "$GITHUB_ENV"
+          echo "Imported signing identity: ${CERT_IDENTITY}"
+
       - name: Prepare portable Node runtime and MSVC CRT
         shell: bash
         run: |
@@ -163,7 +225,15 @@ jobs:
       - name: Build and inspect the actual candidate installer
         shell: bash
         env:
-          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY || vars.TAURI_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ !inputs.verify_only && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ !inputs.verify_only && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ !inputs.verify_only && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ !inputs.verify_only && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ !inputs.verify_only && secrets.APPLE_TEAM_ID || '' }}
+          TX5DR_CLUBLOG_API_KEY: ${{ secrets.CLUBLOG_API_KEY }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
           NO_STRIP: ${{ matrix.platform == 'linux' && 'true' || '' }}
           APPIMAGE_EXTRACT_AND_RUN: ${{ matrix.platform == 'linux' && '1' || '' }}
           FULL_BUNDLES: ${{ inputs.full_bundles }}
@@ -171,21 +241,138 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          args=(--platform "$PLATFORM" --arch "$ARCH" --prepackage-tests)
+          if [ "$VERIFY_ONLY" != true ]; then
+            test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$TAURI_UPDATER_PUBKEY" || { echo "Tauri signing key and public key required" >&2; exit 1; }
+          fi
+          CHANNEL=nightly
+          if [ -n "$RELEASE_VERSION" ]; then CHANNEL=release; test "$RELEASE_VERSION" = "v$(node -p "require('./package.json').version")"; fi
+          args=(--platform "$PLATFORM" --arch "$ARCH" --prepackage-tests --channel "$CHANNEL")
           if [ "$PLATFORM" = darwin ]; then ulimit -n 10240; fi
           if [ "$PLATFORM" = linux ] && [ "$FULL_BUNDLES" = true ]; then
             args+=(--bundles deb,rpm,appimage)
           fi
           node scripts/build-app-local-ci.mjs "${args[@]}"
-      - name: Preserve candidate artifacts (not a release)
+          if [ "$PLATFORM" = darwin ] && [ "$VERIFY_ONLY" != true ]; then
+            codesign --verify --deep --strict --verbose=2 packages/tauri-app/src-tauri/target/release/bundle/macos/TX-5DR.app
+          fi
+      - name: Collect and normalize release artifacts
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          HAS_TAURI_SIGNING_KEY: ${{ !inputs.verify_only && 'true' || 'false' }}
+          FULL_BUNDLES: ${{ inputs.full_bundles }}
+        run: |
+          set -euo pipefail
+          PLATFORM="${{ matrix.platform }}"
+          ARCH="${{ matrix.arch }}"
+          BUNDLE_DIR="packages/tauri-app/src-tauri/target/release/bundle"
+          RELEASE_BIN="packages/tauri-app/src-tauri/target/release"
+          STAGED_RES="packages/tauri-app/src-tauri/staged-resources"
+
+          if [ -z "$VERSION" ]; then
+            PREFIX="TX-5DR-nightly"
+          else
+            PREFIX="TX-5DR-${VERSION}"
+          fi
+
+          rm -rf release-artifacts
+          mkdir -p release-artifacts
+
+          copy_single() {
+            local dir="$1"
+            local pattern="$2"
+            local dest="$3"
+            local copy_sig="${4:-false}"
+            local matches
+            matches="$(find "$dir" -maxdepth 1 -name "$pattern" -type f 2>/dev/null | sort)"
+            local count
+            count="$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l | tr -d ' ')"
+            if [ "$count" -ne 1 ]; then
+              echo "Expected exactly 1 match for ${dir}/${pattern}, found ${count}" >&2
+              printf '%s\n' "$matches" >&2
+              exit 1
+            fi
+            local src
+            src="$(printf '%s\n' "$matches" | sed '/^$/d' | head -1)"
+            cp "$src" "$dest"
+            if [ "$copy_sig" = "true" ]; then
+              if [ -f "${src}.sig" ]; then
+                cp "${src}.sig" "${dest}.sig"
+              elif [ "$HAS_TAURI_SIGNING_KEY" = "true" ]; then
+                echo "Missing expected Tauri updater signature: ${src}.sig" >&2
+                exit 1
+              fi
+            fi
+          }
+
+          if [ "$PLATFORM" = "darwin" ]; then
+            copy_single "${BUNDLE_DIR}/dmg" "*.dmg" "release-artifacts/${PREFIX}-macos-${ARCH}.dmg" false
+            if find "${BUNDLE_DIR}/macos" -maxdepth 2 -name "*.app.tar.gz" -type f | grep -q .; then
+              copy_single "${BUNDLE_DIR}/macos" "*.app.tar.gz" "release-artifacts/${PREFIX}-macos-${ARCH}.app.tar.gz" true
+            elif [ "$HAS_TAURI_SIGNING_KEY" = true ]; then
+              echo "Missing signed macOS updater archive" >&2; exit 1
+            else
+              tar -czf "release-artifacts/${PREFIX}-macos-${ARCH}.app.tar.gz" -C "${BUNDLE_DIR}/macos" "TX-5DR.app"
+            fi
+          elif [ "$PLATFORM" = "win32" ]; then
+            copy_single "${BUNDLE_DIR}/nsis" "*-setup.exe" "release-artifacts/${PREFIX}-windows-${ARCH}-setup.exe" true
+            PORTABLE_DIR="release-portable/TX-5DR"
+            rm -rf release-portable
+            mkdir -p "${PORTABLE_DIR}"
+            cp "${RELEASE_BIN}/tx5dr-app.exe" "${PORTABLE_DIR}/TX-5DR.exe"
+            cp -R "${STAGED_RES}/app" "${PORTABLE_DIR}/app"
+            cp -R "${STAGED_RES}/bin" "${PORTABLE_DIR}/bin"
+            cp -R "${STAGED_RES}/models" "${PORTABLE_DIR}/models"
+            cp -R "${STAGED_RES}/licenses" "${PORTABLE_DIR}/licenses"
+            cp "${STAGED_RES}/README.txt" "${PORTABLE_DIR}/README.txt"
+            (cd release-portable && 7z a -tzip "../release-artifacts/${PREFIX}-windows-${ARCH}.zip" TX-5DR >/dev/null)
+            rm -rf release-portable
+          else
+            copy_single "${BUNDLE_DIR}/deb" "*.deb" "release-artifacts/${PREFIX}-linux-${ARCH}.deb" false
+            if [ "$FULL_BUNDLES" = true ]; then
+              copy_single "${BUNDLE_DIR}/rpm" "*.rpm" "release-artifacts/${PREFIX}-linux-${ARCH}.rpm" false
+              copy_single "${BUNDLE_DIR}/appimage" "*.AppImage" "release-artifacts/${PREFIX}-linux-${ARCH}.AppImage" true
+            fi
+          fi
+
+          ls -lh release-artifacts/
+
+      - name: Upload artifacts (attempt 1)
+        id: upload_artifacts_attempt_1
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: tauri-candidate-${{ matrix.platform }}-${{ matrix.arch }}
-          path: |
-            packages/tauri-app/src-tauri/target/release/bundle/nsis/*-setup.exe
-            packages/tauri-app/src-tauri/target/release/bundle/deb/*.deb
-            packages/tauri-app/src-tauri/target/release/bundle/rpm/*.rpm
-            packages/tauri-app/src-tauri/target/release/bundle/appimage/*.AppImage
-            packages/tauri-app/src-tauri/target/release/bundle/dmg/*.dmg
-          if-no-files-found: error
-          retention-days: 7
+          name: ${{ matrix.artifact_name }}
+          path: release-artifacts/*
+          retention-days: 30
+          overwrite: true
+
+      - name: Wait before artifact upload retry
+        if: steps.upload_artifacts_attempt_1.outcome == 'failure'
+        shell: bash
+        run: sleep 20
+
+      - name: Upload artifacts (attempt 2)
+        if: steps.upload_artifacts_attempt_1.outcome == 'failure'
+        id: upload_artifacts_attempt_2
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release-artifacts/*
+          retention-days: 30
+          overwrite: true
+
+      - name: Wait before final artifact upload retry
+        if: steps.upload_artifacts_attempt_1.outcome == 'failure' && steps.upload_artifacts_attempt_2.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+
+      - name: Upload artifacts (final attempt)
+        if: steps.upload_artifacts_attempt_1.outcome == 'failure' && steps.upload_artifacts_attempt_2.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release-artifacts/*
+          retention-days: 30
+          overwrite: true

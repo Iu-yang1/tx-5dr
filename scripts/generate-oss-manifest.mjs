@@ -60,7 +60,7 @@ function ensureAbsoluteUrl(value) {
 }
 
 function joinUrl(base, suffix) {
-  return `${trimSlash(base)}/${suffix.replace(/^\/+/, '')}`;
+  return `${trimSlash(base)}/${suffix.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')}`;
 }
 
 function normalizeObjectPrefix(value) {

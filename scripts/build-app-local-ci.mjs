@@ -68,18 +68,20 @@ function verifyPackagedMacosRpaths(nodeModulesDir) {
   console.log(`Verified 0 duplicate LC_RPATH across ${binaries.length} macOS native binaries.`);
 }
 
-function locatePackagedResources(platform, extractionDir) {
+function locatePackagedResources(platform, extractionDir, bundle = 'deb') {
   const bundleDir = path.join(TAURI_DIR, 'target', 'release', 'bundle');
   if (platform === 'darwin') {
     return extractDmgResources(path.join(bundleDir, 'dmg'), extractionDir, run);
   }
-  const installerDir = path.join(bundleDir, platform === 'win32' ? 'nsis' : 'deb');
-  const suffix = platform === 'win32' ? '-setup.exe' : '.deb';
+  const installerDir = path.join(bundleDir, platform === 'win32' ? 'nsis' : bundle);
+  const suffix = platform === 'win32' ? '-setup.exe' : bundle === 'appimage' ? '.AppImage' : `.${bundle}`;
   const installers = fs.readdirSync(installerDir).filter(name => name.endsWith(suffix));
   if (installers.length !== 1) throw new Error('Expected exactly one installer in ' + installerDir + ': ' + installers.join(', '));
   const appPath = path.join(installerDir, installers[0]);
   if (platform === 'win32') run('7z', ['x', '-y', '-o' + extractionDir, appPath]);
-  else if (platform === 'linux') run('dpkg-deb', ['-x', appPath, extractionDir]);
+  else if (platform === 'linux' && bundle === 'deb') run('dpkg-deb', ['-x', appPath, extractionDir]);
+  else if (platform === 'linux' && bundle === 'rpm') run('bash', ['-o', 'pipefail', '-c', 'rpm2cpio "$1" | cpio -id --quiet', 'extract-rpm', appPath], { cwd: extractionDir });
+  else if (platform === 'linux' && bundle === 'appimage') run(appPath, ['--appimage-extract'], { cwd: extractionDir });
   else throw new Error('Unsupported installer platform: ' + platform);
   return { appPath, resourcesDir: findPackagedResources(extractionDir) };
 }
@@ -243,41 +245,46 @@ async function main() {
     }
     run('yarn', tauriBuildArgs, { env: { ...process.env, NODE_ENV: 'production' } });
 
-    const { appPath, resourcesDir } = locatePackagedResources(platform, extractionDir);
-    const appRoot = path.join(resourcesDir, 'app');
-    const nodeExe = platform === 'win32' ? 'node.exe' : 'node';
-    const nodeBin = path.join(resourcesDir, 'bin', triplet, nodeExe);
+    const bundles = platform === 'linux' ? (args.bundles || 'deb').split(',') : ['deb'];
+    for (const bundle of bundles) {
+      const bundleExtraction = path.join(extractionDir, bundle);
+      fs.mkdirSync(bundleExtraction);
+      const { appPath, resourcesDir } = locatePackagedResources(platform, bundleExtraction, bundle);
+      const appRoot = path.join(resourcesDir, 'app');
+      const nodeExe = platform === 'win32' ? 'node.exe' : 'node';
+      const nodeBin = path.join(resourcesDir, 'bin', triplet, nodeExe);
 
-    const requiredPaths = [
-      nodeBin,
-      path.join(appRoot, 'packages', 'mfsk-native', 'mfsk-native.node'),
-      path.join(resourcesDir, 'models', 'deepcw', 'model.onnx'),
-      path.join(resourcesDir, 'models', 'deepcw', 'model.onnx.json'),
-      path.join(appRoot, 'packages', 'desktop-supervisor', 'dist', 'index.js'),
-      path.join(appRoot, 'packages', 'server', 'dist', 'index.js'),
-      path.join(appRoot, 'packages', 'web', 'dist', 'index.html'),
-      path.join(appRoot, 'packages', 'client-tools', 'src', 'proxy.js'),
-      path.join(appRoot, 'packages', 'client-tools', 'src', 'remote-gateway.js'),
-    ];
-    for (const reqPath of requiredPaths) {
-      if (!fs.existsSync(reqPath)) {
-        throw new Error(`Missing required packaged path: ${reqPath}`);
+      const requiredPaths = [
+        nodeBin,
+        path.join(appRoot, 'packages', 'mfsk-native', 'mfsk-native.node'),
+        path.join(resourcesDir, 'models', 'deepcw', 'model.onnx'),
+        path.join(resourcesDir, 'models', 'deepcw', 'model.onnx.json'),
+        path.join(appRoot, 'packages', 'desktop-supervisor', 'dist', 'index.js'),
+        path.join(appRoot, 'packages', 'server', 'dist', 'index.js'),
+        path.join(appRoot, 'packages', 'web', 'dist', 'index.html'),
+        path.join(appRoot, 'packages', 'client-tools', 'src', 'proxy.js'),
+        path.join(appRoot, 'packages', 'client-tools', 'src', 'remote-gateway.js'),
+      ];
+      for (const reqPath of requiredPaths) {
+        if (!fs.existsSync(reqPath)) {
+          throw new Error(`Missing required packaged path: ${reqPath}`);
+        }
       }
+      console.log(`All ${requiredPaths.length} required packaged paths verified.`);
+
+      if (platform === 'darwin') {
+        verifyPackagedMacosRpaths(path.join(appRoot, 'node_modules'));
+      }
+
+      run(process.execPath, ['scripts/smoke-packaged-server.mjs', appRoot, nodeBin], {
+        env: { ...process.env, SOURCE_SHA: headSha },
+      });
+
+      await smokePackagedSupervisor(resourcesDir, nodeBin);
+
+      console.log(`\nLocal CI build and verification SUCCEEDED!`);
+      console.log(`Packaged app: ${appPath}`);
     }
-    console.log(`All ${requiredPaths.length} required packaged paths verified.`);
-
-    if (platform === 'darwin') {
-      verifyPackagedMacosRpaths(path.join(appRoot, 'node_modules'));
-    }
-
-    run(process.execPath, ['scripts/smoke-packaged-server.mjs', appRoot, nodeBin], {
-      env: { ...process.env, SOURCE_SHA: headSha },
-    });
-
-    await smokePackagedSupervisor(resourcesDir, nodeBin);
-
-    console.log(`\nLocal CI build and verification SUCCEEDED!`);
-    console.log(`Packaged app: ${appPath}`);
   } finally {
     fs.rmSync(extractionDir, { recursive: true, force: true });
     if (!keepMetadata) {
