@@ -11,8 +11,12 @@ test('FT4 window resolution', async (t) => {
     assert.deepStrictEqual(FT4_WINDOW_PRESETS.balanced, [-1500, 0]);
   });
 
-  await t.test('maximum preset has three passes', () => {
-    assert.strictEqual(FT4_WINDOW_PRESETS.maximum?.length, 3);
+  await t.test('maximum preset captures the complete nominal FT4 signal before the full slot', () => {
+    const timing = FT4_WINDOW_PRESETS.maximum;
+    assert.deepStrictEqual(timing, [-900, 0]);
+    assert.ok(MODES.FT4.slotMs + timing[0] >= MODES.FT4.transmitTiming + 6000);
+    assert.ok(timing[0] < 0, 'an early decode remains available for the next transmit decision');
+    assert.deepStrictEqual(resolveWindowTiming('FT4', { ft4: { preset: 'maximum' } }), timing);
   });
 
   await t.test('lightweight preset is single end-of-slot pass', () => {

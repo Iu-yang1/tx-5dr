@@ -486,8 +486,8 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
       activeThreads: active,
       readyWorkers: ready,
       workerProcesses: this.workers.size,
-      nativeThreadsPerWorker: this.nativeThreads,
-      totalNativeDecodeThreads: this.nativeThreads * this.desiredWorkers,
+      nativeThreadsPerWorker: this.workers.size ? Math.max(...[...this.workers.values()].map(w => w.lastTelemetry?.nativeThreads ?? this.nativeThreads)) : this.nativeThreads,
+      totalNativeDecodeThreads: [...this.workers.values()].reduce((sum, w) => sum + (w.lastTelemetry?.nativeThreads ?? this.nativeThreads), 0),
       utilization: this.desiredWorkers > 0 ? active / this.desiredWorkers : 0,
       lastFailure: this.stalledSince === null ? this.lastFailure : 'Decode queue stopped making progress',
       lastFailureAt: this.lastFailureAt,
@@ -521,7 +521,7 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
         busyCount: workers.filter((worker) => worker.busy).length,
         totalRss: workers.reduce((sum, worker) => sum + worker.memory.rss, 0),
         totalCpu: workers.reduce((sum, worker) => sum + worker.cpu.total, 0),
-        nativeThreadsPerWorker: this.nativeThreads,
+        nativeThreadsPerWorker: workers.length ? Math.max(...workers.map(w => w.nativeThreads)) : this.nativeThreads,
         pendingJobs: this.pending.length,
         activeJobs: this.getActiveJobCount(),
         lastError: this.stalledSince === null ? this.lastFailure : 'Decode queue stopped making progress',
@@ -693,7 +693,7 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
         pid: state.process.pid ?? workerMessage.metrics.pid,
         ready: state.ready,
         busy: Boolean(state.activeJob),
-        nativeThreads: this.nativeThreads,
+        nativeThreads: workerMessage.metrics.nativeThreads,
         lastSeenAt: Date.now(),
       };
       return;
@@ -963,7 +963,9 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
   }
 
   private applyApDecodeSuppression(request: DecodeRequest, nowMs: number): DecodeRequest {
-    if (!request.apContext) {
+    // Deep and explicit AP settings take precedence over the old adaptive throttle.
+    if (!request.apContext || request.decodeDepth === 3
+      || request.decoderTuning?.apMode === 'full' || request.decoderTuning?.apMode === 'cq-only') {
       return request;
     }
 
@@ -987,7 +989,9 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
   }
 
   private maybeSuppressApDecode(request: DecodeRequest, workerElapsedMs: number, completedAtMs: number): void {
-    if (request.apContext || workerElapsedMs <= SLOW_NON_AP_DECODE_THRESHOLD_MS) {
+    if (request.apContext || request.decodeDepth === 3
+      || (request.decoderTuning?.apMode && request.decoderTuning.apMode !== 'default')
+      || workerElapsedMs <= SLOW_NON_AP_DECODE_THRESHOLD_MS) {
       return;
     }
 
@@ -1112,7 +1116,7 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
       busy: Boolean(activeJob),
       ...(worker.session ? { reservedSessionId: worker.session.id } : {}),
       ...(worker.ending ? { sessionCleanupPending: true } : {}),
-      nativeThreads: this.nativeThreads,
+      nativeThreads: worker.lastTelemetry.nativeThreads,
       currentJob: activeJob
         ? {
             jobId: activeJob.id,

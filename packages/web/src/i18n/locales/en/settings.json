@@ -896,6 +896,7 @@
     "marketInstalledAtLabel": "Installed at"
   },
   "serverHealth": {
+    "nativeFrameLast": "Last native decode",
     "title": "Server Process Health",
     "tooltip": "View server health",
     "statusGood": "Good",

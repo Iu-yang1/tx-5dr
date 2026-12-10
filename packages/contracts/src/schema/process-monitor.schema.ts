@@ -45,12 +45,22 @@ export const DecodeWorkerCurrentJobSchema = z.object({
   decisionDeadlineMs: z.number().optional(),
 });
 
+/** Last successful native frame configuration, not merely a saved preference. */
+export const FrameDecoderDiagnosticsSchema = z.object({
+  mode: z.enum(['FT8', 'FT4']), depth: z.number().int().min(1).max(3),
+  threads: z.number().int().positive(), apMode: z.enum(['off', 'cq-only', 'full']),
+  strategy: z.string(), syncMin: z.number().finite(), maxCandidates: z.number().int().positive(),
+  osd: z.boolean(), timestampMs: z.number().nonnegative(),
+});
+export type FrameDecoderDiagnostics = z.infer<typeof FrameDecoderDiagnosticsSchema>;
+
 export const DecodeWorkerTelemetryWorkerSchema = z.object({
   workerId: z.number(),
   pid: z.number().optional(),
   ready: z.boolean(),
   busy: z.boolean(),
   nativeThreads: z.number().int().positive(),
+  lastFrameDiagnostics: FrameDecoderDiagnosticsSchema.optional(),
   uptimeSeconds: z.number(),
   memory: ProcessMemorySchema,
   cpu: ProcessCpuSchema,

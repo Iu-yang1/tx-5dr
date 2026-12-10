@@ -47,7 +47,8 @@ export interface ITransmissionChecker {
 
 export type DecodeApContextProvider = (
   slotInfo: SlotInfo,
-  windowIdx: number
+  windowIdx: number,
+  tuning?: DecodeRequest['decoderTuning'],
 ) => DecodeRequest['apContext'] | undefined;
 
 export function resolveDecodeStage(
@@ -227,7 +228,7 @@ export class SlotScheduler {
       const actualSampleRate = this.audioBufferProvider.getSampleRate ? 
         this.audioBufferProvider.getSampleRate() : 48000; // 默认 48kHz
       
-      const apContext = this.decodeApContextProvider?.(slotInfo, windowIdx);
+      const apContext = this.decodeApContextProvider?.(slotInfo, windowIdx, session.decoderTuning);
       const decodeRequest: DecodeRequest = {
         slotId: slotInfo.id,
         mode: mode.name === 'FT4' ? 'FT4' : 'FT8',

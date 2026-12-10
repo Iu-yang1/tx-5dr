@@ -5,7 +5,7 @@ import type { MfskNativeModule } from '../MfskNativeAdapter.js';
 function mockNative() {
   const counters={slotted:[] as string[],msk:0,jtty:0,emitted:0,
     equalizer:[] as Array<[boolean,string]>,shorthand:[] as Array<[boolean,string,string]>,
-    q65Search:[] as Array<[number|undefined,number|undefined,number|undefined]>};
+    q65Search:[] as Array<[number|undefined,number|undefined,number|undefined]>, channel:[] as unknown[][],wspr:[] as unknown[][],mskOptions:[] as unknown[][],jttyOptions:[] as unknown[][]};
   const native={
     supportedModes:()=>[
       'FT8','FT4','WSPR','Q65-15A','Q65-60B','Q65-300A','MSK144','JTTY',
@@ -16,6 +16,8 @@ function mockNative() {
       setQ65SearchOptions(seconds?:number,score?:number,candidates?:number){
         counters.q65Search.push([seconds,score,candidates]);
       }
+      setQ65ChannelOptions(...args:unknown[]){counters.channel.push(args)}
+      setWsprOptions(...args:unknown[]){counters.wspr.push(args)}
       setApContext(){}
       setEmeDelay(){}
       clear(){}
@@ -24,7 +26,7 @@ function mockNative() {
       }
     },
     Msk144Session:class{
-      constructor(_f:number,_t:number){}
+      constructor(...args:unknown[]){counters.mskOptions.push(args)}
       configureEqualizer(enabled:boolean,dx:string){counters.equalizer.push([enabled,dx]);}
       configureShorthand(enabled:boolean,my:string,dx:string){
         counters.shorthand.push([enabled,my,dx]);
@@ -34,7 +36,7 @@ function mockNative() {
       newPeriod(){}
     },
     JttySession:class{
-      constructor(_f:number){}
+      constructor(...args:unknown[]){counters.jttyOptions.push(args)}
       push(){counters.jtty++;return [{id:'1',text:'CQ K1ABC',state:'growing',
         frequencyHz:1500,startSeconds:0,endSeconds:1.8,snrDb:-8}]}
       finish(){return [{id:'1',text:'CQ K1ABC',state:'reception-ended',frequencyHz:1500,startSeconds:0,endSeconds:1.8,snrDb:-8}]}
@@ -90,6 +92,18 @@ describe('multi-mode native simulation runtime',()=>{
       q65Search:{scoreThreshold:NaN}})).toThrow(/Invalid Q65/);
     expect(()=>runtime.begin({sessionId:'bad2',mode:'Q65',
       q65Search:{maxCandidates:65}})).toThrow(/Invalid Q65/);
+  });
+
+  it('passes real mode-specific channel and search settings to each native constructor',()=>{
+    const {native,counters}=mockNative();const runtime=new MfskMultimodeRuntime(native);
+    runtime.begin({sessionId:'q1',mode:'Q65',q65Submode:'Q65-60B',q65Channel:{driftBins:5}});
+    runtime.begin({sessionId:'w1',mode:'WSPR',wsprTuning:{maxCyclesPerBit:20000,maxCandidates:200,osdDepth:4,passes:3}});
+    runtime.begin({sessionId:'m1',mode:'MSK144',depth:1});
+    runtime.begin({sessionId:'j1',mode:'JTTY',jttyTuning:{toleranceHz:100,rawFirst:true,carry:true}});
+    expect(counters.channel).toEqual([[5,undefined,undefined]]);
+    expect(counters.wspr).toEqual([[20000,200,4,3]]);
+    expect(counters.mskOptions).toEqual([[1500,200,1]]);
+    expect(counters.jttyOptions).toEqual([[1500,100,true,undefined,true]]);
   });
 
   it('WSPR is a 120s beacon protocol and not allowed to emulate a 15s FT8 period',()=>{

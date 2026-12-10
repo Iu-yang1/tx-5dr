@@ -72,8 +72,11 @@ describe('SlotScheduler with a calibrated audio provider', () => {
     scheduler.stop();
 
     expect(queued).toHaveLength(FT8_WINDOW_PRESETS.maximum.length);
-    expect(queued.map((request) => request.windowIdx)).toEqual([0, 1, 2, 3, 4]);
-    expect(queued.every((request) => request.pcm.byteLength > 0)).toBe(true);
+    expect(queued.map(request => request.windowIdx)).toEqual([0, 1, 2]);
+    expect(queued.map(request => request.decodeStage)).toEqual([41, 47, 50]);
+    expect(queued.map(request => request.windowOffsetMs)).toEqual([-3180, -1450, 0]);
+    expect(queued.map(request => request.decodeFinalWindow)).toEqual([false, false, true]);
+    expect(queued.map(request => request.pcm.byteLength / Float32Array.BYTES_PER_ELEMENT)).toEqual([141840, 162600, 180000]);
   });
 });
 

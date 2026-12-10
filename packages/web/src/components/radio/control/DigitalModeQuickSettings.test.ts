@@ -8,10 +8,10 @@ import {
 describe('classic decoder quick settings', () => {
   it('reads the shared depth and FT8 window preset without mutating defaults', () => {
     const draft = decodeQuickDraft('FT8', DEFAULT_DECODE_WINDOW_SETTINGS);
-    expect(draft).toMatchObject({ depth: 3, preset: 'balanced' });
-    expect(draft.windows).toEqual([-3200, -1500, -300]);
+    expect(draft).toMatchObject({ depth: 3, preset: 'maximum', tuning: { threads: 4, apMode: 'full', strategy: 'early' } });
+    expect(draft.windows).toEqual([-3180, -1450, 0]);
     draft.windows[0] = -1000;
-    expect(DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.preset).toBe('balanced');
+    expect(DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.preset).toBe('maximum');
   });
 
   it('updates only the selected mode while retaining the other modes and depth', () => {

@@ -11,7 +11,7 @@ import {
   PopoverContent,
 } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
-import type { CoreCapabilityDiagnostics, CoreRadioCapabilities, ProcessSnapshot } from '@tx5dr/contracts';
+import type { CoreCapabilityDiagnostics, CoreRadioCapabilities, ProcessSnapshot, FrameDecoderDiagnostics } from '@tx5dr/contracts';
 import type { HealthLevel } from '../../hooks/useServerHealth';
 import { getActiveCoreCapabilityDiagnostics } from '../../utils/coreCapabilityDiagnostics';
 
@@ -463,6 +463,14 @@ function formatDecodeWorkerCpuPercent(rawCpuPercent: number | null | undefined, 
   return `${decodeWorkerMachineCpuPercent(rawCpuPercent, snapshot).toFixed(1)}%`;
 }
 
+function NativeFrameDetails({ value }: { value?: FrameDecoderDiagnostics }) {
+  const { t } = useTranslation('settings');
+  if (!value) return null;
+  return <div className="mt-1 break-words text-[10px] font-mono text-default-500" title={new Date(value.timestampMs).toLocaleString()}>
+    {t('serverHealth.nativeFrameLast')}: {value.mode} D{value.depth} · Rayon {value.threads} · AP {value.apMode} · {value.strategy} · Sync {value.syncMin.toFixed(2)} · N={value.maxCandidates} · OSD {value.osd ? '✓' : '–'}
+  </div>;
+}
+
 function formatWorkerJob(worker: NonNullable<ProcessSnapshot['decodeWorkers']>['workers'][number]): string {
   if (!worker.currentJob) return 'idle';
   return `${worker.currentJob.mode} w${worker.currentJob.windowIdx} · ${(worker.currentJob.elapsedMs / 1000).toFixed(1)}s`;
@@ -475,6 +483,7 @@ type GenericWorkerPoolWorker = {
   pid?: number | string | null;
   busy?: boolean;
   lastSeenAt?: number;
+  lastFrameDiagnostics?: FrameDecoderDiagnostics;
   currentJob?: { mode?: string; windowIdx?: number | string; elapsedMs?: number; [key: string]: unknown } | null;
   cpu?: { total?: number | null };
   memory?: { rss?: number | null };
@@ -748,6 +757,7 @@ function WorkerPoolsCard({
                           )}
                         </div>
                         <div className="mt-1 truncate text-xs text-default-500">{formatGenericWorkerJob(worker)}</div>
+                        <NativeFrameDetails value={worker.lastFrameDiagnostics} />
                       </div>
                       <div className="shrink-0 text-right">
                         <div className="text-xs font-mono text-default-700">{formatDecodeWorkerCpuPercent(worker.cpu?.total, snapshot)}</div>
@@ -925,6 +935,7 @@ function DecodeWorkersCard({
                 <div className="mt-1 truncate text-xs text-default-500">
                   {formatWorkerJob(worker)}
                 </div>
+                <NativeFrameDetails value={worker.lastFrameDiagnostics} />
               </div>
               <div className="flex-shrink-0 text-right">
                 <div className="text-xs font-mono text-default-700">{formatDecodeWorkerCpuPercent(worker.cpu.total, snapshot)}</div>

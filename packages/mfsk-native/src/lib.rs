@@ -263,6 +263,18 @@ fn configure_slot_decoder(mode: &str, decoder: &mut AnyDecoder) {
     }
 }
 
+#[napi(object)]
+pub struct FrameDiagnostics {
+    pub mode: String,
+    pub depth: u32,
+    pub threads: u32,
+    pub ap_mode: String,
+    pub strategy: String,
+    pub sync_min: f64,
+    pub max_candidates: u32,
+    pub osd: bool,
+}
+
 // A bounded Rayon pool is shared by sessions in the same isolated decoder
 // process. A change to worker count never touches physical TX or the radio.
 static DECODE_POOLS: OnceLock<Mutex<HashMap<u32, Arc<rayon::ThreadPool>>>> = OnceLock::new();
@@ -291,6 +303,7 @@ pub struct SlottedSession {
     // 0 preserves mfsk-core's original global Rayon policy when no
     // user override exists. Explicit 1..4 scopes the actual decode work.
     threads: AtomicU32,
+    last_threads: AtomicU32,
 }
 
 #[napi]
@@ -301,7 +314,7 @@ impl SlottedSession {
             .ok_or_else(|| invalid(format!("unknown slotted mode: {mode}")))?;
         let mut decoder = AnyDecoder::with_defaults(protocol);
         configure_slot_decoder(&mode, &mut decoder);
-        Ok(Self { mode, inner: std::sync::Mutex::new(decoder), threads: AtomicU32::new(0) })
+        Ok(Self { mode, inner: std::sync::Mutex::new(decoder), threads: AtomicU32::new(0), last_threads: AtomicU32::new(0) })
     }
 
     /// Seed a fresh slot decoder from the receiver-level registry. The
@@ -330,6 +343,7 @@ impl SlottedSession {
         let mut slot = SlotInput::f32(&audio);
         slot.period = period_index.map(i64::from);
         let run = || -> Result<Vec<NativeDecodeRow>> {
+            self.last_threads.store(rayon::current_num_threads() as u32, Ordering::Release);
             let mut decoder = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
             let decoded = if prefix { decoder.decode_prefix(&slot) } else { decoder.decode(&slot) };
             Ok(decoded.rows.into_iter().map(|r| NativeDecodeRow {
@@ -400,8 +414,9 @@ impl SlottedSession {
         let qso_valid = !params.qso.his_call.is_empty();
         params.ap = match ap_mode.as_str() {
             "off" => ApMode::Off,
-            "cq-only" => if station_valid { ApMode::CqOnly } else { ApMode::Off },
-            "full" => if station_valid && qso_valid { ApMode::Full } else { ApMode::Off },
+            // AP type 1 is a CQ hypothesis independent of callsigns.
+            "cq-only" => ApMode::CqOnly,
+            "full" => if station_valid && qso_valid { ApMode::Full } else { ApMode::CqOnly },
             _ => params.ap,
         };
         match d.extras_mut() {
@@ -429,6 +444,69 @@ impl SlottedSession {
             _ => return Err(invalid("unsupported frame tuning mode")),
         }
         Ok(())
+    }
+
+    /// Read back native frame configuration and the pool size of the last decode.
+    /// Defaults mirror the pinned mfsk-core 0.17.0 frame.rs depth mapping.
+    #[napi]
+    pub fn frame_diagnostics(&self) -> Result<FrameDiagnostics> {
+        let mut d = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
+        let depth = d.params().depth.ndepth();
+        let ap = d.params().ap;
+        let ap_mode = if ap == ApMode::Off || (self.mode == "FT4" && depth == 1) { "off" }
+            else if ap == ApMode::CqOnly { "cq-only" } else { "full" };
+        let (strategy, sync_min, max_candidates, osd) = match d.extras_mut() {
+            AnyExtras::Ft8(e) => {
+                let strategy = e.tuning.strategy.unwrap_or(if depth == 1 { Ft8Strategy::SicRounds(2) } else { Ft8Strategy::SicEarly });
+                let name = match strategy { Ft8Strategy::SinglePass => "single".into(), Ft8Strategy::SicRounds(n) => format!("sic{n}"), Ft8Strategy::SicEarly => "early".into(), _ => "unknown".into() };
+                (name, e.tuning.sync_min.unwrap_or(if depth == 3 { 1.3 } else { 2.1 }), e.tuning.max_cand.unwrap_or(1000), e.tuning.osd.unwrap_or(depth > 1))
+            },
+            AnyExtras::Ft4(e) => {
+                let strategy = e.tuning.strategy.unwrap_or(if depth == 1 { Ft4Strategy::SinglePass } else { Ft4Strategy::SicRounds(3) });
+                let name = match strategy { Ft4Strategy::SinglePass => "single".into(), Ft4Strategy::SicRounds(n) => format!("sic{n}"), _ => "unknown".into() };
+                (name, e.tuning.sync_min.unwrap_or(1.18), e.tuning.max_cand.unwrap_or(200), e.tuning.osd.unwrap_or(depth == 3))
+            },
+            _ => return Err(invalid("frame diagnostics require FT8 or FT4")),
+        };
+        Ok(FrameDiagnostics { mode: self.mode.clone(), depth, threads: self.last_threads.load(Ordering::Acquire), ap_mode: ap_mode.into(), strategy, sync_min: f64::from(sync_min), max_candidates: max_candidates as u32, osd })
+    }
+
+    #[napi]
+    pub fn set_q65_channel_options(&self, drift_bins: Option<u32>, fading_model: Option<String>, b90_ts: Option<f64>) -> Result<()> {
+        use mfsk_core::fec::qra::FadingModel;
+        if drift_bins.unwrap_or(0) > 50 { return Err(invalid("Q65 drift bins must be 0..50")); }
+        let fading = match (fading_model.as_deref(), b90_ts) {
+            (None, None) => None,
+            (Some(model), Some(v)) if v.is_finite() && v > 0.0 && v <= f32::MAX as f64 => {
+                let model = match model { "gaussian" => FadingModel::Gaussian, "lorentzian" => FadingModel::Lorentzian, _ => return Err(invalid("invalid Q65 fading model")) };
+                Some((model, v as f32))
+            },
+            _ => return Err(invalid("Q65 fading requires model and positive B90*Ts")),
+        };
+        let mut d = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
+        if let AnyExtras::Q65(e) = d.extras_mut() {
+            e.max_drift = drift_bins.unwrap_or(0);
+            e.fading = fading;
+            Ok(())
+        } else { Err(invalid("Q65 channel tuning requires Q65")) }
+    }
+
+    #[napi]
+    pub fn set_wspr_options(&self, cycles: Option<u32>, candidates: Option<u32>, osd_depth: Option<i32>, passes: Option<u32>) -> Result<()> {
+        use mfsk_core::decoder::WsprOsd;
+        if cycles.is_some_and(|v| !(1..=100000).contains(&v)) || candidates.is_some_and(|v| !(1..=1000).contains(&v))
+            || osd_depth.is_some_and(|v| !(-1..=5).contains(&v)) || passes.is_some_and(|v| !(1..=3).contains(&v)) {
+            return Err(invalid("invalid WSPR search tuning"));
+        }
+        let mut d = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
+        if let AnyExtras::Wspr(e) = d.extras_mut() {
+            // None means the pinned core's depth-specific default, not a second host default.
+            e.max_cycles_per_bit = cycles.map(u64::from);
+            e.search.max_candidates = candidates.map(|v| v as usize);
+            e.osd = osd_depth.map(|v| if v < 0 { WsprOsd::Off } else { WsprOsd::Wsprd(v as u8) });
+            e.passes = passes.map(|v| v as u8);
+            Ok(())
+        } else { Err(invalid("WSPR tuning requires WSPR")) }
     }
 
     /// Override only Q65's real time-domain sync search and candidate gates.
@@ -556,9 +634,13 @@ pub struct JttySession {
 #[napi]
 impl JttySession {
     #[napi(constructor)]
-    pub fn new(audio_hz: f64) -> Result<Self> {
+    pub fn new(audio_hz: f64, tolerance_hz: Option<f64>, raw_first: Option<bool>, sequential: Option<bool>, carry: Option<bool>) -> Result<Self> {
         let mut p = mfsk_core::jtty::rx::Params::default();
         p.f0_hz = validate_audio_frequency(audio_hz)?;
+        if let Some(v) = tolerance_hz { if !v.is_finite() || !(1.0..=500.0).contains(&v) { return Err(invalid("invalid JTTY tolerance")); } p.ftol_hz = v as f32; }
+        p.raw_first = raw_first.unwrap_or(p.raw_first);
+        p.sequential = sequential.unwrap_or(p.sequential);
+        p.carry = carry.unwrap_or(p.carry);
         let rx = mfsk_core::jtty::rx::Stream::new(Arc::new(mfsk_core::jtty::rx::Receiver::new()), p);
         Ok(Self { inner: std::sync::Mutex::new(rx) })
     }
@@ -624,14 +706,15 @@ pub struct Msk144Session {
 #[napi]
 impl Msk144Session {
     #[napi(constructor)]
-    pub fn new(audio_hz: f64, tolerance_hz: f64) -> Result<Self> {
+    pub fn new(audio_hz: f64, tolerance_hz: f64, depth: Option<u32>) -> Result<Self> {
+        let depth = match depth.unwrap_or(3) { 1 => Depth::Fast, 2 => Depth::Normal, 3 => Depth::Deep, _ => return Err(invalid("invalid MSK144 depth")) };
         let f = validate_audio_frequency(audio_hz)?;
         if !tolerance_hz.is_finite() || tolerance_hz <= 0.0 || tolerance_hz > 5000.0 {
             return Err(invalid("invalid MSK144 tolerance"));
         }
         Ok(Self {
             inner: std::sync::Mutex::new(
-                mfsk_core::msk144::decode::Stream::new(f,tolerance_hz as f32,Depth::Deep,None)
+                mfsk_core::msk144::decode::Stream::new(f,tolerance_hz as f32,depth,None)
             ),
         })
     }
@@ -715,8 +798,24 @@ mod tests {
         let d=ft8.inner.lock().unwrap();
         assert_eq!(d.params().ap,ApMode::CqOnly);
         drop(d);
+        let effective = ft8.frame_diagnostics().unwrap();
+        assert_eq!(effective.strategy, "sic3");
+        assert_eq!(effective.max_candidates, 250);
+        assert_eq!(effective.ap_mode, "cq-only");
         assert!(ft8.set_frame_options("off".into(),"invalid".into(),None,None).is_err());
         assert!(ft8.set_frame_options("full".into(),"early".into(),Some(0.1),None).is_err());
+    }
+
+    #[test]
+    fn cq_only_needs_no_target_and_full_without_target_keeps_cq() {
+        for mode in ["FT8", "FT4"] {
+            let decoder = SlottedSession::new(mode.into()).unwrap();
+            decoder.set_ap_context(String::new(), String::new(), String::new(), String::new(), 0, false).unwrap();
+            for policy in ["cq-only", "full"] {
+                decoder.set_frame_options(policy.into(), "default".into(), None, None).unwrap();
+                assert_eq!(decoder.inner.lock().unwrap().params().ap, ApMode::CqOnly);
+            }
+        }
     }
 
     #[test]
@@ -730,6 +829,21 @@ mod tests {
         assert!(q65.set_q65_search_options(None,Some(2.0),None).is_err());
         assert!(q65.set_q65_search_options(None,None,Some(65)).is_err());
         assert!(q65.set_parallel_threads(2).is_err());
+    }
+
+    #[test]
+    fn native_mode_specific_tuning_is_stored_in_core_extras() {
+        let q65 = SlottedSession::new("Q65-60B".into()).unwrap();
+        q65.set_q65_channel_options(Some(5), None, None).unwrap();
+        if let AnyExtras::Q65(e) = q65.inner.lock().unwrap().extras_mut() { assert_eq!(e.max_drift, 5); } else { panic!("Q65 extras unavailable"); }
+        let wspr = SlottedSession::new("WSPR".into()).unwrap();
+        wspr.set_wspr_options(Some(20000), Some(200), Some(4), Some(3)).unwrap();
+        if let AnyExtras::Wspr(e) = wspr.inner.lock().unwrap().extras_mut() { assert_eq!(e.max_cycles_per_bit, Some(20000)); assert_eq!(e.search.max_candidates, Some(200)); assert_eq!(e.passes, Some(3)); } else { panic!("WSPR extras unavailable"); }
+        wspr.set_wspr_options(None, None, None, None).unwrap();
+        if let AnyExtras::Wspr(e) = wspr.inner.lock().unwrap().extras_mut() { assert_eq!(e.max_cycles_per_bit, None); assert_eq!(e.search.max_candidates, None); assert_eq!(e.passes, None); } else { panic!("WSPR extras unavailable"); }
+        assert!(Msk144Session::new(1500.0, 200.0, Some(1)).is_ok());
+        assert!(Msk144Session::new(1500.0, 200.0, Some(0)).is_err());
+        assert!(JttySession::new(1500.0, Some(100.0), Some(true), Some(false), Some(true)).is_ok());
     }
 
     #[test]

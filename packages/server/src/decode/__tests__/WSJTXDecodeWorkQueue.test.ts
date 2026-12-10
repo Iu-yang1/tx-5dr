@@ -679,6 +679,23 @@ describe('WSJTXDecodeProcessPool scheduling', () => {
     await pool.destroy();
   });
 
+  it('honors explicit Full AP and Deep despite a previous slow non-AP decode', async () => {
+    const now = { value: 0 };
+    const workers: TimedDecodeWorkerProcess[] = [];
+    const pool = new WSJTXDecodeProcessPool({ workerCount: 1, readyTimeoutMs: 1000, jobTimeoutMs: 1000,
+      performanceNow: () => now.value, workerFactory: workerId => {
+        const worker = new TimedDecodeWorkerProcess(workerId, now, [1001,0,0]); workers.push(worker); return worker;
+      } });
+    try {
+      const apContext = createApContext();
+      await pool.decode(createPoolRequest({slotId:'slow'}));
+      await pool.decode(createPoolRequest({slotId:'full',apContext,decoderTuning:{apMode:'full'}}));
+      await pool.decode(createPoolRequest({slotId:'deep',apContext,decodeDepth:3}));
+      expect(workers[0].receivedRequests[1].apContext).toEqual(apContext);
+      expect(workers[0].receivedRequests[2].apContext).toEqual(apContext);
+    } finally { await pool.destroy(); }
+  });
+
   it('does not suppress AP decode when non-AP elapsed time is exactly the threshold', async () => {
     const now = { value: 0 };
     const workers: TimedDecodeWorkerProcess[] = [];

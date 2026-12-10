@@ -39,3 +39,11 @@ describe('native receiver canonical preferences', () => {
     }).msk144Rx?.shorthand).toBe(false);
   });
 });
+
+it('retains mode-specific advanced tuning and leaves legacy preferences valid', () => {
+  const p = NativeDecodePreferencesSchema.parse({...DEFAULT_NATIVE_DECODE_PREFERENCES, q65Channel:{driftBins:5}, wsprTuning:{maxCyclesPerBit:20000}, jttyTuning:{rawFirst:true}});
+  expect(nativeRxConfigFromPreferences('Q65',p).q65Channel).toEqual({driftBins:5});
+  expect(nativeRxConfigFromPreferences('WSPR',p).wsprTuning).toEqual({maxCyclesPerBit:20000});
+  expect(nativeRxConfigFromPreferences('JTTY',p).jttyTuning).toEqual({rawFirst:true});
+  expect(NativeDecodePreferencesSchema.safeParse(DEFAULT_NATIVE_DECODE_PREFERENCES).success).toBe(true);
+});

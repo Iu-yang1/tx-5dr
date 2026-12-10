@@ -35,12 +35,13 @@ import {
 import type { RadioProfile, DecodeWindowSettings, PresetFrequency, RepeaterShift, ToneSquelchMode, StationInfo, OpenWebRXStationConfig, PluginsConfig } from '@tx5dr/contracts';
 import { MODES } from '@tx5dr/contracts';
 import {
-  DEFAULT_NATIVE_DECODE_PREFERENCES, NATIVE_DIGITAL_MODES,
+  maximumNativeDecodePreferences, NATIVE_DIGITAL_MODES,
   NativeDecodePreferencesSchema,
   type NativeDecodePreferences, type NativeDigitalMode,
   type NativeDecodePreferencesState,
 } from '@tx5dr/contracts';
 import { getConfigFilePath } from '../utils/app-paths.js';
+import { migrateMaximumDecoderDefaults } from './maximumDecoderMigration.js';
 import { createLogger } from '../utils/logger.js';
 import { normalizeHamlibConfig, normalizeSerialConnectionConfig } from '../radio/hamlibConfigUtils.js';
 import {
@@ -89,6 +90,8 @@ function normalizeOperatorIdentityFields<T extends Partial<Pick<RadioOperatorCon
 
 // 应用配置接口
 export interface AppConfig {
+  /** Immutable migration identity: never tie this to the app version. */
+  nativeDecoderMaximumMigrationV1?: true;
   // Profile 系统（取代旧的顶层 radio/audio）
   profiles: InternalRadioProfile[];
   activeProfileId: string | null;
@@ -559,7 +562,8 @@ export class ConfigManager {
     const parsedConfig = await this.configStore.load() as any;
     parsedConfig.profiles = parseInternalProfiles(parsedConfig.profiles);
     const configData = `${JSON.stringify(parsedConfig, null, 2)}\n`;
-    let migrated = false;
+    let migrated = migrateMaximumDecoderDefaults(parsedConfig);
+    if (migrated) logger.info('Applied one-time maximum decoder defaults migration V1');
 
     // 检测并迁移旧版 radio 配置格式（扁平 → 嵌套对象）
     if (parsedConfig.radio && this.needsRadioFormatMigration(parsedConfig.radio)) {
@@ -689,6 +693,10 @@ export class ConfigManager {
       if (key === 'operators' && Array.isArray(userConfig[key])) {
         result[key] = userConfig[key].map((operator: any) => ({ ...operator }));
       // 特殊处理 volumeGainMap：直接使用用户配置（不深度合并）
+      } else if (key === 'decodeWindowSettings' || key === 'nativeDecodePreferences') {
+        // These are complete saved receiver settings. Deep-merging maximum
+        // defaults would silently reinsert overrides a user cleared after upgrade.
+        result[key] = userConfig[key];
       } else if (key === 'volumeGainMap' && typeof userConfig[key] === 'object') {
         result[key] = userConfig[key];
       // 特殊处理 profiles 数组：直接使用用户配置
@@ -1951,7 +1959,7 @@ export class ConfigManager {
     const stored = this.config.nativeDecodePreferences;
     const preferences = Object.fromEntries(NATIVE_DIGITAL_MODES.map(mode => {
       const result = NativeDecodePreferencesSchema.safeParse(stored?.preferences?.[mode]);
-      return [mode, result.success ? { ...result.data } : { ...DEFAULT_NATIVE_DECODE_PREFERENCES }];
+      return [mode, result.success ? { ...result.data } : maximumNativeDecodePreferences(mode)];
     })) as Record<NativeDigitalMode, NativeDecodePreferences>;
     return { revision: stored?.revision ?? 0, preferences };
   }

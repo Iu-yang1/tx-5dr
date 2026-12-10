@@ -29,7 +29,7 @@
     "syncThreshold": "同期スコア閾値",
     "maxCandidates": "パスごとの候補数上限",
     "default": "ネイティブの既定値",
-    "nativeTuningHint": "設定は mfsk-core に直接反映されます。並列は各プロセス最大 4 スレッド。低い閾値や候補増加は CPU と誤検出を増やす場合があります。次の受信スロットから適用されます。"
+    "nativeTuningHint": "設定は mfsk-core に直接渡されます。明示スレッド数は 1～4、自動はネイティブ方針です。閾値低下や候補増加は誤復号と CPU 使用率を増やす場合があります。次の受信スロットから有効になります。"
   },
   "button": {
     "save": "保存",
@@ -808,6 +808,18 @@
     },
     "updateTargetAndroidRuntime": "Android Runtime",
     "nativeDecode": {
+      "q65ChannelTitle": "Q65 チャネル探索",
+      "q65Drift": "最大ドリフト（周波数ビン）",
+      "q65Fading": "高速フェージングモデル",
+      "q65ChannelHint": "ドリフト・フェージングは非平均探索で AP-list より優先されます。平均化時はネイティブ平均経路を使用します。",
+      "wsprAdvanced": "WSPR 詳細探索",
+      "wsprCycles": "Fano ビット当たりサイクル数",
+      "wsprOsd": "wsprd OSD 深度（-1 無効）",
+      "wsprPasses": "復号パス数",
+      "jttyAdvanced": "JTTY ストリーム探索",
+      "jtty_rawFirst": "未精密化候補を優先",
+      "jtty_sequential": "逐次干渉除去",
+      "jtty_carry": "窓間の残差を維持",
       "aria": "その他のデジタル受信設定",
       "title": "Q65 / WSPR / MSK144 / JTTY 受信設定",
       "description": "設定はサーバーで一元管理されます。別モードの閲覧では無線機モードは変わりません。明示的に保存してください。",

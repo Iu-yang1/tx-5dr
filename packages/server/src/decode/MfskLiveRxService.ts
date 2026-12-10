@@ -7,6 +7,8 @@ import type { AudioStreamManager } from '../audio/AudioStreamManager.js';
 import {
   DigitalRxEventSchema, type DigitalCodecMode, type DigitalRxEvent,
   type Q65Submode, type MfskApContext,
+  Q65ChannelTuningSchema, WsprDecoderTuningSchema, JttyDecoderTuningSchema,
+  type Q65ChannelTuning, type WsprDecoderTuning, type JttyDecoderTuning,
 } from '@tx5dr/contracts';
 import { resolveDigitalSchedule } from '@tx5dr/core';
 import { WsprSpotStore, type WsprDecodedSpot } from './WsprSpotStore.js';
@@ -14,6 +16,9 @@ import { WsprSpotStore, type WsprDecodedSpot } from './WsprSpotStore.js';
 export interface MfskLiveConfig {
   mode: DigitalCodecMode;
   q65Submode?: Q65Submode;
+  q65Channel?: Q65ChannelTuning;
+  wsprTuning?: WsprDecoderTuning;
+  jttyTuning?: JttyDecoderTuning;
   q65Search?: { timeToleranceSeconds?: number; scoreThreshold?: number; maxCandidates?: number };
   frequencyHz?: number;
   toleranceHz?: number;
@@ -189,6 +194,9 @@ export class MfskLiveRxService extends EventEmitter<MfskLiveEvents> {
     if(config.emeDelay && config.mode!=='Q65')throw new Error('EME delay only supported for Q65');
     if(config.apContext && config.mode!=='Q65')throw new Error('AP context only supported for Q65');
     if(config.q65Search && config.mode!=='Q65')throw new Error('Q65 search options require Q65 mode');
+    if(config.q65Channel) { if(config.mode !== 'Q65') throw new Error('Q65 channel tuning requires Q65'); Q65ChannelTuningSchema.parse(config.q65Channel); }
+    if(config.wsprTuning) { if(config.mode !== 'WSPR') throw new Error('WSPR tuning requires WSPR'); WsprDecoderTuningSchema.parse(config.wsprTuning); }
+    if(config.jttyTuning) { if(config.mode !== 'JTTY') throw new Error('JTTY tuning requires JTTY'); JttyDecoderTuningSchema.parse(config.jttyTuning); }
     const search=config.q65Search;
     if(search && (
       (search.timeToleranceSeconds !== undefined &&
@@ -245,6 +253,7 @@ export class MfskLiveRxService extends EventEmitter<MfskLiveEvents> {
         depth:config.depth??3,averaging:config.averaging??false,
         emeDelay:config.emeDelay??false,
         q65Search:config.q65Search,
+        q65Channel:config.q65Channel, wsprTuning:config.wsprTuning, jttyTuning:config.jttyTuning,
         apContext:config.apContext,
         msk144Rx:config.msk144Rx,
       }});

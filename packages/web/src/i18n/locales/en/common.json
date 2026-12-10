@@ -29,7 +29,7 @@
     "syncThreshold": "Sync score threshold",
     "maxCandidates": "Maximum candidates per pass",
     "default": "Native default",
-    "nativeTuningHint": "These settings reach mfsk-core. At most 4 Rayon workers per decoder; lower thresholds and larger candidate sets can increase CPU use and false detections. Changes apply from the next receive slot."
+    "nativeTuningHint": "These settings are passed to mfsk-core. Explicit thread counts are 1–4; Auto uses the native policy. Lower thresholds or more candidates may increase false decodes and CPU usage. Changes take effect in the next receive slot."
   },
   "button": {
     "save": "Save",
@@ -808,6 +808,18 @@
     },
     "updateTargetAndroidRuntime": "Android Runtime",
     "nativeDecode": {
+      "q65ChannelTitle": "Q65 channel search",
+      "q65Drift": "Maximum drift (frequency bins)",
+      "q65Fading": "Fast-fading model",
+      "q65ChannelHint": "Drift and fading are non-averaged searches; selecting either takes precedence over AP-list. Averaging uses the native averaging path.",
+      "wsprAdvanced": "WSPR advanced search",
+      "wsprCycles": "Fano cycles per bit",
+      "wsprOsd": "wsprd OSD depth (-1 off)",
+      "wsprPasses": "Decode passes",
+      "jttyAdvanced": "JTTY streaming search",
+      "jtty_rawFirst": "Raw candidates first",
+      "jtty_sequential": "Sequential subtraction",
+      "jtty_carry": "Carry residual across windows",
       "aria": "Other digital decode parameters",
       "title": "Q65 / WSPR / MSK144 / JTTY receive parameters",
       "description": "Station-wide settings are stored on the server. Browsing another mode does not change the radio mode; save explicitly.",

@@ -1106,6 +1106,20 @@ describe('RadioOperatorManager decode AP context selection', () => {
     expect(manager.getDecodeApContext(createSlotInfo(MODES.FT8.slotMs), 0)).toBeUndefined();
   });
 
+  it('provides explicit full AP for FT4 and other real QSO stages', async () => {
+    const { manager } = createManager({ logBook: { id: 'log-1', name: 'Test Log', provider: {} },
+      getCurrentMode: () => MODES.FT4 });
+    await addBasicOperator(manager, 'op1');
+    manager.setPluginManager({ getOperatorRuntimeStatus: vi.fn(() => ({
+      currentSlot: 'TX2', context: { targetCallsign: 'JA1AAA' },
+    })) } as any);
+    manager.start();
+    const info = { ...createSlotInfo(MODES.FT4.slotMs), mode: 'FT4' };
+    expect(manager.getDecodeApContext(info, 0, 'full')).toMatchObject({ dxCall: 'JA1AAA', qsoProgress: 2 });
+    expect(manager.getDecodeApContext(info, 0, 'off')).toBeUndefined();
+    expect(manager.getDecodeApContext(info, 0, 'cq-only')).toBeUndefined();
+  });
+
   it('chooses one stable best AP context and can use tracker grid fallback', async () => {
     const { manager } = createManager({
       logBook: { id: 'log-1', name: 'Test Log', provider: {} },

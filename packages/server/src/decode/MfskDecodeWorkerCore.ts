@@ -1,4 +1,5 @@
 import type { DecodeRequest, DecodeResult } from '@tx5dr/core';
+import { FrameDecoderDiagnosticsSchema, type FrameDecoderDiagnostics } from '@tx5dr/contracts';
 import { resampleAudioProfessional } from '../utils/audioUtils.js';
 import { loadMfskNative, type MfskNativeModule, type MfskNativeRow } from './MfskNativeAdapter.js';
 import type { CallsignHashSnapshot } from './CallsignHashRegistry.js';
@@ -9,6 +10,7 @@ export interface MfskNativeSlotHandle {
   setParameters(depth: number, averaging: boolean, rxHz?: number, toleranceHz?: number): void;
   setParallelThreads?: (threads: number) => void;
   setFrameOptions?: (apMode: string, strategy: string, syncMin?: number, maxCandidates?: number) => void;
+  frameDiagnostics?: () => Omit<FrameDecoderDiagnostics, 'timestampMs'>;
   setApContext(myCall: string, myGrid: string, dxCall: string, dxGrid: string, progress: number, enabled: boolean): void;
   clear(): void;
 }
@@ -35,6 +37,9 @@ export class MfskDecodeWorkerCore {
   private session: SlotSession | null = null;
   private decoding = false;
   private learnedCalls: string[] = [];
+  private lastDiagnostics?: FrameDecoderDiagnostics;
+
+  getFrameDiagnostics(): FrameDecoderDiagnostics | undefined { return this.lastDiagnostics; }
 
   constructor(nativeModule?: MfskNativeModule) {
     if (nativeModule) {
@@ -169,7 +174,14 @@ export class MfskDecodeWorkerCore {
     const earlyPrefix = mode === 'FT8' && request.decodeStage !== undefined
       && request.decodeStage !== 50
       && !request.decodeFinalWindow && !request.lateRetry;
-    const decoded = session.handle.decode(pcm, period, earlyPrefix);
+    // Complete a native prefix sequence through the same API when full audio
+    // exists; partial legacy windows still use the whole-frame entry point.
+    const staged = mode === 'FT8' && (tuning?.strategy === 'early'
+      || ((tuning?.strategy === undefined || tuning.strategy === 'default') && depth > 1));
+    const fullPrefix = staged && Boolean(request.decodeFinalWindow) && normalized.length >= 180000;
+    const decoded = session.handle.decode(pcm, period, earlyPrefix || fullPrefix);
+    const diagnostics = session.handle.frameDiagnostics?.();
+    if (diagnostics) this.lastDiagnostics = FrameDecoderDiagnosticsSchema.parse({ ...diagnostics, timestampMs: Date.now() });
     const nativeProcessingTimeMs = performance.now() - tNative;
     // Prefix checkpoints are provisional; only finalized decoded packets
     // publish hash learning effects to the supervising process.

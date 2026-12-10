@@ -1634,7 +1634,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       this.audioStreamManager.getAudioProvider(),
       this._operatorManager,
       () => ConfigManager.getInstance().getFT8Config().decodeWhileTransmitting ?? false,
-      (slotInfo, windowIdx) => this._operatorManager.getDecodeApContext(slotInfo, windowIdx),
+      (slotInfo, windowIdx, tuning) => this._operatorManager.getDecodeApContext(slotInfo, windowIdx, tuning?.apMode),
       (name) => {
         const settings = ConfigManager.getInstance().getDecodeWindowSettings();
         const specific = name === 'FT4' ? settings?.ft4 : settings?.ft8;

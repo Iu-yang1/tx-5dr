@@ -24,6 +24,7 @@ function fakeNative(rows: MfskNativeRow[] = []) {
     decode() { calls.decoded += 1; return rows; }
     preloadCallsigns(callsigns: string[]) { calls.preloads.push([...callsigns]); }
     setParameters() {}
+    frameDiagnostics() { return {mode:'FT8',depth:3,threads:4,apMode:'off',strategy:'early',syncMin:1.3,maxCandidates:1000,osd:true}; }
     setParallelThreads(threads: number) { calls.threads.push(threads); }
     setFrameOptions(...args: unknown[]) { calls.frameOptions.push(args); }
     setApContext(...args: unknown[]) { calls.ap.push(args); }
@@ -42,6 +43,7 @@ describe('isolated mfsk-native worker', () => {
     const first = await worker.decode(fakeRequest());
     const second = await worker.decode(fakeRequest({ windowIdx: 1, decodeStage: 47 }));
     expect(first.frames).toHaveLength(1);
+    expect(worker.getFrameDiagnostics()).toMatchObject({mode:'FT8',depth:3,threads:4,osd:true});
     expect(second.frames).toHaveLength(0);
     expect(calls.mode).toEqual(['FT8']);
     expect(calls.decoded).toBe(2);
@@ -121,7 +123,7 @@ describe('isolated mfsk-native worker', () => {
     await expect(worker.decode(badPcm)).rejects.toThrow(/PCM/);
     expect(calls.decoded).toBe(0);
   });
-  it('uses a complete decode on FT8 stage 50, not only early prefix', async () => {
+  it('finishes a full FT8 staged sequence through native prefix API', async () => {
     const prefixArgs: Array<boolean | undefined> = [];
     const fake = {
       SlottedSession: class {
@@ -136,8 +138,8 @@ describe('isolated mfsk-native worker', () => {
     } as unknown as MfskNativeModule;
     const worker = new MfskDecodeWorkerCore(fake);
     await worker.decode(fakeRequest({decodeStage:41,decodeFinalWindow:false}));
-    await worker.decode(fakeRequest({decodeStage:50,decodeFinalWindow:true}));
-    expect(prefixArgs).toEqual([true,false]);
+    await worker.decode(fakeRequest({decodeStage:50,decodeFinalWindow:true,pcm:new Float32Array(180000).buffer}));
+    expect(prefixArgs).toEqual([true,true]);
   });
 
 });

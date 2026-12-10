@@ -16,22 +16,23 @@ interface NativeNumberInputProps {
   value: number;
   min: number;
   max: number;
+  step?: number;
   onCommit: (value: number) => void;
 }
 
-function NativeNumberInput({ label, value, min, max, onCommit }: NativeNumberInputProps) {
+function NativeNumberInput({ label, value, min, max, step = 1, onCommit }: NativeNumberInputProps) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => { setDraft(String(value)); }, [value]);
   const commit = () => {
     const number = Number(draft);
-    if (draft.trim() && Number.isInteger(number) && number >= min && number <= max) {
+    if (draft.trim() && Number.isFinite(number) && (step !== 1 || Number.isInteger(number)) && number >= min && number <= max) {
       onCommit(number);
     } else {
       setDraft(String(value));
     }
   };
   return <label className={labelClass}>{label}
-    <input className={inputClass} aria-label={label} type="number" step={1}
+    <input className={inputClass} aria-label={label} type="number" step={step}
       min={min} max={max} value={draft} onChange={event => setDraft(event.target.value)}
       onBlur={commit} onKeyDown={event => {
         if (event.key === 'Enter') event.currentTarget.blur();
@@ -139,7 +140,7 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
     <fieldset disabled={loading || busy || !canEdit || revision === null} className="space-y-4">
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {numberInput(t('system.nativeDecode.rxCentreHz'), 'frequencyHz', 100, 5500)}
-      {mode !== 'JTTY' && numberInput(t('system.nativeDecode.toleranceHz'),
+      {mode !== 'JTTY' && mode !== 'WSPR' && numberInput(t('system.nativeDecode.toleranceHz'),
         'toleranceHz', 1, mode === 'MSK144' && value.mskShorthand ? 250 : 5000)}
       {mode !== 'JTTY' && <label className={labelClass}>{t('system.nativeDecode.depth')}
         <select className={inputClass} aria-label={t('system.nativeDecode.depth')}
@@ -192,6 +193,26 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
         </label>
       </div>
       <p className="text-xs text-default-500">{t('system.nativeDecode.q65SyncHint')}</p>
+    </section>}
+    {mode === 'Q65' && <section className="space-y-2 rounded-lg border border-default-200 p-2">
+      <h5 className="text-xs font-semibold">{t('system.nativeDecode.q65ChannelTitle')}</h5>
+      <label className={labelClass}>{t('system.nativeDecode.q65Drift')}
+        <select className={inputClass} value={value.q65Channel?.driftBins ?? 0}
+          onChange={e=>update({...(Number(e.target.value)>0?{averaging:false}:{}),q65Channel:{...value.q65Channel,driftBins:Number(e.target.value),fading:undefined}})}>
+          {[0,1,2,5,10,20,50].map(n=><option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+      <label className={labelClass}>{t('system.nativeDecode.q65Fading')}
+        <select className={inputClass} value={value.q65Channel?.fading?.model ?? 'off'}
+          onChange={e=>update({...(e.target.value!=='off'?{averaging:false}:{}),q65Channel:{...value.q65Channel,driftBins:0,
+            fading:e.target.value==='off'?undefined:{model:e.target.value as 'gaussian'|'lorentzian',b90Ts:value.q65Channel?.fading?.b90Ts??1}}})}>
+          <option value="off">{t('system.nativeDecode.nativeDefault')}</option>
+          <option value="gaussian">Gaussian</option><option value="lorentzian">Lorentzian</option>
+        </select>
+      </label>
+      {value.q65Channel?.fading && <NativeNumberInput label="B90 × Ts" min={0.01} max={100} step={0.01} value={value.q65Channel.fading.b90Ts}
+        onCommit={n=>update({q65Channel:{...value.q65Channel,fading:{model:value.q65Channel!.fading!.model,b90Ts:n}}})}/>}
+      <p className="text-xs text-default-500">{t('system.nativeDecode.q65ChannelHint')}</p>
     </section>}
     {mode === 'Q65' && <div className="flex flex-wrap gap-5">
       <label className="flex items-center gap-2 text-sm">
@@ -249,7 +270,28 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
       {t('system.nativeDecode.mskRequiresCalls')}
     </p>}
     {mode === 'MSK144' && <p className="min-w-0 break-words text-xs leading-relaxed text-default-500">{t('system.nativeDecode.mskTxFixed')}</p>}
-    {mode === 'WSPR' && <p className="text-xs text-default-500">{t('system.nativeDecode.wsprFixed')}</p>}
+    {mode === 'WSPR' && <section className="space-y-2 rounded-lg border border-default-200 p-2">
+      <h5 className="text-xs font-semibold">{t('system.nativeDecode.wsprAdvanced')}</h5>
+      {([['maxCyclesPerBit','wsprCycles',[500,1000,5000,10000,20000,50000,100000]],['maxCandidates','q65Candidates',[50,100,200,500,1000]],['osdDepth','wsprOsd',[-1,0,1,2,3,4,5]],['passes','wsprPasses',[1,2,3]]] as const).map(([key,label,options])=>
+        <label className={labelClass} key={key}>{t('system.nativeDecode.'+label)}
+          <select className={inputClass} value={value.wsprTuning?.[key]??'native'}
+            onChange={e=>update({wsprTuning:{...value.wsprTuning,[key]:e.target.value==='native'?undefined:Number(e.target.value)}})}>
+            <option value="native">{t('system.nativeDecode.nativeDefault')}</option>
+            {options.map(n=><option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>)}
+      <p className="text-xs text-default-500">{t('system.nativeDecode.wsprFixed')}</p>
+    </section>}
+    {mode === 'JTTY' && <section className="space-y-2 rounded-lg border border-default-200 p-2">
+      <h5 className="text-xs font-semibold">{t('system.nativeDecode.jttyAdvanced')}</h5>
+      <NativeNumberInput label={t('system.nativeDecode.toleranceHz')} value={value.jttyTuning?.toleranceHz??50} min={1} max={500}
+        onCommit={n=>update({jttyTuning:{...value.jttyTuning,toleranceHz:n}})}/>
+      {(['rawFirst','sequential','carry'] as const).map(key=><label key={key} className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={value.jttyTuning?.[key]??false}
+          onChange={e=>update({jttyTuning:{...value.jttyTuning,[key]:e.target.checked}})}/>
+        {t('system.nativeDecode.jtty_'+key)}
+      </label>)}
+    </section>}
     {mode === 'JTTY' && <p className="text-xs text-default-500">
       {t('system.nativeDecode.jttyStream')}
     </p>}

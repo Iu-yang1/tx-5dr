@@ -21,6 +21,7 @@ import {
   type SlotPack,
   type FrameMessage,
   type DecodeApContext,
+  type FrameDecoderTuning,
   type SlotInfo,
   type OperatorTransmitIssue,
   type OperatorTransmitIssueCode,
@@ -2661,12 +2662,13 @@ export class RadioOperatorManager {
   }
 
   /**
-   * Select a single conservative AP decode context for the slot being decoded.
-   * Only TX3/TX4 active QSO states are enabled because other states can trigger
-   * wide-band AP passes in WSJT-X and undo the decode performance win.
+   * Select one real RX-cycle QSO context. Default retains TX3/TX4;
+   * explicit full also allows the other known QSO states. CQ-only needs no DX.
    */
-  getDecodeApContext(slotInfo: SlotInfo, _windowIdx?: number): DecodeApContext | undefined {
-    if (!this.isRunning || this.getCurrentMode().name !== 'FT8') {
+  getDecodeApContext(slotInfo: SlotInfo, _windowIdx?: number,
+    policy?: FrameDecoderTuning['apMode']): DecodeApContext | undefined {
+    if (!this.isRunning || !['FT8', 'FT4'].includes(this.getCurrentMode().name)
+      || policy === 'off' || policy === 'cq-only') {
       return undefined;
     }
 
@@ -2689,8 +2691,10 @@ export class RadioOperatorManager {
 
       const runtimeState = this._pluginManager?.getOperatorRuntimeStatus(operatorId);
       const currentSlot = runtimeState?.currentSlot ?? 'TX6';
-      const qsoProgress = AP_DECODE_QSO_PROGRESS[currentSlot];
-      if (!qsoProgress) {
+      const qsoProgress = policy === 'full'
+        ? ({ TX1: 1, TX2: 2, TX3: 3, TX4: 4, TX5: 5 } as Record<string, number | undefined>)[currentSlot]
+        : AP_DECODE_QSO_PROGRESS[currentSlot];
+      if (qsoProgress === undefined) {
         continue;
       }
 

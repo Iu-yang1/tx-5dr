@@ -896,6 +896,7 @@
     "marketInstalledAtLabel": "安装时间"
   },
   "serverHealth": {
+    "nativeFrameLast": "最近一次原生解码",
     "title": "服务器进程健康状态",
     "tooltip": "查看服务器健康状态",
     "statusGood": "正常",
