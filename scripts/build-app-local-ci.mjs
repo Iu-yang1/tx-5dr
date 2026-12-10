@@ -80,7 +80,7 @@ function locatePackagedResources(platform, extractionDir, bundle = 'deb') {
   const appPath = path.join(installerDir, installers[0]);
   if (platform === 'win32') run('7z', ['x', '-y', '-o' + extractionDir, appPath]);
   else if (platform === 'linux' && bundle === 'deb') run('dpkg-deb', ['-x', appPath, extractionDir]);
-  else if (platform === 'linux' && bundle === 'rpm') run('bash', ['-o', 'pipefail', '-c', 'rpm2cpio "$1" | cpio -id --quiet', 'extract-rpm', appPath], { cwd: extractionDir });
+  else if (platform === 'linux' && bundle === 'rpm') run('bsdtar', ['-xf', appPath, '-C', extractionDir]);
   else if (platform === 'linux' && bundle === 'appimage') run(appPath, ['--appimage-extract'], { cwd: extractionDir });
   else throw new Error('Unsupported installer platform: ' + platform);
   return { appPath, resourcesDir: findPackagedResources(extractionDir) };

@@ -52,7 +52,7 @@ jobs:
             libhamlib-dev libhamlib4 \
             libopus-dev \
             build-essential python3-dev pkg-config \
-            ruby-dev rpm rpm2cpio cpio libudev-dev libusb-1.0-0-dev portaudio19-dev
+            ruby-dev rpm rpm2cpio cpio libarchive-tools libudev-dev libusb-1.0-0-dev portaudio19-dev
 
       - name: Install fpm
         run: sudo gem install fpm --no-document
@@ -100,7 +100,7 @@ jobs:
           TX5DR_CLUBLOG_API_KEY: ${{ secrets.CLUBLOG_API_KEY }}
 
       - name: Build server packages (deb + rpm)
-        run: scripts/package-linux.sh both --no-build
+        run: bash scripts/package-linux.sh both --no-build
         env:
           TX5DR_DOWNLOAD_BASE_URL: ${{ secrets.OSS_BASE_URL }}
 
@@ -148,7 +148,7 @@ jobs:
           test -n "$RPM_FILE"
           EXTRACT_DIR=$(mktemp -d)
           trap 'rm -rf "$EXTRACT_DIR"' EXIT
-          (cd "$EXTRACT_DIR" && rpm2cpio "$OLDPWD/$RPM_FILE" | cpio -id --quiet)
+          bsdtar -xf "$RPM_FILE" -C "$EXTRACT_DIR"
           APP_ROOT="$EXTRACT_DIR/usr/share/tx5dr"
           test -s "$APP_ROOT/packages/mfsk-native/mfsk-native.node"
           node scripts/audit-wsjtx-production.mjs "$APP_ROOT"

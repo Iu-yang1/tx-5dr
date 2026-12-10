@@ -24,3 +24,11 @@ test('Docker shell-form RUN instructions parse under POSIX sh', () => {
     execFileSync('sh', ['-n', '-c', instruction.slice(4)], { stdio: 'pipe' });
   }
 });
+
+test('Linux package smoke uses the same archive reader for desktop and server RPMs', () => {
+  assert.match(read('scripts/build-app-local-ci.mjs'), /run\('bsdtar', \['-xf', appPath, '-C', extractionDir\]\)/);
+  assert.match(read('.github/workflows/server-release.yml'), /bsdtar -xf "\$RPM_FILE" -C "\$EXTRACT_DIR"/);
+  for (const workflow of ['app-release.yml', 'server-release.yml']) {
+    assert.match(read('.github/workflows/' + workflow), /libarchive-tools/);
+  }
+});
