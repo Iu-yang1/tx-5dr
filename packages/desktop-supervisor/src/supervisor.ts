@@ -52,7 +52,8 @@ import {
 import { isPrepareShutdownSuccess } from './prepareShutdown.js';
 import { RemoteGatewaySupervisor, RemoteGatewayStartError } from './remoteGatewayProcess.js';
 import { registerSensitiveLogValue } from './sensitiveLog.js';
-import { classifyPhysicalMemoryPressure, MemorySnapshotHistory } from './memoryPressure.js';
+import { classifyPhysicalMemoryPressure, MemorySnapshotHistory, type ProcessMemorySample } from './memoryPressure.js';
+import { sampleWebviewProcesses } from './processMemory.js';
 import { PublicTunnelManager, type PublicTunnelUpdate } from './publicTunnel.js';
 import { awaitServerReadyWithCleanup } from './serverStartupCleanup.js';
 import { DesktopSettingsStore, type DesktopSettings } from './settingsStore.js';
@@ -173,6 +174,7 @@ export class DesktopSupervisor {
   private shuttingDown = false;
   private readonly memoryHistory = new MemorySnapshotHistory();
   private readonly memoryTimer: NodeJS.Timeout;
+  private memorySampling = false;
   private embeddedRecovery: Promise<void> | null = null;
 
   private readonly internalShutdownToken = crypto.randomBytes(32).toString('hex');
@@ -188,7 +190,7 @@ export class DesktopSupervisor {
     this.settingsStore = new DesktopSettingsStore(getAppConfigDir());
     this.publicTunnel = new PublicTunnelManager(getAppConfigDir());
     this.startupLogs = new StartupLogHub(getAppLogsDir());
-    this.memoryTimer = setInterval(() => this.recordMemory('periodic'), 60_000);
+    this.memoryTimer = setInterval(() => void this.recordMemory('periodic'), 60_000);
     this.memoryTimer.unref();
 
     this.browserLoginAuth = new BrowserLoginAuthService({
@@ -235,14 +237,33 @@ export class DesktopSupervisor {
     return classifyPhysicalMemoryPressure(os.totalmem(), os.freemem());
   }
 
-  private recordMemory(reason: string): void {
+  getMemorySnapshots(): ProcessMemorySample[] {
+    return this.memoryHistory.snapshot();
+  }
+
+  private async recordMemory(reason: string): Promise<void> {
+    if (this.memorySampling || this.shuttingDown) return;
+    this.memorySampling = true;
     const system = this.getMemoryPressure();
     const rss = Math.round(process.memoryUsage().rss / 1024);
-    // The supervisor can measure its own RSS, not WebView private memory.
-    this.memoryHistory.record({ at: Date.now(), reason, system, processes: [
-      { pid: process.pid, type: 'supervisor', privateKiB: 0, workingSetKiB: rss },
-    ] });
-    if (system.level !== 'normal') logger.warn('Desktop system memory pressure', { reason, ...system, supervisorRssKiB: rss });
+    const sample: ProcessMemorySample = {
+      at: Date.now(), reason, system, webviewScope: 'unavailable',
+      processes: [{ pid: process.pid, type: 'supervisor', privateKiB: null, workingSetKiB: rss }],
+    };
+    try {
+      const result = await sampleWebviewProcesses(Number(process.env.TX5DR_SUPERVISOR_PARENT_PID));
+      sample.webviewScope = result.scope;
+      sample.processes.push(...result.processes);
+    } catch {
+      // Sampling failures must not affect station ownership or radio traffic.
+      logger.debug('Desktop WebView process memory sampling unavailable');
+    } finally {
+      this.memorySampling = false;
+    }
+    if (this.shuttingDown) return;
+    this.memoryHistory.record(sample);
+    if (system.level !== 'normal' || reason === 'child-crash') logger.warn('Desktop memory diagnostic', sample);
+    else logger.debug('Desktop memory diagnostic', sample);
   }
 
   getBuildInfo(): BuildInfo {
@@ -794,7 +815,7 @@ export class DesktopSupervisor {
       if (!this.intentionalShutdowns.has(child) && !this.shuttingDown) {
         logger.warn(`Child process exited unexpectedly`, { name, code, signal, recentStderr: output.recentStderr() });
         if (this.embeddedStatus === 'ready' && (child === this.serverProcess || child === this.webProcess)) {
-          this.recordMemory('child-crash');
+          void this.recordMemory('child-crash');
           this.embeddedStartPromise = null;
           this.setStartupError('child_crash', `${name}: code=${code}, signal=${signal}\n${output.recentStderr().join('\n')}`);
           // A dead backend must not leave an apparently ready gateway/tunnel.

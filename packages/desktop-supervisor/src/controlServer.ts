@@ -123,6 +123,11 @@ export async function startControlServer(
       return;
     }
 
+    if (method === 'GET' && pathname === '/memory/snapshots') {
+      sendJson(res, 200, supervisor.getMemorySnapshots());
+      return;
+    }
+
     if (method === 'GET' && pathname === '/health') {
       sendJson(res, 200, {
         ok: true,

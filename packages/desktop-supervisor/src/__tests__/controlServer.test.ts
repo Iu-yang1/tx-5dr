@@ -90,6 +90,11 @@ describe('ControlServer', () => {
       expect(pressure.status).toBe(200);
       expect(await pressure.json()).toMatchObject({ level: expect.stringMatching(/^(normal|warning|critical)$/), totalMiB: expect.any(Number), freeMiB: expect.any(Number), constrainedDevice: expect.any(Boolean) });
 
+      expect((await fetch(`http://127.0.0.1:${server.port}/memory/snapshots`)).status).toBe(401);
+      const snapshots = await fetch(`http://127.0.0.1:${server.port}/memory/snapshots`, { headers });
+      expect(snapshots.status).toBe(200);
+      expect(Array.isArray(await snapshots.json())).toBe(true);
+
       const putCfg = await fetch(`http://127.0.0.1:${server.port}/config/closeBehavior`, {
         method: 'PUT',
         headers,

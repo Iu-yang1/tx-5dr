@@ -25,10 +25,11 @@ export interface ProcessMemorySample {
   at: number;
   reason: string;
   system: PhysicalMemoryPressure;
+  webviewScope?: 'host-descendants' | 'unsupported' | 'unavailable';
   processes: Array<{
     pid: number;
     type: string;
-    privateKiB: number;
+    privateKiB: number | null;
     workingSetKiB: number;
   }>;
 }
