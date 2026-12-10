@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
+import { planRuntimeDependencies, stageRuntimeDependencies } from './runtime-dependency-closure.mjs';
 import { productionCodecIsolation, stageForkRuntime, verifyForkRuntimeFiles, verifyNoComparisonCodec } from './tauri-fork-runtime.mjs';
 import {
   DEV_ONLY_OPTIONAL_EXTERNALS,
@@ -293,13 +294,11 @@ async function resolveRuntimeExternals(platform, arch) {
 
   // Compute full transitive dependency closure of external npm packages
   const allowlistDirs = new Set();
-  const allowlistTopLevelNames = new Set();
 
   function addClosure(realDir) {
     if (allowlistDirs.has(realDir)) return;
     allowlistDirs.add(realDir);
     const node = graph.get(realDir);
-    allowlistTopLevelNames.add(node.name);
     for (const child of node.children) {
       addClosure(child);
     }
@@ -313,11 +312,13 @@ async function resolveRuntimeExternals(platform, arch) {
     }
   }
 
+  const include = name => !name.startsWith('@tx5dr/') && !isForeignNapiPlatformPackage(name, platform, arch);
+  const roots = planRuntimeDependencies(PROJECT_ROOT, [...allowlistDirs].map(dir => [graph.get(dir).name, dir]), include);
   return {
-    externalNpmNames: [...allowlistTopLevelNames].sort(),
+    externalNpmNames: [...roots.keys()].sort(),
     seedExternalNames: [...seedExternalNames].sort(),
-    allowlistDirs,
-    graph,
+    roots,
+    include,
   };
 }
 
@@ -605,31 +606,9 @@ function copyAllowlistedNodeModules(appRoot, externalsInfo, platform, arch) {
     `Staging allowlisted external node_modules (${externalsInfo.externalNpmNames.length} packages; `
     + `seed externals: ${externalsInfo.seedExternalNames.join(', ')})...`,
   );
-  const srcNm = path.join(PROJECT_ROOT, 'node_modules');
   const dstNm = path.join(appRoot, 'node_modules');
-  fs.mkdirSync(dstNm, { recursive: true });
-
-  // Copy top-level allowlisted packages from root node_modules (preserving any
-  // nested package-local node_modules so version-conflict pins remain intact).
-  for (const pkgName of externalsInfo.externalNpmNames) {
-    const srcPkg = path.join(srcNm, ...pkgName.split('/'));
-    if (!fs.existsSync(srcPkg)) continue;
-    const dstPkg = path.join(dstNm, ...pkgName.split('/'));
-    fs.mkdirSync(path.dirname(dstPkg), { recursive: true });
-    fs.cpSync(srcPkg, dstPkg, { recursive: true, dereference: true });
-  }
-
-  // Also ensure any allowlisted package that existed ONLY inside a workspace's
-  // nested node_modules (not hoisted to root node_modules) is copied too.
-  for (const realDir of externalsInfo.allowlistDirs) {
-    const node = externalsInfo.graph.get(realDir);
-    if (!node) continue;
-    const dstPkg = path.join(dstNm, ...node.name.split('/'));
-    if (!fs.existsSync(dstPkg)) {
-      fs.mkdirSync(path.dirname(dstPkg), { recursive: true });
-      fs.cpSync(realDir, dstPkg, { recursive: true, dereference: true });
-    }
-  }
+  const count = stageRuntimeDependencies(PROJECT_ROOT, appRoot, externalsInfo.roots, externalsInfo.include);
+  console.log('Staged ' + count + ' exact external package instances.');
 
   // Clean native C++ build sources, test/docs, maps, and foreign prebuilds.
   for (const target of [

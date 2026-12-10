@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire, isBuiltin } from 'node:module';
 import esbuild from 'esbuild';
+import { auditRuntimeDependencies } from './runtime-dependency-closure.mjs';
 
 export const DEV_ONLY_OPTIONAL_EXTERNALS = new Set([
   '@statelyai/inspect',
@@ -281,6 +282,7 @@ export async function scanJsFilesAst(jsFiles) {
  */
 export async function auditPackagedApp(appRoot, options = {}) {
   const { metafiles = [], expectedServerWorkers = [] } = options;
+  const dependencyClosure = auditRuntimeDependencies(appRoot);
   const errors = [];
   let checkedFiles = 0;
   let checkedSpecifiers = 0;
@@ -413,6 +415,7 @@ export async function auditPackagedApp(appRoot, options = {}) {
   return {
     checkedFiles,
     checkedSpecifiers,
+    dependencyClosure,
     verifiedWorkers: [...referencedWorkers].sort(),
   };
 }

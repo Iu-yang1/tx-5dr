@@ -200,3 +200,8 @@ All five immutable installs and packaging unit tests passed. Desktop build stopp
 ## CI repair after 0c183a5
 
 Run 48456020273 passed lockfile and aislop; all five installers and both focused radio jobs stopped at the same 13 server TypeScript diagnostics. Set ES2022 library to match the Node 22 runtime (ErrorOptions.cause), normalize legacy Electron distribution at the telemetry/diagnostics gateway boundary while preserving the plugin compatibility enum, and restore the Intel macOS-only ONNX optional-import policy already implemented in the desktop supervisor. Update the diagnostic fixture and exercise compatibility, preflight and telemetry tests in CI. No contest feature work or broader failure suppression; native installer verification remains pending.
+
+
+## CI repair after 56e7eeb — runtime dependency closure
+
+Run 48457880980 produced real installers on all five targets, then every isolated startup failed in readable-stream/lib/_stream_readable.js requiring process-nextick-args. Focused Radio Regression 48457881050 passed both jobs. The inherited upstream resolver collects dependency instances from workspace roots but copies the root-hoisted version by name; that root variant's dependencies need not have been traversed. The previous AST audit only scanned bundled workspaces. Close over the exact copied root instances, preserve nested version resolution, audit required edges of all copied external manifests, and test isolated staged runtime on Linux before scheduling the expensive installer matrix. Keep real installer smoke checks unchanged. No upstream ancestry is asserted by this repair.

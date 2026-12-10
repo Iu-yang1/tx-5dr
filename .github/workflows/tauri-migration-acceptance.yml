@@ -80,8 +80,41 @@ jobs:
           retention-days: 7
       - name: Require committed lockfile equality
         run: git diff --exit-code -- yarn.lock
-  candidate:
+  staged-runtime:
     needs: lockfile-consistency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-node-yarn
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install runtime build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libpulse-dev libopus-dev portaudio19-dev libudev-dev libusb-1.0-0-dev libhamlib-dev libhamlib4 build-essential python3-dev pkg-config
+      - name: Install pinned workspace dependencies
+        env:
+          YARN_NODE_LINKER: node-modules
+          YARN_HTTP_TIMEOUT: '300000'
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: yarn install --immutable --inline-builds
+      - name: Test exact external dependency closure and packaging audit
+        run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/app-packaging-audit.test.mjs
+      - name: Stage portable Node for the isolated runtime
+        run: |
+          mkdir -p resources/bin/linux-x64
+          install -m 0755 "$(command -v node)" resources/bin/linux-x64/node
+      - name: Compile and test isolated staged runtime before native packaging
+        run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+  candidate:
+    needs: [lockfile-consistency, staged-runtime]
     strategy:
       fail-fast: false
       matrix:
@@ -117,7 +150,7 @@ jobs:
           YARN_HTTP_TIMEOUT: '300000'
           YARN_NODE_LINKER: node-modules
       - name: Packaging unit tests
-        run: node --test scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/desktop-release-manifest.test.mjs
+        run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/desktop-release-manifest.test.mjs
       - name: Prepare portable Node runtime and MSVC CRT
         shell: bash
         run: |

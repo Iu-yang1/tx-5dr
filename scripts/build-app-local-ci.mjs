@@ -194,6 +194,16 @@ async function main() {
     run(process.execPath, ['scripts/verify-app-build-identity.mjs', '--distribution', 'app']);
     run(process.execPath, ['scripts/prepare-app-resources.mjs', '--platform', platform, '--arch', arch]);
 
+    // Stage-only CI exercises the same isolated runtime before spending time
+    // on Rust linking and installer creation; the matrix still tests real installers.
+    if (args['stage-only'] === 'true') {
+      const resourcesDir = path.join(TAURI_DIR, 'staged-resources');
+      run(process.execPath, ['scripts/smoke-packaged-server.mjs', path.join(resourcesDir, 'app'), process.execPath], {
+        env: { ...process.env, SOURCE_SHA: headSha },
+      });
+      return;
+    }
+
     // Prevent stale installers from satisfying acceptance after an incremental build.
     fs.rmSync(path.join(TAURI_DIR, 'target', 'release', 'bundle'), { recursive: true, force: true });
     const tauriBuildArgs = [
