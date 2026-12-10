@@ -5,7 +5,7 @@ Status: **P2–P8 implemented on PR #23; P9 pending current-head acceptance and 
 ## Fixed upstream and application baselines
 
 - Application: `Iu-yang1/tx-5dr` `main` at `d684a561bf775a91be276049cd49e9642bcce259` (2026-11-03).
-- Rust upstream: `jl1nie/mfsk-core` `v0.16.1`, integrated through `df4bb0b349917352c220a442d84bf4661281367f` (post-release WSPR parity alignment). The pinned fork merge is `Iu-yang1/mfsk-core-tx5dr` at `4d1d15835bd35327e20aad3ea4eee3dd98cb2997`.
+- Rust upstream: `jl1nie/mfsk-core` `v0.17.0` at `999d67a3067d20f7383a33df626fbcd773bce2c8`, pinned TX5DR fork merge `8ce588da3c77178eb0e599236870852bccd5fe6b` (candidate; acceptance pending). Independent golden WAV pin unchanged.
 - Legacy reference: `wsjtx-lib@2.2.0` is now a test/development-only dependency in `packages/server/package.json`. Production uses the pinned Rust addon and fails closed if it is absent.
 - Desired release: FT8, FT4, Q65 (ten actual submodes), WSPR, MSK144, JTTY; RX and TX for all six. `wsjtx-lib` must not remain a production codec after P9.
 
@@ -147,3 +147,6 @@ DSP source of truth for TX-5DR MSK40 short-message RX/TX and guarded MSK144 adap
   golden WAV tests must all agree on the identical SHA.
 - Offline compilation and controlled-fading or independent-reference tests
   prove simulation only; no claims of real RF measurements.
+
+## mfsk-core 0.17.0 candidate (2026-12-10)
+Full two-parent source merge preserves MSK40, adaptive equalizer and callsign collision handling. The production desktop build must compile this exact revision and pass the existing independent six-mode tests; no RF or platform acceptance is implied by the source merge.

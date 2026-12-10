@@ -24,6 +24,7 @@ import {
   type RadioPowerTarget,
   type WriteCapabilityPayload,
   type TuneToneStartPayload,
+  type TuneToneErrorStage,
   type TuneToneStatus,
   type CWKeyerStatus,
   type KeyboardPlaceholderValues,
@@ -135,11 +136,15 @@ import { tx5drPaths } from './utils/app-paths.js';
 import { CallsignContextTracker } from './slot/CallsignContextTracker.js';
 import { NtpCalibrationService } from './services/NtpCalibrationService.js';
 import { RigctldBridge } from './rigctld/RigctldBridge.js';
+import { RadioControllerAdapter } from './rigctld/RadioControllerAdapter.js';
+import { KenwoodCatBridge } from './contest/KenwoodCatBridge.js';
+import { WinKeyerBridge } from './contest/WinKeyerBridge.js';
 import { SquelchStatusMonitor } from './radio/SquelchStatusMonitor.js';
 import { PhysicalPttMonitor } from './radio/PhysicalPttMonitor.js';
-import type { RigctldBridgeConfig, RigctldStatus } from '@tx5dr/contracts';
+import type { RigctldBridgeConfig, RigctldStatus, N1MMInterfaceConfig } from '@tx5dr/contracts';
 import { RadioPowerController } from './radio/RadioPowerController.js';
 import { TuneToneController } from './radio/TuneToneController.js';
+import { getRadioTunePort } from './radio/TuneCarriers.js';
 import { buildRadioStatusPayload } from './radio/buildRadioStatusPayload.js';
 import type { RealtimeRxAudioRouter } from './realtime/RealtimeRxAudioRouter.js';
 import type { PluginRadioCommand, PluginRadioTunerCommand } from '@tx5dr/plugin-api';
@@ -166,6 +171,9 @@ export interface DeepCWModelPathOptions {
 }
 
 const DEFAULT_DEEPCW_MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/** Mode names that own their own engine mode and are never a remembered digital mode. */
+const NON_DIGITAL_MODE_NAMES: ReadonlySet<string> = new Set(['VOICE', 'CW', 'RTTY', 'SSTV', 'FAX']);
 
 export function resolveDeepCWModelPath(
   config: DeepCWModelPathConfig,
@@ -307,6 +315,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   private audioSidecar: AudioSidecarController;
   private radioBridge: RadioBridge;
   private rigctldBridge: RigctldBridge;
+  private n1mmCatBridge: KenwoodCatBridge;
+  private n1mmWinKeyer: WinKeyerBridge;
   private squelchStatusMonitor: SquelchStatusMonitor;
   private physicalPttMonitor: PhysicalPttMonitor;
   private transmissionPipeline: TransmissionPipeline;
@@ -352,7 +362,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.audioStreamManager = new AudioStreamManager({ now: () => this.clockSource.now() });
     this.mfskLiveRxService = new MfskLiveRxService(this.audioStreamManager, () => this.clockSource.now());
     this.physicalTxAudioBackend = this.audioStreamManager;
-    this.realDecodeQueue = new WSJTXDecodeWorkQueue();
+    this.realDecodeQueue = new WSJTXDecodeWorkQueue({ now: () => this.clockSource.now() });
     const decodeWorkerEvents = this as unknown as DecodeWorkerEngineEmitter;
     this.realDecodeQueue.on('decodeWorkerUnavailable', (status) => {
       decodeWorkerEvents.emit('decodeWorkerUnavailable', status);
@@ -361,7 +371,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       decodeWorkerEvents.emit('decodeWorkerRecovered', status);
     });
     this.realEncodeQueue = new WSJTXEncodeWorkQueue(1);
-    this.slotPackManager = new SlotPackManager();
+    this.slotPackManager = new SlotPackManager({ now: () => this.clockSource.now() });
     // Native Q65/WSPR/MSK144 RX feeds the same SlotPack projection,
     // callsign tracker, websocket timeline and logbook enrichment as FT8/FT4.
     // JTTY remains a separate continuous-stream mode; this never keys PTT.
@@ -820,6 +830,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       physicalTxCoordinator: this.physicalTxCoordinator,
       isTransmitBusy: () => this.isTransmitBusyForTuneTone(),
       getOperatorToneHz: (operatorId) => this.resolveTuneToneFrequency(operatorId),
+      getRadioTune: () => getRadioTunePort(this.radioManager.getActiveConnection()),
       emitStatus: (status) => this.emit('tuneToneStatusChanged', status),
     });
     this.on('radioStatusChanged', () => {
@@ -833,9 +844,35 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
           logger.warn('Failed to stop tune tone after radio disconnect', error);
         });
       }
+      this.tuneToneController.refreshStatus();
     });
 
     this.rigctldBridge = new RigctldBridge(this.radioManager, this.physicalTxCoordinator);
+    const interfaces=ConfigManager.getInstance().getN1MMInterfaceConfig();
+    this.n1mmWinKeyer = new WinKeyerBridge({enabled:interfaces.winkey.enabled,host:interfaces.winkey.host,port:interfaces.winkey.port}, id => ({
+      send: async (text,wpm,valid) => {
+        if (this.getEngineMode() !== 'cw') throw new Error('CW engine is not active');
+        const manager=this.getCWKeyerManager();
+        if(text.includes('<') && (await manager.getConfigAsync()).backend !== 'serial') throw new Error('Merged prosigns require the serial CW key backend');
+        await manager.handleTextInput(id,'N1MM WinKeyer',text,undefined,undefined,{wpm,valid});
+      },
+      key: async (down,valid) => {
+        const manager=this.getCWKeyerManager();
+        if(!down){await manager.handleClientDisconnect(id);return;}
+        if(this.getEngineMode() !== 'cw')throw new Error('CW engine is not active');
+        const config=await manager.getConfigAsync();
+        if(config.backend!=='serial'||!config.keyPort)throw new Error('Direct CW keying requires a configured serial key port');
+        await manager.handleKeyAction(id,'N1MM WinKeyer','key-down',valid);
+      },
+      stop: () => this.getCWKeyerManager().handleClientDisconnect(id),
+      speed: async wpm => { await this.getCWKeyerManager().updateConfig({wpm}); },
+    }));
+    this.n1mmCatBridge = new KenwoodCatBridge({
+      enabled:interfaces.cat.enabled,host:interfaces.cat.host,port:interfaces.cat.port,allowPtt:interfaces.cat.allowPtt,
+    }, () => new RadioControllerAdapter(this.radioManager, this.physicalTxCoordinator), {
+      get: async () => (await this.getCWKeyerManager().getConfigAsync()).wpm,
+      set: async wpm => { await this.getCWKeyerManager().updateConfig({ wpm }); },
+    });
     this.rigctldBridge.on('statusChanged', (status) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       this.emit('rigctldStatus' as any, status);
@@ -1485,8 +1522,20 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       logger.warn('rigctld bridge initial apply failed', { error: (error as Error).message });
     });
 
+    await this.applyN1MMInterfaceConfig(ConfigManager.getInstance().getN1MMInterfaceConfig());
     logger.info(`Initialization complete, current mode: ${this.currentMode.name}, engine mode: ${this.engineMode}`);
   }
+
+  async applyN1MMInterfaceConfig(config:N1MMInterfaceConfig):Promise<void>{
+    const cat={enabled:config.cat.enabled,host:config.cat.host,port:config.cat.port,allowPtt:config.cat.allowPtt};
+    const wk={enabled:config.winkey.enabled,host:config.winkey.host,port:config.winkey.port};
+    await Promise.all([this.n1mmCatBridge.needsConfig(cat)?this.n1mmCatBridge.stop():undefined,this.n1mmWinKeyer.needsConfig(wk)?this.n1mmWinKeyer.stop():undefined]);
+    await Promise.all([this.n1mmCatBridge.applyConfig(cat),this.n1mmWinKeyer.applyConfig(wk)]);
+  }
+
+  getN1MMCatStatus() { return this.n1mmCatBridge.status(); }
+  getN1MMWinKeyStatus() { return this.n1mmWinKeyer.status(); }
+  async abortN1MMWinKey() { await this.n1mmWinKeyer.abort(); }
 
   /** Current rigctld bridge status snapshot (for /api/rigctld/status). */
   getRigctldStatus(): RigctldStatus {
@@ -1595,6 +1644,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         const settings = ConfigManager.getInstance().getDecodeWindowSettings();
         return name === 'FT4' ? settings?.ft4?.tuning : settings?.ft8?.tuning;
       },
+      () => this.clockSource.now(),
     );
 
     const spectrumSettings = ConfigManager.getInstance().getSpectrumSettings();
@@ -1744,44 +1794,83 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
 
   private restorePersistedModePhase(): void {
     logger.info('Initialization phase: restore-mode');
+    this.adoptPersistedMode('restore-mode');
+    this.configureAudioProcessingForCurrentMode('restore-mode');
+  }
 
+  /**
+   * Align a stopped engine with the active Profile's remembered mode.
+   *
+   * Profile activation loads that Profile's operating memory into the persisted
+   * last* values, and radio bootstrap restores the radio from them. The engine
+   * must follow before it starts; otherwise it runs one mode while the radio and
+   * the next restart use another.
+   */
+  async restorePersistedModeForProfile(): Promise<void> {
+    await this.modeSwitchTail.catch(() => undefined);
+    const engineState = this.engineLifecycle.getEngineState();
+    if (engineState !== EngineState.IDLE) {
+      throw new Error(`Cannot restore the Profile mode while the engine is ${engineState}`);
+    }
+
+    const target = this.resolvePersistedMode();
+    if (target.engineMode === this.engineMode && target.mode.name === this.currentMode.name) {
+      return;
+    }
+
+    logger.info(`Aligning engine mode with the active Profile: ${this.engineMode}/${this.currentMode.name} -> ${target.engineMode}/${target.mode.name}`);
+    await this.leaveEngineModeRuntime(target.engineMode);
+    this.adoptPersistedMode('profile-activated');
+    await this.engineLifecycle.rebuildResourcePlan();
+    this.emitModeAndStatusSnapshot();
+  }
+
+  private resolvePersistedMode(): { engineMode: EngineMode; mode: ModeDescriptor } {
     const configManager = ConfigManager.getInstance();
-    const lastEngineMode = configManager.getLastEngineMode();
-    const lastDigitalModeName = configManager.getLastDigitalModeName();
-
-    if (lastEngineMode === 'digital' && lastDigitalModeName && lastDigitalModeName !== this.currentMode.name) {
-      const targetMode = Object.values(MODES).find(m => m.name === lastDigitalModeName);
-      if (targetMode && targetMode.name !== 'VOICE' && targetMode.name !== 'CW' && targetMode.name !== 'RTTY') {
-        this.currentMode = targetMode;
-        this.applyDecodeWindowOverrides();
-        this.syncCurrentModeToRuntimeComponents('restore-digital-mode');
-        logger.info(`Restored last digital mode: ${this.currentMode.name}`);
+    switch (configManager.getLastEngineMode()) {
+      case 'voice':
+        return { engineMode: 'voice', mode: MODES.VOICE };
+      case 'cw':
+        return { engineMode: 'cw', mode: MODES.CW };
+      case 'rtty':
+        return { engineMode: 'rtty', mode: MODES.RTTY };
+      case 'image':
+        return {
+          engineMode: 'image',
+          mode: configManager.getLastImageFrequency()?.mode === 'FAX' ? MODES.FAX : MODES.SSTV,
+        };
+      default: {
+        const lastDigitalModeName = configManager.getLastDigitalModeName();
+        const digitalMode = Object.values(MODES).find(
+          (mode) => mode.name === lastDigitalModeName && !NON_DIGITAL_MODE_NAMES.has(mode.name),
+        );
+        if (digitalMode) {
+          return { engineMode: 'digital', mode: digitalMode };
+        }
+        // Keep the current digital mode when the remembered name is unusable.
+        return {
+          engineMode: 'digital',
+          mode: NON_DIGITAL_MODE_NAMES.has(this.currentMode.name) ? MODES.FT8 : this.currentMode,
+        };
       }
     }
+  }
 
-    if (lastEngineMode === 'voice') {
-      this.engineMode = 'voice';
-      this.currentMode = MODES.VOICE;
-      this.syncCurrentModeToRuntimeComponents('restore-voice-mode');
-      logger.info('Restored last engine mode: voice');
-    } else if (lastEngineMode === 'cw') {
-      this.engineMode = 'cw';
-      this.currentMode = MODES.CW;
-      this.syncCurrentModeToRuntimeComponents('restore-cw-mode');
-      logger.info('Restored last engine mode: cw');
-    } else if (lastEngineMode === 'rtty') {
-      this.engineMode = 'rtty';
-      this.currentMode = MODES.RTTY;
-      this.syncCurrentModeToRuntimeComponents('restore-rtty-mode');
-      logger.info('Restored last engine mode: rtty');
-    } else if (lastEngineMode === 'image') {
-      this.engineMode = 'image';
-      this.currentMode = configManager.getLastImageFrequency()?.mode === 'FAX' ? MODES.FAX : MODES.SSTV;
-      this.syncCurrentModeToRuntimeComponents('restore-image-mode');
-      logger.info('Restored last engine mode: image');
+  private adoptPersistedMode(reason: string): void {
+    const target = this.resolvePersistedMode();
+    if (target.engineMode === this.engineMode && target.mode.name === this.currentMode.name) {
+      return;
     }
 
-    this.configureAudioProcessingForCurrentMode('restore-mode');
+    this.engineMode = target.engineMode;
+    this.currentMode = target.mode;
+    if (target.engineMode === 'digital') {
+      this.applyDecodeWindowOverrides();
+      logger.info(`Restored last digital mode: ${this.currentMode.name}`);
+    } else {
+      logger.info(`Restored last engine mode: ${target.engineMode}`);
+    }
+    this.syncCurrentModeToRuntimeComponents(reason);
   }
 
   private configureAudioProcessingForCurrentMode(reason: string): void {
@@ -1936,6 +2025,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
 
     // rigctld bridge: tear down outside the engine resource pipeline so we
     // stop accepting external connections before the radio is torn down.
+    await this.n1mmWinKeyer.stop().catch(error => logger.warn('N1MM WinKeyer stop failed', { error: String(error) }));
+    await this.n1mmCatBridge.stop().catch(error => logger.warn('N1MM CAT stop failed', { error: String(error) }));
     await this.rigctldBridge.stop().catch((error) => {
       logger.warn('rigctld bridge stop failed during shutdown', { error: (error as Error).message });
     });
@@ -2048,8 +2139,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     await this.tuneToneController.stop(reason);
   }
 
-  public getTuneToneStatus(): TuneToneStatus {
-    return this.tuneToneController.getStatus();
+  public getTuneToneStatus(error?: string, errorStage?: TuneToneErrorStage): TuneToneStatus {
+    return this.tuneToneController.getStatus(error, errorStage);
   }
 
   public updateTransmitCompensation(compensationMs: number): void {
@@ -2661,6 +2752,25 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     await manager.stop(reason);
   }
 
+  /** Stop keyers and mode-owned runtimes that do not survive leaving the current engine mode. */
+  private async leaveEngineModeRuntime(targetEngineMode: EngineMode): Promise<void> {
+    if (this.engineMode === 'voice' && targetEngineMode !== 'voice') {
+      await this.voiceKeyerManager?.stopActive('leaving voice mode');
+    }
+
+    if (this.engineMode === 'rtty' && targetEngineMode !== 'rtty') {
+      await this.rttyService?.abort('leaving rtty mode');
+    }
+
+    if (this.engineMode === 'cw') {
+      await this.cwKeyerManager?.stopActive('leaving cw mode');
+      if (targetEngineMode !== 'cw') {
+        await this.stopCWDecoderRuntime('leaving-cw-mode');
+        this.cwDecoderStartedEngine = false;
+      }
+    }
+  }
+
   private async switchEngineMode(targetEngineMode: EngineMode, targetMode: ModeDescriptor): Promise<void> {
     const previousEngineMode = this.engineMode;
     const previousMode = this.currentMode;
@@ -2681,24 +2791,9 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       || targetEngineMode === 'image' || targetEngineMode === 'rtty';
     // CW keying can lazy-init its own manager, but RX monitor/decoder still
     // need the engine audio chain. Preserve the user's running/idle intent.
-    const comingFromCW = this.engineMode === 'cw';
     logger.info(`Switching engine mode: ${this.engineMode}/${this.currentMode.name} -> ${targetEngineMode}/${targetMode.name}`);
 
-    if (this.engineMode === 'voice' && targetEngineMode !== 'voice') {
-      await this.voiceKeyerManager?.stopActive('leaving voice mode');
-    }
-
-    if (this.engineMode === 'rtty' && targetEngineMode !== 'rtty') {
-      await this.rttyService?.abort('leaving rtty mode');
-    }
-
-    if (comingFromCW) {
-      await this.cwKeyerManager?.stopActive('leaving cw mode');
-      if (targetEngineMode !== 'cw') {
-        await this.stopCWDecoderRuntime('leaving-cw-mode');
-        this.cwDecoderStartedEngine = false;
-      }
-    }
+    await this.leaveEngineModeRuntime(targetEngineMode);
 
     if (engineState === EngineState.STARTING) {
       logger.info('Mode switch requested while engine is starting, waiting for startup to settle first');
@@ -3086,7 +3181,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         tolerateModeFailure: true,
       }, expectedConnectionGeneration);
       const band = saved?.band || this.resolveBandLabel(targetFrequency);
-      const description = saved?.description || `${(targetFrequency / 1_000_000).toFixed(3)} MHz${band !== 'Unknown' ? ` ${band}` : ''}`;
+      const description = saved?.description || `${formatFrequencyMHz(targetFrequency)} MHz${band !== 'Unknown' ? ` ${band}` : ''}`;
       this.emitProgramFrequencyState({
         frequency: targetFrequency,
         mode: 'RTTY',

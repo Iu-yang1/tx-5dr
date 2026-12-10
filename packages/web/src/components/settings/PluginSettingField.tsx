@@ -2,8 +2,9 @@ import React from 'react';
 import { Button, Switch, Input, Select, SelectItem, Textarea } from '@heroui/react';
 import type { PluginSettingDescriptor } from '@tx5dr/contracts';
 import i18n from '../../i18n/index';
-import { resolvePluginLabel } from '../../utils/pluginLocales';
+import { formatPluginActionFeedback, resolvePluginLabel } from '../../utils/pluginLocales';
 import { createClientId } from '../../utils/clientId';
+import { getOrCreateRadioService } from '../../services/radioService';
 import {
   getPluginSettingDescriptionKey,
   getPluginSettingValidationIssue,
@@ -18,6 +19,7 @@ interface PluginSettingFieldProps {
   /** 用于从插件独立命名空间查找 label 翻译 */
   pluginName: string;
   settings?: Record<string, unknown>;
+  operatorId?: string;
 }
 
 const RESPONSIVE_SETTING_GRID_CLASS = 'grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))]';
@@ -37,6 +39,7 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
   onChange,
   pluginName,
   settings,
+  operatorId,
 }) => {
   const [optionSearch, setOptionSearch] = React.useState('');
   const [keyedOptionSearch, setKeyedOptionSearch] = React.useState<Record<string, string>>({});
@@ -243,12 +246,12 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
   const objectFields = descriptor.itemFields ?? [];
   const getObjectFieldDefault = (field: (typeof objectFields)[number]): unknown => {
     if ('default' in field && field.default !== undefined) return field.default;
-    return field.type === 'boolean' ? false : '';
+    return field.type === 'boolean' ? false : field.type === 'string[]' || field.type === 'multiselect' ? [] : '';
   };
   const createEmptyObjectRow = (): Record<string, unknown> => {
     const row: Record<string, unknown> = { id: createClientId() };
     for (const field of objectFields) {
-      row[field.key] = getObjectFieldDefault(field);
+      if (field.type !== 'action') row[field.key] = getObjectFieldDefault(field);
     }
     return row;
   };
@@ -256,10 +259,52 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     row: Record<string, unknown>,
     field: (typeof objectFields)[number],
     updateField: (key: string, nextValue: unknown) => void,
+    rowIdentity: string,
   ) => {
     const fieldLabel = resolvePluginLabel(field.label, pluginName);
     const fieldDescription = field.description ? resolvePluginLabel(field.description, pluginName) : undefined;
     const currentValue = row[field.key] ?? getObjectFieldDefault(field);
+    if (field.type === 'action') {
+      return <PluginRowAction
+        key={`${pluginName}:${operatorId ?? ''}:${field.actionId ?? field.key}:${rowIdentity}`}
+        label={fieldLabel}
+        description={fieldDescription}
+        pluginName={pluginName}
+        actionId={`${field.actionId ?? field.key}:${rowIdentity}`}
+        operatorId={operatorId}
+        disabled={descriptor.scope === 'operator' && !operatorId}
+      />;
+    }
+    if (field.type === 'radio' || field.type === 'multiselect') {
+      const multiple = field.type === 'multiselect';
+      const selected = multiple
+        ? (Array.isArray(currentValue) ? currentValue.filter((entry): entry is string => typeof entry === 'string') : [])
+        : (currentValue === '' ? [] : [String(currentValue)]);
+      return <Select
+        size="sm"
+        label={renderLabelWithHelp(fieldLabel, fieldDescription)}
+        selectionMode={multiple ? 'multiple' : 'single'}
+        selectedKeys={selected}
+        variant="bordered"
+        onSelectionChange={keys => {
+          const values = keys === 'all' ? (field.options ?? []).map(option => option.value) : Array.from(keys).map(String);
+          updateField(field.key, multiple ? values : values[0] ?? '');
+        }}
+      >
+        {(field.options ?? []).map(option => <SelectItem key={option.value}>{resolvePluginLabel(option.label, pluginName)}</SelectItem>)}
+      </Select>;
+    }
+    if (field.type === 'string[]') {
+      return <Textarea
+        size="sm"
+        label={renderLabelWithHelp(fieldLabel, fieldDescription)}
+        placeholder={field.placeholder}
+        value={Array.isArray(currentValue) ? currentValue.join('\n') : String(currentValue ?? '')}
+        onValueChange={nextValue => updateField(field.key, nextValue)}
+        minRows={3}
+        variant="bordered"
+      />;
+    }
     if (field.type === 'boolean') {
       return (
         <div key={field.key} className="flex items-center justify-between gap-3 rounded-md border border-default-200/60 bg-content1 px-3 py-2">
@@ -508,10 +553,10 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                             {i18n.t('common:button.delete', { defaultValue: 'Delete' })}
                           </Button>
                         </div>
-                        <div className={RESPONSIVE_FIELD_GRID_CLASS}>
-                          {objectFields.map((field) => renderObjectField(row, field, (fieldKey, nextValue) =>
-                            updateRow(index, fieldKey, nextValue)
-                          ))}
+                        <div className={objectFields.some(field => field.fullWidth) ? 'grid grid-cols-1 gap-2 sm:[grid-template-columns:minmax(0,3fr)_minmax(9rem,1fr)]' : RESPONSIVE_FIELD_GRID_CLASS}>
+                          {objectFields.map(field => <div key={field.key} className={field.fullWidth ? 'col-span-full min-w-0' : 'min-w-0'}>
+                    {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
+                  </div>)}
                         </div>
                       </div>
                     ))}
@@ -562,9 +607,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                   {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-default-700')}
                 </div>
                 <div className="grid gap-2">
-                  {objectFields.map((field) => renderObjectField(row, field, (fieldKey, nextValue) =>
-                    updateObjectForKey(keyDescriptor.key, { ...row, [fieldKey]: nextValue })
-                  ))}
+                  {objectFields.map(field => <div key={field.key} className="min-w-0">
+                    {renderObjectField(row, field, (fieldKey, nextValue) => updateObjectForKey(keyDescriptor.key, { ...row, [fieldKey]: nextValue }), keyDescriptor.key)}
+                  </div>)}
                 </div>
               </div>
             );
@@ -616,10 +661,10 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                     {i18n.t('common:button.delete', { defaultValue: 'Delete' })}
                   </Button>
                 </div>
-                <div className={RESPONSIVE_FIELD_GRID_CLASS}>
-                  {objectFields.map((field) => renderObjectField(row, field, (fieldKey, nextValue) =>
-                    updateRow(index, fieldKey, nextValue)
-                  ))}
+                <div className={objectFields.some(field => field.fullWidth) ? 'grid grid-cols-1 gap-2 sm:[grid-template-columns:minmax(0,3fr)_minmax(9rem,1fr)]' : RESPONSIVE_FIELD_GRID_CLASS}>
+                  {objectFields.map(field => <div key={field.key} className={field.fullWidth ? 'col-span-full min-w-0' : 'min-w-0'}>
+                    {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
+                  </div>)}
                 </div>
               </div>
             ))}
@@ -639,3 +684,33 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     />
   );
 };
+
+function PluginRowAction({ label, description, pluginName, actionId, operatorId, disabled }: {
+  label: string; description?: string; pluginName: string; actionId: string; operatorId?: string; disabled: boolean;
+}) {
+  const [running, setRunning] = React.useState(false);
+  const active = React.useRef(false);
+  const [feedback, setFeedback] = React.useState<{ message: string; ok: boolean }>();
+  const run = async () => {
+    if (active.current || disabled) return;
+    active.current = true;
+    setRunning(true);
+    setFeedback(undefined);
+    try {
+      const result = await getOrCreateRadioService().invokePluginUserAction(pluginName, actionId, operatorId);
+      setFeedback(formatPluginActionFeedback(result, pluginName));
+    } catch {
+      setFeedback({ message: i18n.t('settings:plugins.actionFailed', { defaultValue: 'Action failed' }), ok: false });
+    } finally {
+      active.current = false;
+      setRunning(false);
+    }
+  };
+  return <div className="rounded-md border border-default-200/60 px-3 py-2">
+    <div className="flex items-center justify-between gap-2">
+      <PluginSettingLabelWithHelp label={label} description={description} />
+      <Button size="sm" color="primary" variant="flat" isLoading={running} isDisabled={disabled || running} onPress={() => { void run(); }}>{label}</Button>
+    </div>
+    {feedback && <div role="status" className={feedback.ok ? 'text-xs text-success' : 'text-xs text-danger'}>{feedback.message}</div>}
+  </div>;
+}

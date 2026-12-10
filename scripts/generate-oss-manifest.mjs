@@ -11,6 +11,12 @@ const AUTO_UPDATE_TARGETS = new Map([
   ['linux:AppImage', { target: 'appimage', installerFamily: 'appimage' }],
 ]);
 
+const TAURI_AUTO_UPDATE_TARGETS = new Map([
+  ['windows:exe', { target: 'tauri-windows', installerFamily: 'nsis' }],
+  ['macos:tar.gz', { target: 'tauri-macos', installerFamily: 'mac-tar' }],
+  ['linux:AppImage', { target: 'tauri-linux', installerFamily: 'appimage' }],
+]);
+
 function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
@@ -54,7 +60,7 @@ function ensureAbsoluteUrl(value) {
 }
 
 function joinUrl(base, suffix) {
-  return `${trimSlash(base)}/${suffix.replace(/^\/+/, '')}`;
+  return `${trimSlash(base)}/${suffix.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')}`;
 }
 
 function normalizeObjectPrefix(value) {
@@ -101,7 +107,7 @@ function detectAppAssetMetadata(fileName) {
   return {
     platform,
     arch: normalizedArch,
-    package_type: path.extname(fileName).replace(/^\./, '') || 'unknown',
+    package_type: fileName.endsWith('.tar.gz') ? 'tar.gz' : path.extname(fileName).replace(/^\./, '') || 'unknown',
   };
 }
 
@@ -116,6 +122,7 @@ async function buildAssetEntry({
   githubObjectPrefix,
   cnSource,
   globalSource,
+  desktopRuntime,
 }) {
   const fileName = path.basename(filePath);
   const [fileBuffer, fileStats] = await Promise.all([readFile(filePath), stat(filePath)]);
@@ -142,7 +149,16 @@ async function buildAssetEntry({
   }
 
   const autoUpdateKey = `${metadata.platform}:${metadata.package_type}`;
-  const autoUpdateTarget = product === 'app' ? AUTO_UPDATE_TARGETS.get(autoUpdateKey) : null;
+  const autoUpdateTarget = product === 'app' && desktopRuntime === 'electron' ? AUTO_UPDATE_TARGETS.get(autoUpdateKey) : null;
+  const tauriTarget = product === 'app' && desktopRuntime === 'tauri' ? TAURI_AUTO_UPDATE_TARGETS.get(autoUpdateKey) : null;
+  let tauriSignature;
+  if (tauriTarget) {
+    try {
+      tauriSignature = (await readFile(`${filePath}.sig`, 'utf8')).trim();
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
   const blockMapPath = `${filePath}.blockmap`;
   let blockMapSize;
   try {
@@ -167,6 +183,14 @@ async function buildAssetEntry({
     sha512,
     size: fileStats.size,
     ...metadata,
+    ...(tauriTarget && tauriSignature ? {
+      tauri_update: {
+        supported: true,
+        target: tauriTarget.target,
+        installerFamily: tauriTarget.installerFamily,
+        signature: tauriSignature,
+      },
+    } : {}),
     ...(autoUpdateTarget ? {
       auto_update: {
         supported: true,
@@ -193,7 +217,7 @@ async function listFiles(dirPath) {
   const entries = await readdir(dirPath, { withFileTypes: true });
   return entries
     .filter((entry) => entry.isFile())
-    .filter((entry) => !entry.name.endsWith('.blockmap') && !/^latest.*\.ya?ml$/i.test(entry.name))
+    .filter((entry) => !entry.name.endsWith('.blockmap') && !entry.name.endsWith('.sig') && !/^latest.*\.ya?ml$/i.test(entry.name))
     .map((entry) => path.join(dirPath, entry.name))
     .sort((left, right) => left.localeCompare(right));
 }
@@ -255,6 +279,8 @@ function parseRecentCommits(value) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const product = requireArg(args, 'product');
+  const desktopRuntime = args['desktop-runtime'] || 'tauri';
+  if (!['electron', 'tauri'].includes(desktopRuntime)) throw new Error('Invalid --desktop-runtime (expected electron or tauri)');
   const channel = requireArg(args, 'channel');
   const tag = requireArg(args, 'tag');
   const version = requireArg(args, 'version');
@@ -292,11 +318,13 @@ async function main() {
       githubObjectPrefix,
       cnSource,
       globalSource,
+      desktopRuntime,
     }));
   }
 
   const manifest = {
     product,
+    ...(product === 'app' ? { desktop_runtime: desktopRuntime } : {}),
     channel,
     tag,
     version,
@@ -322,7 +350,7 @@ async function main() {
         const stableUrl = isGitHubReleaseBase
           ? joinUrl(baseUrl, `${objectPrefix}/install-online.sh`)
           : joinUrl(baseUrl, 'tx-5dr/server/latest/install-online.sh');
-        manifest.latest_url_install_online = stableUrl;
+        manifest.latest_url_install_online = args['online-installer-url'] ? ensureAbsoluteUrl(args['online-installer-url']) : stableUrl;
         manifest.latest_sha256_install_online = asset.sha256;
       }
     }

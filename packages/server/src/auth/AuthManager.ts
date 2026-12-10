@@ -74,8 +74,15 @@ export class AuthManager {
   private runtimeState = RuntimeStateManager.getInstance();
   private browserLoginCodes = new BrowserLoginCodeStore();
   private unregisterPersistence: (() => void) | null = null;
+  private readonly remoteAccessListeners = new Set<() => void>();
 
   private constructor() {}
+
+  /** Notifies after remote access settings were saved; returns the unsubscribe function. */
+  onRemoteAccessChanged(listener: () => void): () => void {
+    this.remoteAccessListeners.add(listener);
+    return () => this.remoteAccessListeners.delete(listener);
+  }
 
   static getInstance(): AuthManager {
     if (!AuthManager.instance) {
@@ -107,7 +114,7 @@ export class AuthManager {
 
   private async loadConfig(): Promise<void> {
     let legacyConfigWithoutPublicViewerField = false;
-    let isNewElectronInstallation = false;
+    let isNewDesktopInstallation = false;
     try {
       const raw = JSON.parse(await fs.readFile(this.configPath, 'utf-8')) as Record<string, unknown>;
       // Only migrate a structurally valid legacy file. A corrupt file must not
@@ -116,8 +123,8 @@ export class AuthManager {
       legacyConfigWithoutPublicViewerField = !Object.prototype.hasOwnProperty.call(raw, 'allowPublicViewing');
     } catch (error) {
       // A missing file is a new installation and must use the secure default.
-      isNewElectronInstallation = (error as NodeJS.ErrnoException).code === 'ENOENT'
-        && process.env.TX5DR_RUNTIME_MANAGEMENT === 'electron';
+      isNewDesktopInstallation = (error as NodeJS.ErrnoException).code === 'ENOENT'
+        && (process.env.TX5DR_RUNTIME_MANAGEMENT === 'app' || process.env.TX5DR_RUNTIME_MANAGEMENT === 'electron');
     }
     this.configStore = new JsonFileStore<AuthConfig>(this.configPath, {
       defaultValue: () => AuthConfigSchema.parse({}),
@@ -125,7 +132,7 @@ export class AuthManager {
       backups: 3,
     });
     this.config = await this.configStore.load();
-    if (isNewElectronInstallation) {
+    if (isNewDesktopInstallation) {
       this.config.remoteAccess = RemoteAccessSecurityConfigSchema.parse({
         preset: 'local',
         maxConnections: 8,
@@ -137,7 +144,7 @@ export class AuthManager {
     // Server deployments are always reachable through an external web entrypoint.
     // A persisted local preset from an older build cannot make nginx, Docker, or
     // the Android bridge loopback-only, so migrate it to the honest LAN preset.
-    if (process.env.TX5DR_RUNTIME_MANAGEMENT !== 'electron' && this.config.remoteAccess.preset === 'local') {
+    if (process.env.TX5DR_RUNTIME_MANAGEMENT !== 'app' && process.env.TX5DR_RUNTIME_MANAGEMENT !== 'electron' && this.config.remoteAccess.preset === 'local') {
       this.config.remoteAccess = RemoteAccessSecurityConfigSchema.parse({
         ...this.config.remoteAccess,
         preset: 'lan',
@@ -628,6 +635,7 @@ export class AuthManager {
   async updateRemoteAccessConfig(updates: UpdateRemoteAccessSecurityRequest) {
     const { allowPublicViewing, ...securityUpdates } = updates;
     const requestedPreset = securityUpdates.preset === 'local'
+      && process.env.TX5DR_RUNTIME_MANAGEMENT !== 'app'
       && process.env.TX5DR_RUNTIME_MANAGEMENT !== 'electron'
       ? 'lan'
       : securityUpdates.preset;
@@ -662,6 +670,13 @@ export class AuthManager {
       this.config.allowPublicViewing = allowPublicViewing;
     }
     await this.saveConfig();
+    for (const listener of this.remoteAccessListeners) {
+      try {
+        listener();
+      } catch (error) {
+        logger.warn('remote access listener failed', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     return {
       ...this.config.remoteAccess,
       allowPublicViewing: this.config.allowPublicViewing,

@@ -188,6 +188,7 @@ export const OperatorPluginSettings: React.FC<OperatorPluginSettingsProps> = ({ 
           <PluginOperatorSettingsForm
             key={plugin.name}
             plugin={plugin}
+            operatorId={operatorId}
             settings={currentSettings}
             originalSettings={originalSettings}
             onChange={(key, value) => handleChange(plugin.name, key, value)}

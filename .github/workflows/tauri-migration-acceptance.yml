@@ -1,0 +1,174 @@
+name: Tauri migration acceptance (no publishing)
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_bundles:
+        description: Also build and smoke Linux RPM and AppImage
+        type: boolean
+        default: true
+  push:
+    branches: [integration/tauri-v2-20261209]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/tauri-app/**'
+      - 'packages/desktop-supervisor/**'
+      - 'packages/mfsk-native/**'
+      - 'scripts/**'
+      - 'packages/server/**'
+      - 'packages/web/**'
+      - 'packages/contracts/**'
+      - 'packages/core/**'
+      - 'packages/plugin-api/**'
+      - 'packages/builtin-plugins/**'
+      - 'packages/client-tools/**'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.nvmrc'
+      - '.github/actions/setup-node-yarn/**'
+      - '.github/workflows/app-release.yml'
+      - '.github/workflows/server-release.yml'
+      - '.github/workflows/android-runtime-release.yml'
+      - '.github/workflows/docker-release.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/retry-release-publication.yml'
+      - 'linux/**'
+      - 'Dockerfile'
+      - '.github/workflows/tauri-migration-acceptance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: tauri-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  code-quality:
+    uses: ./.github/workflows/aislop-native-auto-qso-review.yml
+  upstream-reconciliation-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Audit pinned upstream merge without modifying the branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=ab13a1758311f7c80ae39fb176d4b9781bcb17f2
+          git fetch --no-tags https://github.com/boybook/tx-5dr.git "$upstream"
+          mkdir -p merge-audit
+          git merge-base HEAD "$upstream" > merge-audit/merge-base.txt
+          git diff --name-status "$upstream" HEAD > merge-audit/candidate-vs-upstream.txt
+          status=0
+          git merge-tree --write-tree --messages HEAD "$upstream" > merge-audit/merge-tree.txt 2>&1 || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          echo "Merge preview exit: $status (1 = textual conflict; review required)" | tee merge-audit/status.txt
+          echo "Pinned upstream: $upstream" >> merge-audit/status.txt
+          echo "Candidate: $(git rev-parse HEAD)" >> merge-audit/status.txt
+          cat merge-audit/status.txt >> "$GITHUB_STEP_SUMMARY"
+          grep '^CONFLICT' merge-audit/merge-tree.txt | tee merge-audit/conflicts.txt || true
+          cat merge-audit/conflicts.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tauri-upstream-reconciliation-audit
+          path: merge-audit/
+          if-no-files-found: error
+  lockfile-consistency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Reproduce canonical Yarn lockfile (resolution only)
+        env:
+          YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'
+          YARN_NODE_LINKER: node-modules
+          YARN_HTTP_TIMEOUT: '300000'
+        run: yarn install --mode=update-lockfile
+      - name: Preserve exact lockfile and diff
+        shell: bash
+        run: |
+          mkdir -p lockfile-audit
+          cp yarn.lock lockfile-audit/yarn.lock
+          git diff -- yarn.lock > lockfile-audit/yarn-lock.patch
+          git rev-parse HEAD > lockfile-audit/source-sha.txt
+          git hash-object yarn.lock > lockfile-audit/blob-sha.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-lockfile-audit
+          path: lockfile-audit/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require committed lockfile equality
+        run: |
+          git diff -- yarn.lock
+          git diff --exit-code -- yarn.lock
+  staged-runtime:
+    needs: lockfile-consistency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-node-yarn
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install runtime build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libpulse-dev libopus-dev portaudio19-dev libudev-dev libusb-1.0-0-dev libhamlib-dev libhamlib4 build-essential python3-dev pkg-config
+      - name: Install pinned workspace dependencies
+        env:
+          YARN_NODE_LINKER: node-modules
+          YARN_HTTP_TIMEOUT: '300000'
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: yarn install --immutable --inline-builds
+      - name: Verify release policy, installer identity and dependency closure before packaging
+        run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/release-policy.test.mjs scripts/tests/release-http.test.mjs scripts/tests/publication-retry.test.mjs scripts/tests/plugin-market-gate.test.mjs scripts/tests/windows-installer-hooks.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/host-build-entrypoints.test.mjs
+      - name: Stage portable Node for the isolated runtime
+        run: |
+          mkdir -p resources/bin/linux-x64
+          install -m 0755 "$(command -v node)" resources/bin/linux-x64/node
+      - name: Compile and test isolated staged runtime before native packaging
+        run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only --channel nightly --prepackage-tests
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+  candidate:
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    uses: ./.github/workflows/app-release.yml
+    with:
+      source_ref: ${{ github.sha }}
+      verify_only: true
+      full_bundles: ${{ github.event_name != 'workflow_dispatch' || inputs.full_bundles }}
+
+  server:
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    uses: ./.github/workflows/server-release.yml
+    with:
+      source_ref: ${{ github.sha }}
+      verify_only: true
+
+  android:
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    uses: ./.github/workflows/android-runtime-release.yml
+    with:
+      source_ref: ${{ github.sha }}
+      verify_only: true
+
+  docker:
+    needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-release.yml
+    with:
+      source_ref: ${{ github.sha }}
+      verify_only: true

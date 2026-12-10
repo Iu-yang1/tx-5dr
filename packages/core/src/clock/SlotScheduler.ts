@@ -82,6 +82,8 @@ export class SlotScheduler {
   private decodeApContextProvider?: DecodeApContextProvider;
   private getDecodeDepth?: (modeName?: string) => number;
   private getDecoderTuning?: (modeName: 'FT8' | 'FT4') => DecodeRequest['decoderTuning'];
+  /** Calibrated wall clock shared with the slot clock; stamps decode requests. */
+  private readonly now: () => number;
   private readonly sessions = new Map<string, ScheduledDecodeSession>();
   private generation = 0;
   private retiredThroughMs = -Infinity;
@@ -98,6 +100,7 @@ export class SlotScheduler {
     decodeApContextProvider?: DecodeApContextProvider,
     getDecodeDepth?: (modeName?: string) => number,
     getDecoderTuning?: (modeName: 'FT8' | 'FT4') => DecodeRequest['decoderTuning'],
+    now: () => number = () => Date.now(),
   ) {
     this.slotClock = slotClock;
     this.decodeQueue = decodeQueue;
@@ -107,6 +110,7 @@ export class SlotScheduler {
     this.decodeApContextProvider = decodeApContextProvider;
     this.getDecodeDepth = getDecodeDepth;
     this.getDecoderTuning = getDecoderTuning;
+    this.now = now;
     this.boundHandleSubWindow = this.handleSubWindow.bind(this);
   }
   
@@ -230,7 +234,7 @@ export class SlotScheduler {
         windowIdx,
         pcm: pcmBuffer,
         sampleRate: actualSampleRate, // 使用实际采样率
-        timestamp: Date.now(),
+        timestamp: this.now(),
         windowOffsetMs,
         decodeDepth,
         ...(session.decoderTuning ? { decoderTuning: session.decoderTuning } : {}),

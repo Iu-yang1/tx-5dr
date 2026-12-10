@@ -11,6 +11,8 @@ export interface ModeRightTopTabsProps {
   operatorId: string | null | undefined;
   nativeContent: React.ReactNode;
   toolbarRight?: React.ReactNode;
+  extraNativeItems?: { key: string; label: string; content: React.ReactNode }[];
+  onSelectedKeyChange?: (key: string) => void;
 }
 
 interface WorkspaceItem {
@@ -29,6 +31,8 @@ export const ModeRightTopTabs: React.FC<ModeRightTopTabsProps> = ({
   operatorId,
   nativeContent,
   toolbarRight,
+  extraNativeItems,
+  onSelectedKeyChange,
 }) => {
   const entries = useVisiblePluginPanelsForSlot(operatorId, slotId);
 
@@ -45,6 +49,7 @@ export const ModeRightTopTabs: React.FC<ModeRightTopTabsProps> = ({
 
     return [
       nativeItem,
+      ...(extraNativeItems ?? []),
       ...entries.map((entry) => ({
         key: entry.key,
         label: entry.tabLabel,
@@ -67,7 +72,7 @@ export const ModeRightTopTabs: React.FC<ModeRightTopTabsProps> = ({
         ),
       })),
     ];
-  }, [entries, nativeContent, nativeTabLabel, operatorId]);
+  }, [entries, extraNativeItems, nativeContent, nativeTabLabel, operatorId]);
 
   const [selectedKey, setSelectedKey] = React.useState<string>(() => items[0]?.key ?? '');
 
@@ -84,17 +89,21 @@ export const ModeRightTopTabs: React.FC<ModeRightTopTabsProps> = ({
     }
   }, [items, selectedKey]);
 
+  React.useEffect(() => { onSelectedKeyChange?.(selectedKey); }, [selectedKey, onSelectedKeyChange]);
+
   const showTabBar = items.length > 1;
 
   return (
     <div className="h-full flex flex-col">
       <div
         className="flex-shrink-0 flex items-center gap-2 p-1 px-2 md:p-2 md:px-3 select-none"
+        data-tauri-drag-region="deep"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties & { WebkitAppRegion: string }}
       >
         {showTabBar ? (
           <div
             className="min-w-0 flex-shrink overflow-hidden"
+            data-tauri-drag-region="false"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
           >
             <div className="flex flex-wrap items-center gap-1">
@@ -122,6 +131,7 @@ export const ModeRightTopTabs: React.FC<ModeRightTopTabsProps> = ({
         <div className="min-w-0 flex-1 self-stretch" aria-hidden="true" />
         <div
           className="flex flex-shrink-0 items-center gap-2"
+          data-tauri-drag-region="false"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties & { WebkitAppRegion: string }}
         >
           {toolbarRight}
@@ -136,7 +146,7 @@ export const ModeRightTopTabs: React.FC<ModeRightTopTabsProps> = ({
               key={item.key}
               className={selected ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}
             >
-              {item.content}
+              {extraNativeItems?.some(extra => extra.key === item.key) && !selected ? null : item.content}
             </div>
           );
         })}

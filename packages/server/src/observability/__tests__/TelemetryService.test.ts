@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   settings: { enabled: true, noticeVersion: 0 },
   statePath: '',
   activeConnections: 0,
+  distribution: 'app',
 }));
 
 vi.mock('../../config/config-manager.js', () => ({
@@ -32,7 +33,7 @@ vi.mock('../../utils/app-paths.js', () => ({
   tx5drPaths: { getDataDir: async () => '/private/test-data' },
 }));
 vi.mock('../../utils/runtime-distribution.js', () => ({
-  resolveRuntimeDistribution: () => 'electron',
+  resolveRuntimeDistribution: () => mocks.distribution,
 }));
 
 import { TelemetryService } from '../TelemetryService.js';
@@ -56,6 +57,7 @@ function registrationResponse(): Response {
 beforeEach(async () => {
   mocks.settings = { enabled: true, noticeVersion: 0 };
   mocks.activeConnections = 0;
+  mocks.distribution = 'app';
   mocks.statePath = join(await mkdtemp(join(tmpdir(), 'tx5dr-observability-')), 'state.json');
   process.env.TX5DR_OBSERVABILITY_ENDPOINT = 'https://telemetry.example.invalid';
   delete process.env.TX5DR_TELEMETRY_CONSENT;
@@ -104,8 +106,16 @@ describe('TelemetryService', () => {
     expect(context.installationId).toMatch(/^[0-9a-f-]{36}$/);
     expect(context.app).toMatchObject({
       version: '1.0.0-nightly.202608311200+gabcdef1',
-      distribution: 'electron',
+      distribution: 'app',
     });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('normalizes legacy Electron distribution for the diagnostic gateway without telemetry', async () => {
+    mocks.distribution = 'electron';
+    const service = new TelemetryService();
+    services.push(service);
+    expect((await service.getDiagnosticGatewayContext()).app.distribution).toBe('app');
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -127,7 +137,7 @@ describe('TelemetryService', () => {
       version: '1.0.0-nightly.202608311200+gabcdef1',
       build_channel: 'nightly',
       build_commit: 'abcdef0',
-      distribution: 'electron',
+      distribution: 'app',
       os_family: process.platform,
       arch: process.arch,
     });

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SLOT_PACK_HISTORY_LIMIT, UserRole, WSMessageType, type SlotPack, type SystemStatus } from '@tx5dr/contracts';
 import { WSConnection, WSServer } from '../WSServer.js';
+import { OperatorTargetCommandService } from '../OperatorTargetCommandService.js';
 import { ConfigManager } from '../../config/config-manager.js';
 import { AuthManager } from '../../auth/AuthManager.js';
 import { EventEmitter } from 'eventemitter3';
@@ -54,6 +55,7 @@ describe('WSServer meter projection', () => {
       getStatus: () => ({ currentMode: { name: 'FT8', slotMs: 15000 } }),
       getSlotPackManager: () => ({ getLastMessageFromCallsign: () => undefined }),
     };
+    server.targetCommands = new OperatorTargetCommandService(server.digitalRadioEngine);
     server.logOperatorCommand = vi.fn();
     server.sendToConnection = vi.fn();
     server.broadcast = vi.fn();
@@ -488,6 +490,7 @@ describe('WSServer security filtering', () => {
     }));
     const server = Object.create(WSServer.prototype) as any;
     server.digitalRadioEngine = { pluginManager: { enqueueQueueTarget } };
+    server.targetCommands = new OperatorTargetCommandService(server.digitalRadioEngine);
     server.logOperatorCommand = vi.fn();
     server.handleQueueMutationRejection = vi.fn();
     server.handleCommandError = vi.fn();
@@ -956,5 +959,40 @@ describe('WSServer spectrum subscriptions', () => {
     bufferedAmount = 0;
     server.broadcastSpectrumFrame(frame);
     expect(send).toHaveBeenCalledWith(WSMessageType.SPECTRUM_FRAME, frame);
+  });
+});
+
+describe('WSServer handshake identity', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('reports the real server build in serverHandshakeComplete', async () => {
+    const { SERVER_BUILD_INFO } = await import('../../generated/buildInfo.js');
+    const { connection, sent } = createTestConnection('conn-handshake');
+    const server = Object.create(WSServer.prototype) as any;
+    server.connections = new Map([['conn-handshake', connection]]);
+    server.clientInstanceConnections = new Map();
+    server.handshakeTimers = new Map();
+    server.getActiveConnections = () => [];
+    server.filterRequestedOperatorIds = (_conn: unknown, ids: string[]) => ids;
+    server.resolveSelectedOperatorId = () => null;
+    server.broadcastClientCount = vi.fn();
+    server.sendFilteredOperatorsList = vi.fn();
+    server.sendProjectedRecentSlotPacks = vi.fn(async () => undefined);
+    server.digitalRadioEngine = { getStatus: () => createStatus() };
+    vi.spyOn(AuthManager, 'getInstance').mockReturnValue({
+      getRemoteAccessConfig: () => ({ maxConnections: 32 }),
+    } as unknown as AuthManager);
+
+    await server.handleClientHandshake('conn-handshake', {
+      enabledOperatorIds: [],
+      selectedOperatorId: null,
+      clientInstanceId: 'client-1',
+    });
+
+    const complete = sent.find(message => message.type === WSMessageType.SERVER_HANDSHAKE_COMPLETE);
+    expect(complete?.data.serverVersion).toBe(SERVER_BUILD_INFO.version);
+    expect(complete?.data.sourceSha).toBe(SERVER_BUILD_INFO.commit);
   });
 });

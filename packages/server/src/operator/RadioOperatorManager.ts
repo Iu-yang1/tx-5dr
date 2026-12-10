@@ -22,6 +22,8 @@ import {
   type FrameMessage,
   type DecodeApContext,
   type SlotInfo,
+  type OperatorTransmitIssue,
+  type OperatorTransmitIssueCode,
   MODES,
   sanitizeCallsignInput,
   sanitizeGridInput,
@@ -276,6 +278,8 @@ export class RadioOperatorManager {
 
   // 当前正在实际PTT发射的操作员ID集合
   private activeTransmissionOperatorIds: Set<string> = new Set();
+  /** Latest slot whose planned transmission did not reach the air, per operator. */
+  private transmitIssues = new Map<string, OperatorTransmitIssue>();
 
   // 每操作员连续相同发射文本计数，用于防止插件/策略卡住后无限重复发射。
   private sameTransmissionGuardStates: Map<string, SameTransmissionGuardState> = new Map();
@@ -299,7 +303,7 @@ export class RadioOperatorManager {
     resumeAt: number | null;
     profileId: string | null;
     mode: string;
-    intents: Map<string, { operator: RadioOperator; epoch: number; configuration: string }>;
+    intents: Map<string, { operator: RadioOperator; configuration: string }>;
   } | null = null;
 
   constructor(options: RadioOperatorManagerOptions) {
@@ -724,6 +728,7 @@ export class RadioOperatorManager {
     this.targetReservations.releaseOperator(operatorId);
     this.clearActiveQsoLifecycles(operatorId);
     this.clearSameTransmissionGuard(operatorId);
+    this.transmitIssues.delete(operatorId);
     this._pluginManager?.removeInstancesForOperator(operatorId);
     logger.info(`Operator removed: ${operatorId}`);
   }
@@ -900,6 +905,7 @@ export class RadioOperatorManager {
         isTransmitting: operator.isTransmitting,
         isInActivePTT: this.activeTransmissionOperatorIds.has(id),
         hasTransmitIntent,
+        transmitIssue: this.transmitIssues.get(id),
         currentTransmissions,
         currentSlot,
         context: {
@@ -1124,7 +1130,6 @@ export class RadioOperatorManager {
    * 启动操作员发射
    */
   startOperator(operatorId: string): void {
-    this.radioRecovery?.intents.delete(operatorId);
     this.startOperatorInternal(operatorId, false);
     this.radioRecovery?.intents.delete(operatorId);
   }
@@ -2193,6 +2198,10 @@ export class RadioOperatorManager {
     for (const transmission of request.transmissions) {
       this.pendingTransmissions.push({
         operatorId,
+        // Physical receipts are delivered only to the lifecycle that produced the
+        // intent. Without an origin the receipt is dropped, so a 73 re-encoded
+        // mid-slot after a late decode was never seen as sent and went out again.
+        strategyOrigin: this._pluginManager?.getStrategyFactOrigin?.(operatorId, normalizeStreamId(transmission.streamId)),
         streamId: transmission.streamId,
         transmission: transmission.transmission,
         audioFrequencyHz: transmission.audioFrequencyHz,
@@ -2348,10 +2357,15 @@ export class RadioOperatorManager {
     this._pluginManager?.notifyTransmissionQueued?.(operatorId, transmission);
   }
 
-  deferPreparedFrameToNextSlot(frameId: string, reason: string): boolean {
+  deferPreparedFrameToNextSlot(
+    frameId: string,
+    reason: string,
+    issueCode: OperatorTransmitIssueCode,
+  ): boolean {
     const intents = this.digitalFrameCoordinator.getIntentRequests(frameId);
     const cancelled = this.digitalFrameCoordinator.deferFrame(frameId, reason);
     if (cancelled?.phase !== 'cancelled' || intents.length === 0) return false;
+    this.reportTransmitIssue(frameId, issueCode, reason);
     this.requeueForNextSlot(intents.flatMap((intent) => {
       if (!intent.text) return [];
       return [{
@@ -2490,7 +2504,7 @@ export class RadioOperatorManager {
         // A system stop during recovery (for example the engine restore
         // cleanup) is not a user decision: keep the operator's intent.
         const epoch = this.intentCoordinator.abortOperator(operatorId, 'all operators stopped');
-        if (preserveRadioRecovery) this.captureRecoveryIntent(operatorId, operator, epoch);
+        if (preserveRadioRecovery) this.captureRecoveryIntent(operatorId, operator);
         this._pluginManager?.suspendQueueExecution?.(operatorId);
         this.releaseTargetReservation(operatorId, epoch);
         this.requestStrategyStop(operatorId, 'all operators stopped');
@@ -2513,9 +2527,6 @@ export class RadioOperatorManager {
       this.radioRecovery.resumeAt = null;
       this.stopAllOperators(true);
       this.discardUncommittedTransmissions(RADIO_RECOVERY_MAINTENANCE_REASON);
-      for (const [id, intent] of this.radioRecovery.intents) {
-        intent.epoch = this.intentCoordinator.getCurrentEpoch(id);
-      }
       return;
     }
     const transmitting = [...this.operators.values()].filter(operator => operator.isTransmitting);
@@ -2525,7 +2536,7 @@ export class RadioOperatorManager {
     this.radioRecovery = {
       resumeAt: null, profileId: config.getActiveProfileId(), mode: this.getCurrentMode().name,
       intents: new Map(transmitting.map(operator => [operator.config.id, {
-        operator, epoch: this.intentCoordinator.getCurrentEpoch(operator.config.id),
+        operator,
         configuration: this.getRecoveryConfiguration(operator),
       }])),
     };
@@ -2548,11 +2559,10 @@ export class RadioOperatorManager {
     return this.radioRecovery?.resumeAt === null ? RADIO_RECOVERY_MAINTENANCE_REASON : null;
   }
 
-  /** Retain operator intent at the epoch committed by the stop transaction. */
-  private captureRecoveryIntent(operatorId: string, operator: RadioOperator, epoch: number): void {
+  /** Keep the explicit automation intent separately from routine per-slot epochs. */
+  private captureRecoveryIntent(operatorId: string, operator: RadioOperator): void {
     this.radioRecovery?.intents.set(operatorId, {
       operator,
-      epoch,
       configuration: this.getRecoveryConfiguration(operator),
     });
   }
@@ -2578,7 +2588,7 @@ export class RadioOperatorManager {
     this.cancelRadioRecovery();
     if (config.getActiveProfileId() !== recovery.profileId || this.getCurrentMode().name !== recovery.mode) return;
     for (const [id, intent] of recovery.intents) {
-      if (this.operators.get(id) !== intent.operator || this.intentCoordinator.getCurrentEpoch(id) !== intent.epoch
+      if (this.operators.get(id) !== intent.operator || intent.operator.isTransmitting
         || this.getRecoveryConfiguration(intent.operator) !== intent.configuration) continue;
       try {
         // Arm at the new boundary; fresh strategy decisions remain with the Host.
@@ -2827,7 +2837,7 @@ export class RadioOperatorManager {
       // Restoring the engine after a radio recovery first completes a forced
       // stop; operators armed meanwhile resume with the saved intents.
       if (operator.isTransmitting) {
-        this.captureRecoveryIntent(operatorId, operator, this.intentCoordinator.getCurrentEpoch(operatorId));
+        this.captureRecoveryIntent(operatorId, operator);
       }
       operator.stop();
       this.clearSameTransmissionGuard(operatorId);
@@ -2878,6 +2888,8 @@ export class RadioOperatorManager {
     const changed = new Set<string>();
 
     for (const id of newSet) {
+      // Being confirmed on air is the recovery signal for an earlier failure.
+      if (this.transmitIssues.delete(id)) changed.add(id);
       if (!this.activeTransmissionOperatorIds.has(id)) changed.add(id);
     }
     for (const id of this.activeTransmissionOperatorIds) {
@@ -2888,6 +2900,43 @@ export class RadioOperatorManager {
 
     for (const id of changed) {
       this.emitOperatorStatusUpdate(id);
+    }
+  }
+
+  /**
+   * Record that a digital frame did not reach the air in its slot.
+   *
+   * Only operators that still want to transmit and are not currently on air
+   * are marked: a deferred replacement while the previous audio keeps playing,
+   * or a stop requested by the operator, is not a failure. The issue is scoped
+   * to the frame's slot and cleared when the operator is next confirmed on air.
+   */
+  reportTransmitIssue(frameId: string, code: OperatorTransmitIssueCode, detail: string): void {
+    const frame = this.digitalFrameCoordinator.getFrame(frameId);
+    const slotStartMs = frame ? Number(frame.slotId.replace(/^slot-/, '')) : Number.NaN;
+    if (!frame || !Number.isFinite(slotStartMs)) return;
+    const operatorIds = new Set([
+      ...frame.participantOperatorIds,
+      ...this.digitalFrameCoordinator.getIntentRequests(frameId).map((intent) => intent.operatorId),
+    ]);
+    const occurredAt = this.clockSource.now();
+    for (const operatorId of operatorIds) {
+      if (!this.operators.get(operatorId)?.isTransmitting) continue;
+      if (this.activeTransmissionOperatorIds.has(operatorId)) continue;
+      this.transmitIssues.set(operatorId, {
+        code,
+        slotStartMs,
+        detail: detail.slice(0, 500),
+        occurredAt,
+      });
+      logger.warn('Planned transmission did not reach the air', {
+        operatorId,
+        frameId,
+        slotStartMs,
+        code,
+        detail,
+      });
+      this.emitOperatorStatusUpdate(operatorId);
     }
   }
 
@@ -2978,6 +3027,7 @@ export class RadioOperatorManager {
       isTransmitting: status.isTransmitting,
       isInActivePTT: status.isInActivePTT,
       hasTransmitIntent: status.hasTransmitIntent,
+      transmitIssue: status.transmitIssue,
       currentSlot: status.currentSlot,
       context: status.context,
       strategyName: status.strategy?.name,

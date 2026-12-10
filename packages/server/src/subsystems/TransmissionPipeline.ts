@@ -302,7 +302,7 @@ export class TransmissionPipeline {
     if (actual.length !== expected.length
       || actual.some((id, index) => id !== expected[index])) {
       const reason = 'retained operator audio is unavailable for active-frame removal';
-      this.deps.operatorManager.deferPreparedFrameToNextSlot(removal.frame.frameId, reason);
+      this.deps.operatorManager.deferPreparedFrameToNextSlot(removal.frame.frameId, reason, 'transmit-failed');
       logger.warn(reason, {
         operatorId,
         frameId: physical.frameId,
@@ -328,7 +328,7 @@ export class TransmissionPipeline {
     }
     if (!remixed) {
       const reason = 'no retained operator waveform remains after participant removal';
-      this.deps.operatorManager.deferPreparedFrameToNextSlot(removal.frame.frameId, reason);
+      this.deps.operatorManager.deferPreparedFrameToNextSlot(removal.frame.frameId, reason, 'transmit-failed');
       logger.info(reason, { operatorId, frameId: physical.frameId });
       return;
     }
@@ -360,6 +360,7 @@ export class TransmissionPipeline {
       revision: request.frameRevision,
     }, 'encode failed');
     if (!failedFrame) return;
+    this.deps.operatorManager.reportTransmitIssue(failedFrame.frameId, 'encode-failed', error.message);
     this.emitFrameTerminal(failedFrame.frameId, failedFrame.participantOperatorIds, {
       physicalConfirmed: false,
       terminalReason: 'encode failed',
@@ -475,7 +476,7 @@ export class TransmissionPipeline {
     )) {
       const reason = 'complete frame no longer fits current slot after encode/mix';
       this.warnDigitalTxBlocked(`Digital TX deferred: ${reason}`);
-      this.deps.operatorManager.deferPreparedFrameToNextSlot(readyFrame.frameId, reason);
+      this.deps.operatorManager.deferPreparedFrameToNextSlot(readyFrame.frameId, reason, 'slot-timing');
       logger.info('Deferring ready digital frame before physical commit', {
         frameId: readyFrame.frameId,
         operatorIds: mixedAudio.operatorIds,
@@ -491,7 +492,7 @@ export class TransmissionPipeline {
         || physicalBefore.source !== 'digital'
         || physicalBefore.frameId !== replacedFrameId)) {
       const reason = `physical transmitter busy (${physicalBefore.phase})`;
-      this.deps.operatorManager.deferPreparedFrameToNextSlot(readyFrame.frameId, reason);
+      this.deps.operatorManager.deferPreparedFrameToNextSlot(readyFrame.frameId, reason, 'transmitter-busy');
       logger.info('Deferring digital frame until the physical transmitter is idle', {
         frameId: readyFrame.frameId,
         physicalLeaseId: physicalBefore.leaseId,
@@ -620,7 +621,7 @@ export class TransmissionPipeline {
         activeLeaseId = null;
         const reason = 'digital waveform fully consumed before audio start';
         this.warnDigitalTxBlocked(`Digital TX deferred: ${reason}`);
-        this.deps.operatorManager.deferPreparedFrameToNextSlot(committed.frameId, reason);
+        this.deps.operatorManager.deferPreparedFrameToNextSlot(committed.frameId, reason, 'slot-timing');
         return;
       }
       const finalTracks = [...(finalAudio.trackIds ?? committed.participantTrackIds)].sort();
@@ -647,7 +648,7 @@ export class TransmissionPipeline {
         );
         activeLeaseId = null;
         const reason = 'complete frame no longer fits after PTT acknowledgement';
-        this.deps.operatorManager.deferPreparedFrameToNextSlot(committed.frameId, reason);
+        this.deps.operatorManager.deferPreparedFrameToNextSlot(committed.frameId, reason, 'slot-timing');
         return;
       }
 
@@ -685,7 +686,7 @@ export class TransmissionPipeline {
       }
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof CompleteFrameBudgetExceededError) {
-        this.deps.operatorManager.deferPreparedFrameToNextSlot(prepared.frameId, message);
+        this.deps.operatorManager.deferPreparedFrameToNextSlot(prepared.frameId, message, 'slot-timing');
         logger.info('Deferring committed frame after pre-PTT work exceeded slot budget', {
           frameId: prepared.frameId,
         });
@@ -693,7 +694,11 @@ export class TransmissionPipeline {
       }
       if (error instanceof PhysicalTxPreparationError) {
         this.warnDigitalTxBlocked(`TX audio output unavailable: ${message}. Check the radio's TX soundcard output device.`);
-        this.deps.operatorManager.deferPreparedFrameToNextSlot(prepared.frameId, message);
+        this.deps.operatorManager.deferPreparedFrameToNextSlot(
+          prepared.frameId,
+          message,
+          'audio-output-unavailable',
+        );
         logger.warn('Deferring committed frame because physical audio output is not ready', {
           frameId: prepared.frameId,
           error: message,
@@ -701,7 +706,7 @@ export class TransmissionPipeline {
         return;
       }
       if (error instanceof PhysicalTxBusyError) {
-        this.deps.operatorManager.deferPreparedFrameToNextSlot(prepared.frameId, message);
+        this.deps.operatorManager.deferPreparedFrameToNextSlot(prepared.frameId, message, 'transmitter-busy');
         logger.info('Deferring committed frame while physical cleanup is fenced', {
           frameId: prepared.frameId,
         });
@@ -744,7 +749,7 @@ export class TransmissionPipeline {
       : null;
     if (!aligned) {
       const reason = 'replacement audio was fully consumed before handover preparation';
-      this.deps.operatorManager.deferPreparedFrameToNextSlot(frameId, reason);
+      this.deps.operatorManager.deferPreparedFrameToNextSlot(frameId, reason, 'slot-timing');
       return;
     }
     const actualTracks = [...(aligned.trackIds ?? participantTrackIds)].sort();
@@ -760,7 +765,7 @@ export class TransmissionPipeline {
       aligned.duration * 1_000,
     )) {
       const reason = 'complete replacement no longer fits before handover preparation';
-      this.deps.operatorManager.deferPreparedFrameToNextSlot(frameId, reason);
+      this.deps.operatorManager.deferPreparedFrameToNextSlot(frameId, reason, 'slot-timing');
       return;
     }
 
@@ -771,6 +776,7 @@ export class TransmissionPipeline {
       this.deps.operatorManager.deferPreparedFrameToNextSlot(
         frameId,
         'physical replacement precondition changed before handover',
+        'transmit-failed',
       );
       return;
     }
@@ -813,7 +819,7 @@ export class TransmissionPipeline {
     });
 
     if (!result.success && result.leaseContinues) {
-      this.deps.operatorManager.deferPreparedFrameToNextSlot(frameId, result.reason);
+      this.deps.operatorManager.deferPreparedFrameToNextSlot(frameId, result.reason, 'transmit-failed');
     }
     this.finishDigitalFramePlayback(frameId, audioForTransmission, result);
   }
@@ -859,6 +865,11 @@ export class TransmissionPipeline {
     if (!result.success
       && !result.leaseContinues
       && result.retryDisposition === 'next-transmit-cycle') {
+      this.deps.operatorManager.reportTransmitIssue(
+        frameId,
+        'audio-output-unavailable',
+        result.error ?? result.reason,
+      );
       const requeuedOperatorIds = this.deps.operatorManager.requeuePhysicalFrameAfterOutputFailure(
         frameId,
         result.reason,
@@ -964,6 +975,7 @@ export class TransmissionPipeline {
   }
 
   private failCommittedFrame(frameId: string, mixedAudio: MixedAudio, reason: string): void {
+    this.deps.operatorManager.reportTransmitIssue(frameId, 'transmit-failed', reason);
     const frame = this.deps.digitalFrameCoordinator.completeFrame(frameId, reason);
     this.emitFrameTerminal(frameId, frame?.participantOperatorIds ?? mixedAudio.operatorIds, {
       physicalConfirmed: false,

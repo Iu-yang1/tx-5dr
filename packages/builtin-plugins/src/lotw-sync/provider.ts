@@ -264,6 +264,8 @@ interface DownloadWindowFetchResult {
   records: QSORecord[];
   failures: SyncFailure[];
   shouldSplit?: boolean;
+  /** The request never got an answer for a reason a smaller range cannot fix. */
+  unreachable?: boolean;
 }
 
 
@@ -331,6 +333,8 @@ const LOTW_DOWNLOAD_WINDOW_DAYS = 7;
 const LOTW_DOWNLOAD_MIN_TIME_WINDOW_MS = 3 * 60 * 60 * 1000;
 const LOTW_DOWNLOAD_REQUEST_TIMEOUT_MS = 45000;
 const LOTW_DOWNLOAD_MAX_RETRIES = 2;
+/** Consecutive failed windows (including split halves) before the download stops. */
+const LOTW_DOWNLOAD_MAX_CONSECUTIVE_FAILURES = 3;
 const LOTW_DOWNLOAD_REQUEST_INTERVAL_MS = process.env.NODE_ENV === 'test' || process.env.VITEST ? 0 : 3000;
 const LOTW_DOWNLOAD_RETRY_BACKOFF_MS = process.env.NODE_ENV === 'test' || process.env.VITEST
   ? [0, 0, 0]
@@ -1041,8 +1045,11 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     const preparation = await this.prepareUpload(config, pendingQsos, callsign);
     const blockingIssues = preparation.issues.filter((i) => i.severity === 'error');
     const nonSkippableBlockingIssue = blockingIssues.find((issue) => !isSkippableUploadIssue(issue));
-    const canSkipBlocked = options?.skipBlockedQsos
-      && preparation.batches.length > 0
+    const automatic = options?.trigger === 'auto';
+    // An automatic upload never lets one blocked QSO hold back the others: it sends
+    // what it can and reports each blocked QSO as a permanent per-record failure.
+    const canSkipBlocked = (options?.skipBlockedQsos || automatic)
+      && (preparation.batches.length > 0 || automatic)
       && !nonSkippableBlockingIssue;
     if (blockingIssues.length > 0 && !canSkipBlocked) {
       return {
@@ -1088,6 +1095,16 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     let updateFailed = 0;
     const acceptedQsoDates = new Map<string, number>();
     const failures: SyncFailure[] = [];
+    const automaticBlocked = automatic && canSkipBlocked ? preparation.blockedCount : 0;
+    if (automaticBlocked > 0) {
+      failures.push(...blockingIssues.map((issue) => this.createFailure(issue.code, issue.message, {
+        operation: 'preflight',
+        qsoId: issue.qsoId,
+        qsoCallsign: issue.qsoCallsign,
+        detail: issue.detail,
+        retryable: false,
+      })));
+    }
     const uploadBatches = this.splitPreparedBatches(preparation.batches);
     this.emitUploadProgress(options, {
       stage: 'prepared',
@@ -1242,7 +1259,7 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     }
 
     const uploaded = Math.max(0, acceptedQsoDates.size - updateFailed);
-    const failed = rejected + updateFailed;
+    const failed = rejected + updateFailed + automaticBlocked;
 
     this.ctx.log.info('LoTW upload finished', {
       callsign,
@@ -1265,7 +1282,7 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     return {
       submitted,
       uploaded,
-      skipped: preparation.blockedCount,
+      skipped: preparation.blockedCount - automaticBlocked,
       failed,
       failures: failures.length > 0 ? failures : undefined,
     };
@@ -1389,6 +1406,7 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
     };
 
     let lastRetryableFailure: SyncFailure | null = null;
+    let unreachable = false;
     for (let attempt = 1; attempt <= LOTW_DOWNLOAD_MAX_RETRIES + 1; attempt++) {
       try {
         makeProgress('window_downloading', { attempt });
@@ -1451,7 +1469,10 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
           }
         }
       } catch (error) {
-        const failureCode = this.isTimeoutError(error) ? 'lotw_download_timeout' : 'lotw_download_window_failed';
+        // A timeout may come from a range too large to answer in time; any other
+        // request error (DNS, refused or reset connection) repeats for every range.
+        unreachable = !this.isTimeoutError(error);
+        const failureCode = unreachable ? 'lotw_download_window_failed' : 'lotw_download_timeout';
         const failure = this.errorFailure(error, 'download', failureCode, config);
         lastRetryableFailure = {
           ...failure,
@@ -1464,6 +1485,7 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
       if (!lastRetryableFailure?.retryable || attempt > LOTW_DOWNLOAD_MAX_RETRIES) {
         break;
       }
+      unreachable = false;
 
       const waitMs = LOTW_DOWNLOAD_RETRY_BACKOFF_MS[Math.min(attempt - 1, LOTW_DOWNLOAD_RETRY_BACKOFF_MS.length - 1)] ?? 0;
       makeProgress('window_retrying', {
@@ -1482,9 +1504,10 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
       secrets: [config.username, config.password],
     });
     const shouldSplit = failure.retryable === true
+      && !unreachable
       && failure.code !== 'lotw_rate_limited'
       && canSplitDownloadWindow(window);
-    return { records: [], failures: [failure], shouldSplit };
+    return { records: [], failures: [failure], shouldSplit, unreachable };
   }
 
   private findLotwLocalMatch(
@@ -1640,6 +1663,8 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
       };
       const failures: SyncFailure[] = [];
       let stopAfterLocalFailure = false;
+      let consecutiveFailures = 0;
+      let stopFailure: SyncFailure | null = null;
 
       this.emitDownloadProgress(options, {
         stage: 'preparing',
@@ -1720,7 +1745,21 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
 
         if (stopAfterLocalFailure) break;
 
-        if (result.failures.length > 0 && result.shouldSplit && canSplitDownloadWindow(window)) {
+        consecutiveFailures = result.failures.length > 0 ? consecutiveFailures + 1 : 0;
+        // Retrying every remaining range while LoTW cannot be reached holds the
+        // operation gate (settings, certificates, uploads) for hours. Stop instead;
+        // the last download time does not advance, so the next run covers the range.
+        if (result.unreachable) {
+          stopFailure = this.createFailure('lotw_download_stopped', 'LoTW could not be reached; the download stopped. Try again later.', {
+            source: 'network', operation: 'download', retryable: true, detail: `range=${range}`,
+          });
+        } else if (consecutiveFailures >= LOTW_DOWNLOAD_MAX_CONSECUTIVE_FAILURES) {
+          stopFailure = this.createFailure('lotw_download_stopped', 'LoTW download stopped after repeated failures; the remaining range was not downloaded. Try again later.', {
+            source: 'remote', operation: 'download', retryable: true, detail: `range=${range}; consecutiveFailures=${consecutiveFailures}`,
+          });
+        }
+
+        if (!stopFailure && result.failures.length > 0 && result.shouldSplit && canSplitDownloadWindow(window)) {
           const splitWindows = splitDownloadWindow(window);
           totalWindows += splitWindows.length - 1;
           pendingWindows.unshift(...splitWindows);
@@ -1767,6 +1806,17 @@ export class LoTWSyncProvider implements LogbookSyncProvider {
             failed: counters.failed,
             failureCount: counters.failureCount,
           });
+        }
+        if (stopFailure) {
+          failures.push(stopFailure);
+          counters.failureCount = failures.length;
+          this.ctx.log.warn('LoTW download stopped', {
+            callsign,
+            range,
+            reason: result.failures[0]?.code,
+            skippedWindows: pendingWindows.length,
+          });
+          break;
         }
       }
 

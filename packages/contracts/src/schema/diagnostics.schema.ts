@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const DiagnosticLogSourceIdSchema = z.enum(['server', 'electron-main', 'client-tools']);
+export const DiagnosticLogSourceIdSchema = z.enum(['server', 'app', 'electron-main', 'client-tools']);
 export type DiagnosticLogSourceId = z.infer<typeof DiagnosticLogSourceIdSchema>;
 
 export const DiagnosticLogSourceSchema = z.object({
@@ -53,3 +53,14 @@ export const DiagnosticUploadReceiptSchema = z.object({
   retainedUntil: z.string().datetime(),
 });
 export type DiagnosticUploadReceipt = z.infer<typeof DiagnosticUploadReceiptSchema>;
+
+/** A past upload remembered on this station so its receipt ID can be found again. */
+export const DiagnosticUploadHistoryEntrySchema = DiagnosticUploadReceiptSchema.extend({
+  feedback: z.string().max(2000).optional(),
+});
+export type DiagnosticUploadHistoryEntry = z.infer<typeof DiagnosticUploadHistoryEntrySchema>;
+
+export const DiagnosticUploadHistoryResponseSchema = z.object({
+  uploads: z.array(DiagnosticUploadHistoryEntrySchema),
+});
+export type DiagnosticUploadHistoryResponse = z.infer<typeof DiagnosticUploadHistoryResponseSchema>;

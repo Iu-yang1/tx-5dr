@@ -78,3 +78,25 @@ export function registerPluginLocales(
     i18n.addResourceBundle(lang, ns, translations, true, true);
   }
 }
+
+/** Plugin action feedback is data, not i18next configuration. */
+export function formatPluginActionFeedback(result: unknown, pluginName: string): { ok: boolean; message: string } {
+  const record = result && typeof result === 'object' && !Array.isArray(result)
+    ? result as Record<string, unknown> : undefined;
+  const ok = record?.ok === true;
+  const fallback = i18n.t(ok ? 'settings:plugins.actionSucceeded' : 'settings:plugins.actionFailed', {
+    defaultValue: ok ? 'Action completed' : 'Action failed or returned no result',
+  });
+  if (typeof record?.messageKey !== 'string' || !record.messageKey || record.messageKey.includes(':')) {
+    return { ok, message: fallback };
+  }
+  const values = Object.create(null) as Record<string, string | number>;
+  if (record.params && typeof record.params === 'object' && !Array.isArray(record.params)) {
+    for (const [key, value] of Object.entries(record.params)) {
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !['__proto__', 'constructor', 'prototype'].includes(key)
+        && (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)))) values[key] = value;
+    }
+  }
+  const message = i18n.t(record.messageKey, { ns: `plugin:${pluginName}`, nsSeparator: false, replace: values, defaultValue: fallback });
+  return { ok, message: typeof message === 'string' ? message : fallback };
+}

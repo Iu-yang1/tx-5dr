@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { isAbsolute } from 'node:path';
 import type { DigitalCodecMode } from '@tx5dr/contracts';
 
 /**
@@ -7,9 +8,19 @@ import type { DigitalCodecMode } from '@tx5dr/contracts';
  * wsjtx-lib or declare any mode available to the physical radio runtime.
  * Call it inside a codec worker, never synchronously on an audio/UI thread.
  */
-export const MFSK_NATIVE_MODULE_PATH = fileURLToPath(
-  new URL('../../../mfsk-native/mfsk-native.node', import.meta.url)
+export function resolveMfskNativeModulePath(moduleUrl: string, packagedPath?: string): string {
+  if (packagedPath) {
+    if (!isAbsolute(packagedPath)) throw new Error('TX5DR_MFSK_NATIVE_PATH must be absolute');
+    return packagedPath;
+  }
+  return fileURLToPath(new URL('../../../mfsk-native/mfsk-native.node', moduleUrl));
+}
+
+export const MFSK_NATIVE_MODULE_PATH = resolveMfskNativeModulePath(
+  import.meta.url, process.env.TX5DR_MFSK_NATIVE_PATH,
 );
+
+export const MFSK_EXPECTED_CODEC_VERSION = 'mfsk-core/0.17.0; tx5dr-fork/8ce588da3c77; tx5dr-napi/0.1.0';
 
 export interface MfskNativeRow {
   text: string;
@@ -98,7 +109,7 @@ export function validateNativeModule(module: unknown): MfskNativeLoadResult {
       return { ready: false, reason: 'missing required protocol families in native build' };
     }
     const version = native.codecVersion();
-    if (!version.startsWith('mfsk-core/0.16.1;')) {
+    if (version !== MFSK_EXPECTED_CODEC_VERSION) {
       return { ready: false, reason: `unexpected native codec version ${version}` };
     }
     return { ready: true, module: native, version, nativeModes: [...nativeModes] };

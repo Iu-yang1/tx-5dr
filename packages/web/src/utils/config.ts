@@ -24,11 +24,22 @@ declare global {
 }
 
 /**
- * 检测是否在Electron环境中
+ * 检测是否在桌面应用外壳（Tauri/Electron）环境中
  */
+export function isDesktopShell(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return Boolean(
+    window.electronAPI?.bridge
+    || window.electronAPI?.startupLogs
+    || window.navigator.userAgent.includes('Electron'),
+  );
+}
+
+/** @deprecated Prefer isDesktopShell(); retained for compatibility. */
 export function isElectron(): boolean {
-  const result = typeof window !== 'undefined' && window.navigator.userAgent.includes('Electron');
-  return result;
+  return isDesktopShell();
 }
 
 export function isMacOS(): boolean {
@@ -88,6 +99,16 @@ export function getLogbookWebSocketUrl(params: { operatorId?: string; logBookId?
   const result = `${protocol}//${host}/api/ws/logbook${qs.toString() ? `?${qs.toString()}` : ''}`;
   logger.debug('Logbook WebSocket URL:', result);
   return result;
+}
+
+/**
+ * The live map's WebSocket URL. Browsers cannot set headers on a WebSocket,
+ * so the JWT goes in the query; the URL is therefore never logged.
+ */
+export function getLiveWebSocketUrl(token?: string): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const query = token ? `?${new URLSearchParams({ token }).toString()}` : '';
+  return `${protocol}//${window.location.host}/api/ws/live${query}`;
 }
 
 /**

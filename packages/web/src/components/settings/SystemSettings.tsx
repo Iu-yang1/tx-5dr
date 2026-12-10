@@ -18,6 +18,7 @@ import { api, ApiError } from '@tx5dr/core';
 import type {
   DecodeWindowSettings,
   PSKReporterConfig,
+  PSKReporterReceptionConfig,
   PSKReporterStatus,
   RealtimeSettingsResponseData,
   RealtimeTransportPolicy,
@@ -38,6 +39,8 @@ import { useWSEvent } from '../../hooks/useWSEvent';
 import { RemoteAccessSettingsCard } from './RemoteAccessSettingsCard';
 import { PublicTunnelSettingsCard } from './PublicTunnelSettingsCard';
 import { DigitalDecodePreferencesPanel } from './DigitalDecodePreferencesPanel';
+import { hasDesktopCapability } from '../../utils/desktopBridge';
+import { openStationManager } from '../../utils/desktopStations';
 import { applyRemoteAccessPreset, normalizeRemoteAccessOrigins, validateRemoteAccessDraft } from './remoteAccessDraft';
 import { SettingsBlock, SettingsPage, SettingsRow, SettingsSection } from './SettingsLayout';
 
@@ -263,6 +266,8 @@ function getCpuProfileRuntimeLabel(
   t: TFunction,
 ): string {
   switch (distribution) {
+    case 'app':
+      return t('system.cpuProfile.runtime.app', 'Desktop app');
     case 'electron':
       return t('system.cpuProfile.runtime.electron', 'Electron');
     case 'docker':
@@ -289,6 +294,7 @@ function getCpuProfileRecommendedAction(
     : 'system.cpuProfile.recommended.start';
 
   switch (distribution) {
+    case 'app':
     case 'electron':
       return t(`${keyBase}.electron`, fallback || 'Restart app');
     case 'docker':
@@ -313,9 +319,12 @@ function getCpuLoadInfo(count: number, t: (key: string) => string): { label: str
 }
 
 function getRealtimeTransportLabel(
-  transport: 'rtc-data-audio' | 'ws-compat' | null | undefined,
+  transport: 'rtc-data-audio' | 'ws-compat' | 'android-native' | null | undefined,
   t: (key: string) => string,
 ): string {
+  if (transport === 'android-native') {
+    return t('radio:monitor.androidNativeAudioShort');
+  }
   if (transport === 'rtc-data-audio') {
     return t('system.realtimePathRtcDataAudio');
   }
@@ -366,6 +375,8 @@ export const SystemSettings = forwardRef<
   // PSKReporter 状态
   const [pskrConfig, setPskrConfig] = useState<PSKReporterConfig | null>(null);
   const [originalPskrConfig, setOriginalPskrConfig] = useState<PSKReporterConfig | null>(null);
+  const [pskrReception, setPskrReception] = useState<PSKReporterReceptionConfig | null>(null);
+  const [originalPskrReception, setOriginalPskrReception] = useState<PSKReporterReceptionConfig | null>(null);
   const [pskrStatus, setPskrStatus] = useState<PSKReporterStatus | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [_pskrStatusLoading, setPskrStatusLoading] = useState(false);
@@ -498,6 +509,15 @@ export const SystemSettings = forwardRef<
       }
     } catch (err) {
       logger.error('Failed to load PSKReporter config:', err);
+    }
+    try {
+      const reception = await api.getPSKReporterReceptionConfig();
+      if (reception.success && reception.data) {
+        setPskrReception(reception.data);
+        setOriginalPskrReception(reception.data);
+      }
+    } catch (err) {
+      logger.error('Failed to load PSKReporter reception config:', err);
     }
   };
 
@@ -936,6 +956,10 @@ export const SystemSettings = forwardRef<
     );
   };
 
+  const hasPskrReceptionChanges = () => (
+    !!pskrReception && !!originalPskrReception && pskrReception.enabled !== originalPskrReception.enabled
+  );
+
   // 检查解码窗口设置是否有变化
   const hasDecodeWindowChanges = () => {
     return (
@@ -990,6 +1014,7 @@ export const SystemSettings = forwardRef<
       spectrumWhileTransmitting !== originalSpectrumValue ||
       maxSameTransmissionCount !== originalMaxSameTransmissionCount ||
       hasPskrChanges() ||
+      hasPskrReceptionChanges() ||
       hasDecodeWindowChanges() ||
       hasNtpServerChanges() ||
       !remoteAccessSettingsEqual(remoteAccessSettings, originalRemoteAccessSettings) ||
@@ -1088,7 +1113,7 @@ export const SystemSettings = forwardRef<
           });
           backendUpdated = true;
 
-          const isElectronManaged = remoteAccessNetwork?.runtimeManagement === 'electron'
+          const isElectronManaged = ['app', 'electron'].includes(String(remoteAccessNetwork?.runtimeManagement))
             && Boolean(window.electronAPI?.remoteAccess);
           if (isElectronManaged && remoteAccessToSave.preset !== originalRemoteAccessSettings.preset) {
             await window.electronAPI!.remoteAccess!.applyPreset(remoteAccessToSave.preset);
@@ -1153,6 +1178,16 @@ export const SystemSettings = forwardRef<
           loadPSKReporterStatus();
         } else {
           throw new Error(pskrResult.message || t('system.pskrSaveFailed'));
+        }
+      }
+
+      if (pskrReception && hasPskrReceptionChanges()) {
+        const receptionResult = await api.updatePSKReporterReceptionConfig({ enabled: pskrReception.enabled });
+        if (receptionResult.success && receptionResult.data) {
+          setPskrReception(receptionResult.data);
+          setOriginalPskrReception(receptionResult.data);
+        } else {
+          throw new Error(t('system.pskrSaveFailed'));
         }
       }
 
@@ -1272,7 +1307,7 @@ export const SystemSettings = forwardRef<
   useEffect(() => {
     const hasChanges = hasUnsavedChanges();
     onUnsavedChanges?.(hasChanges);
-  }, [decodeWhileTransmitting, spectrumWhileTransmitting, maxSameTransmissionCount, originalDecodeValue, originalSpectrumValue, originalMaxSameTransmissionCount, pskrConfig, originalPskrConfig, decodeWindowState, originalDecodeWindowState, ntpServers, originalNtpServers, remoteAccessSettings, originalRemoteAccessSettings, logLevel, originalLogLevel, realtimeTransportPolicy, originalRealtimeTransportPolicy, rtcDataAudioPublicHost, originalRtcDataAudioPublicHost, rtcDataAudioPublicUdpPort, originalRtcDataAudioPublicUdpPort, closeBehavior, originalCloseBehavior, desktopHttpsEnabled, originalDesktopHttpsEnabled, desktopHttpsMode, originalDesktopHttpsMode, desktopHttpsPort, originalDesktopHttpsPort, desktopHttpsRedirectExternalHttp, originalDesktopHttpsRedirectExternalHttp, onUnsavedChanges]);
+  }, [decodeWhileTransmitting, spectrumWhileTransmitting, maxSameTransmissionCount, originalDecodeValue, originalSpectrumValue, originalMaxSameTransmissionCount, pskrConfig, originalPskrConfig, pskrReception, originalPskrReception, decodeWindowState, originalDecodeWindowState, ntpServers, originalNtpServers, remoteAccessSettings, originalRemoteAccessSettings, logLevel, originalLogLevel, realtimeTransportPolicy, originalRealtimeTransportPolicy, rtcDataAudioPublicHost, originalRtcDataAudioPublicHost, rtcDataAudioPublicUdpPort, originalRtcDataAudioPublicUdpPort, closeBehavior, originalCloseBehavior, desktopHttpsEnabled, originalDesktopHttpsEnabled, desktopHttpsMode, originalDesktopHttpsMode, desktopHttpsPort, originalDesktopHttpsPort, desktopHttpsRedirectExternalHttp, originalDesktopHttpsRedirectExternalHttp, onUnsavedChanges]);
 
   const runtimeHints = realtimeRuntime?.connectivityHints ?? null;
   const rtcDataAudioRuntime = realtimeRuntime?.rtcDataAudio ?? null;
@@ -1293,7 +1328,7 @@ export const SystemSettings = forwardRef<
           : cpuProfileStatus.recommendedStartAction,
       )
     : null;
-  const isCpuProfileElectronFlow = cpuProfileStatus?.distribution === 'electron' && Boolean(window.electronAPI?.app?.restart);
+  const isCpuProfileElectronFlow = ['app', 'electron'].includes(String(cpuProfileStatus?.distribution)) && Boolean(window.electronAPI?.app?.restart);
 
   // PSKReporter 配置更新辅助函数
   const updatePskrConfig = (updates: Partial<PSKReporterConfig>) => {
@@ -2763,6 +2798,25 @@ export const SystemSettings = forwardRef<
               </div>
             </SettingsBlock>
           )}
+
+          <SettingsRow
+            label={t('system.pskrReceptionTitle')}
+            description={(
+              <>
+                {t('system.pskrReceptionDesc')}
+                <span className="mt-1 block">{t('system.pskrReceptionCredit')}</span>
+              </>
+            )}
+            control={(
+              <Switch
+                isSelected={pskrReception?.enabled ?? false}
+                onValueChange={(enabled) => setPskrReception((current) => (current ? { ...current, enabled } : current))}
+                isDisabled={isSaving || !pskrReception}
+                size="sm"
+                color={pskrReception?.enabled ? 'success' : 'default'}
+              />
+            )}
+          />
         </SettingsSection>
       </div>
 
@@ -2789,6 +2843,19 @@ export const SystemSettings = forwardRef<
                 <SelectItem key="quit">{t('system.closeBehaviorQuit')}</SelectItem>
               </Select>
             </SettingsRow>
+            {hasDesktopCapability('stations') && (
+              <SettingsRow
+                label={t('system.desktopStations')}
+                description={t('system.desktopStationsDesc')}
+              >
+                <Button
+                  variant="bordered"
+                  onPress={() => { void openStationManager(); }}
+                >
+                  {t('system.desktopStationsOpen')}
+                </Button>
+              </SettingsRow>
+            )}
           </SettingsSection>
         </div>
       )}

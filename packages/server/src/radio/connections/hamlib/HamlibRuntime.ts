@@ -24,6 +24,7 @@ import { HamlibMeterReader } from '../meter/HamlibMeterReader.js';
 import { resolveMeterProfile, defaultHamlibProfile } from '../meter/profiles/index.js';
 import { RadioError, RadioErrorCode, RadioErrorSeverity } from '../../../utils/errors/RadioError.js';
 import { createLogger } from '../../../utils/logger.js';
+import { SustainedConditionLog } from '../../../utils/sustained-log.js';
 import { isProcessShuttingDown } from '../../../utils/process-shutdown.js';
 import { isRecoverableOptionalRadioError } from '../../optionalRadioError.js';
 import { buildBackendConfig } from '../../hamlibConfigUtils.js';
@@ -505,14 +506,17 @@ export class HamlibRuntime
       ...(this.nativeMonitor.failure ? { fault: serializeHamlibError(this.nativeMonitor.failure) } : {}),
     };
   }
+  // The queue re-reports congestion every 10s while it lasts; aggregate it into
+  // one record per episode plus periodic summaries.
+  private readonly congestionLogs = {
+    serial: new SustainedConditionLog(logger, 'Serial CAT request queue congested', { idleResetMs: 30_000 }),
+    network: new SustainedConditionLog(logger, 'Radio CAT request queue congested', { idleResetMs: 30_000 }),
+  };
   private readonly ioQueue = new RadioIoQueue({
     label: 'Hamlib CAT',
     onCongestionWarning: (snapshot) => {
       const logContext = this.flattenRadioIoSnapshotContext(snapshot);
-      logger.warn(
-        logContext.connectionType === 'serial' ? 'Serial CAT request queue congested' : 'Radio CAT request queue congested',
-        logContext,
-      );
+      this.congestionLogs[logContext.connectionType === 'serial' ? 'serial' : 'network'].report(logContext);
     },
   });
   private ioSessionId = 0;
@@ -1349,6 +1353,7 @@ export class HamlibRuntime
           readback = await this.rig!.getVfoInfo(targetVfo);
           this.lastSuccessfulOperation = Date.now();
         } catch (error) {
+          if (this.nativeMonitor.failure) throw error;
           logger.warn('Operating-state target VFO readback failed', {
             targetVfo,
             error: this.getErrorMessage(error),
@@ -3813,6 +3818,7 @@ export class HamlibRuntime
         rigModel: this.meterRigMetadata?.rigModel ?? null,
       });
     } catch (error) {
+      if (this.nativeMonitor.failure) throw error;
       // Capability tables occasionally overstate old backend support. Falling
       // back preserves the exact pre-correlation write path for those radios.
       logger.warn('Yaesu dual-VFO correlation skipped because current VFO could not be read', {
@@ -3970,9 +3976,11 @@ export class HamlibRuntime
       this.lastSuccessfulOperation = Date.now();
       logger.debug(`PTT set: ${enabled ? 'TX' : 'RX'}`);
     } catch (error) {
+      // Preserve the native cause in the serialized error message.
+      const nativeError = error instanceof Error ? error : new Error(String(error));
       throw RadioError.pttActivationFailed(
-        `PTT ${enabled ? 'activation' : 'deactivation'} failed`,
-        error instanceof Error ? error : new Error(String(error))
+        `PTT ${enabled ? 'activation' : 'deactivation'} failed: ${nativeError.message}`,
+        nativeError
       );
     }
   }

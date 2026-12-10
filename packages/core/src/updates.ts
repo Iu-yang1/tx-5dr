@@ -40,14 +40,23 @@ export class EmptyReleaseChannelError extends Error {
   constructor() { super('update_channel_empty'); }
 }
 
-export async function fetchChannelManifest(product: ReleaseManifest['product'], channel: SystemUpdateChannel, baseUrl = 'https://dl.tx5dr.com', version?: string): Promise<{ manifest: ReleaseManifest; source: 'oss' | 'github' }> {
+export interface UpdateManifestOrigin {
+  githubRepository?: string;
+  githubManifestName?: string;
+}
+
+export async function fetchChannelManifest(product: ReleaseManifest['product'], channel: SystemUpdateChannel, baseUrl: string | null = 'https://dl.tx5dr.com', version?: string, origin: UpdateManifestOrigin = {}): Promise<{ manifest: ReleaseManifest; source: 'oss' | 'github' }> {
   if (version) compareUpdateVersions(version, version);
-  const requests: Array<{ url: string; source: 'oss' | 'github'; directory?: boolean }> = [
-    { url: `${baseUrl.replace(/\/+$/, '')}/tx-5dr/${product}/${version ? `builds/${encodeURIComponent(version)}` : channel}/latest.json`, source: 'oss' },
-    version ? { url: `https://github.com/boybook/tx-5dr/releases/download/${encodeURIComponent(channel === 'release' ? `v${version}` : `build-${version}`)}/${product}-manifest.json`, source: 'github' } : channel === 'nightly'
-      ? { url: `https://github.com/boybook/tx-5dr/releases/download/nightly-${product}/${product === 'app' || product === 'server' || product === 'android-runtime' ? 'latest.json' : 'docker-manifest.json'}`, source: 'github' }
-      : { url: `https://github.com/boybook/tx-5dr/releases/latest/download/${product}-manifest.json`, source: 'github' },
-  ];
+  const github = 'https://github.com/' + (origin.githubRepository ?? 'boybook/tx-5dr') + '/releases';
+  const manifestName = origin.githubManifestName ?? (channel === 'nightly' && !version
+    ? (product === 'app' || product === 'server' || product === 'android-runtime' ? 'latest.json' : 'docker-manifest.json')
+    : product + '-manifest.json');
+  const tag = version ? (channel === 'release' ? 'v' + version : 'build-' + version) : 'nightly-' + product;
+  const requests: Array<{ url: string; source: 'oss' | 'github' }> = [];
+  if (baseUrl) requests.push({ url: `${baseUrl.replace(/\/+$/, '')}/tx-5dr/${product}/${version ? `builds/${encodeURIComponent(version)}` : channel}/latest.json`, source: 'oss' });
+  requests.push({ url: version || channel === 'nightly'
+    ? `${github}/download/${encodeURIComponent(tag)}/${manifestName}`
+    : `${github}/latest/download/${manifestName}`, source: 'github' });
   let missing = 0; let lastError: unknown;
   for (const request of requests) {
     try {

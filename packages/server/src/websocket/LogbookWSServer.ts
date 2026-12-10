@@ -3,8 +3,16 @@
 
 import { WSMessageHandler } from '@tx5dr/core';
 import { UserRole, WSMessageType } from '@tx5dr/contracts';
-import type { OperatorStatus } from '@tx5dr/contracts';
 import type { DigitalRadioEngine } from '../DigitalRadioEngine.js';
+import { createLogger } from '../utils/logger.js';
+
+const logger = createLogger('LogbookWSServer');
+
+/** Whether a connection's token is still valid (not revoked, not expired). */
+export type LogbookTokenCheck = (tokenId: string) => boolean;
+
+/** Close code of a page whose token was revoked or expired, as at connect time. */
+const TOKEN_REVOKED_CLOSE_CODE = 4001;
 
 interface LogbookConnection {
   id: string;
@@ -13,6 +21,8 @@ interface LogbookConnection {
   operatorId?: string;
   logBookId?: string;
   authorizedOperatorIds?: Set<string>;
+  /** Token the page connected with; undefined when authentication is off. */
+  tokenId?: string;
 }
 
 interface LogBookIdResolver {
@@ -27,6 +37,7 @@ export interface LogbookConnectionParams {
   operatorId?: string;
   logBookId?: string;
   authorizedOperatorIds?: string[];
+  tokenId?: string;
 }
 
 export type LogbookConnectionRejectionReason =
@@ -90,17 +101,43 @@ export function authorizeLogbookConnectionParams(
   };
 }
 
+/** How often open logbook pages have their token re-checked. */
+const TOKEN_CHECK_INTERVAL_MS = 15_000;
+
 /**
  * 日志本专用 WebSocket 服务器
  * - 仅发送轻量的日志本变更通知
  * - 连接可按 operatorId/logBookId 过滤
+ *
+ * What is on air now (decodes, reception feedback, calling) is the live
+ * map's, on its own socket (LiveWSServer).
  */
 export class LogbookWSServer {
   private connections = new Map<string, LogbookConnection>();
   private idCounter = 0;
+  private tokenCheckTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private engine: DigitalRadioEngine) {
+  constructor(
+    private engine: DigitalRadioEngine,
+    private isTokenStillValid?: LogbookTokenCheck,
+  ) {
     this.setupEngineListeners();
+    if (this.isTokenStillValid) {
+      this.tokenCheckTimer = setInterval(() => this.closeRevokedConnections(), TOKEN_CHECK_INTERVAL_MS);
+      this.tokenCheckTimer.unref?.();
+    }
+  }
+
+  /** Closes pages whose token was revoked or expired since they connected. */
+  closeRevokedConnections(): void {
+    const check = this.isTokenStillValid;
+    if (!check) return;
+    for (const conn of Array.from(this.connections.values())) {
+      if (!conn.tokenId || check(conn.tokenId)) continue;
+      logger.info('Closing a logbook page whose token is no longer valid', { connectionId: conn.id });
+      this.removeConnection(conn.id);
+      try { conn.ws.close(TOKEN_REVOKED_CLOSE_CODE, 'Token expired'); } catch { /* already closed */ }
+    }
   }
 
   private setupEngineListeners() {
@@ -126,31 +163,21 @@ export class LogbookWSServer {
         this.broadcastChangeNotice({ logBookId: data.logBookId, operatorId });
       }
     });
-    // 推送操作员状态更新（用于通联日志页面的实时虚线渲染）
-    this.engine.on('operatorStatusUpdate' as any, (status: OperatorStatus) => {
-      this.broadcastOperatorStatusUpdate(status);
-    });
-    this.engine.on('operatorsList' as any, (data: { operators: OperatorStatus[] }) => {
-      this.broadcastOperatorsList(data.operators);
-    });
   }
 
   addConnection(ws: any, params?: LogbookConnectionParams) {
     const id = `log_${++this.idCounter}`;
     const handler = new WSMessageHandler();
 
-    // 透传消息（目前无需接收客户端消息，仅保持接口一致）
-    ws.on('message', (raw: any) => {
-      try { handler.handleRawMessage(typeof raw === 'string' ? raw : raw?.toString?.()); } catch {}
-    });
+    // Pages send only heartbeats; nothing is read from them.
     ws.on('close', () => {
-      this.connections.delete(id);
+      this.removeConnection(id);
     });
     ws.on('error', () => {
-      this.connections.delete(id);
+      this.removeConnection(id);
     });
 
-    const conn: LogbookConnection = {
+    this.connections.set(id, {
       id,
       ws,
       handler,
@@ -159,9 +186,13 @@ export class LogbookWSServer {
       authorizedOperatorIds: params?.authorizedOperatorIds
         ? new Set(params.authorizedOperatorIds)
         : undefined,
-    };
-    this.connections.set(id, conn);
+      tokenId: params?.tokenId,
+    });
     return id;
+  }
+
+  private removeConnection(id: string) {
+    this.connections.delete(id);
   }
 
   private send(conn: LogbookConnection, type: string, data?: any) {
@@ -170,7 +201,7 @@ export class LogbookWSServer {
       conn.ws.send(msg);
     } catch (e) {
       // 出错则移除连接
-      this.connections.delete(conn.id);
+      this.removeConnection(conn.id);
     }
   }
 
@@ -198,34 +229,11 @@ export class LogbookWSServer {
     }
   }
 
-  broadcastOperatorStatusUpdate(status: OperatorStatus) {
-    for (const conn of this.connections.values()) {
-      if (conn.authorizedOperatorIds && !conn.authorizedOperatorIds.has(status.id)) {
-        continue;
-      }
-      if (conn.operatorId && conn.operatorId !== status.id) {
-        continue;
-      }
-      this.send(conn, WSMessageType.OPERATOR_STATUS_UPDATE, status);
-    }
-  }
-
-  broadcastOperatorsList(operators: OperatorStatus[]) {
-    for (const conn of this.connections.values()) {
-      const authorizedOperatorIds = conn.authorizedOperatorIds;
-      const authorizedOperators = authorizedOperatorIds
-        ? operators.filter(op => authorizedOperatorIds.has(op.id))
-        : operators;
-      if (conn.operatorId) {
-        const filtered = authorizedOperators.filter((op) => op.id === conn.operatorId);
-        this.send(conn, WSMessageType.OPERATORS_LIST, { operators: filtered });
-      } else {
-        this.send(conn, WSMessageType.OPERATORS_LIST, { operators: authorizedOperators });
-      }
-    }
-  }
-
   cleanup() {
+    if (this.tokenCheckTimer) {
+      clearInterval(this.tokenCheckTimer);
+      this.tokenCheckTimer = null;
+    }
     for (const c of this.connections.values()) {
       try { c.ws.close(); } catch {}
     }

@@ -12,8 +12,8 @@ import zhAuth from './locales/zh/auth.json';
 import zhErrors from './locales/zh/errors.json';
 import zhVoice from './locales/zh/voice.json';
 import zhAbout from './locales/zh/about.json';
-import zhGridRegions from './locales/zh/grid-regions.json';
 import zhImage from './locales/zh/image.json';
+import zhStations from './locales/zh/stations.json';
 
 // 日语语言包
 import jaCommon from './locales/ja/common.json';
@@ -25,8 +25,8 @@ import jaAuth from './locales/ja/auth.json';
 import jaErrors from './locales/ja/errors.json';
 import jaVoice from './locales/ja/voice.json';
 import jaAbout from './locales/ja/about.json';
-import jaGridRegions from './locales/ja/grid-regions.json';
 import jaImage from './locales/ja/image.json';
+import jaStations from './locales/ja/stations.json';
 
 // 英文语言包
 import enCommon from './locales/en/common.json';
@@ -38,8 +38,8 @@ import enAuth from './locales/en/auth.json';
 import enErrors from './locales/en/errors.json';
 import enVoice from './locales/en/voice.json';
 import enAbout from './locales/en/about.json';
-import enGridRegions from './locales/en/grid-regions.json';
 import enImage from './locales/en/image.json';
+import enStations from './locales/en/stations.json';
 
 i18n
   .use(initReactI18next)
@@ -48,7 +48,7 @@ i18n
     fallbackLng: 'zh',
     supportedLngs: [...SUPPORTED_LANGUAGES],
     defaultNS: 'common',
-    ns: ['common', 'toast', 'radio', 'settings', 'logbook', 'auth', 'errors', 'voice', 'image', 'about', 'gridRegions'],
+    ns: ['common', 'toast', 'radio', 'settings', 'logbook', 'auth', 'errors', 'voice', 'image', 'about', 'stations'],
     resources: {
       zh: {
         common: zhCommon,
@@ -60,8 +60,8 @@ i18n
         errors: zhErrors,
         voice: zhVoice,
         about: zhAbout,
-        gridRegions: zhGridRegions,
         image: zhImage,
+        stations: zhStations,
       },
       ja: {
         common: jaCommon,
@@ -73,8 +73,8 @@ i18n
         errors: jaErrors,
         voice: jaVoice,
         about: jaAbout,
-        gridRegions: jaGridRegions,
         image: jaImage,
+        stations: jaStations,
       },
       en: {
         common: enCommon,
@@ -86,8 +86,8 @@ i18n
         errors: enErrors,
         voice: enVoice,
         about: enAbout,
-        gridRegions: enGridRegions,
         image: enImage,
+        stations: enStations,
       },
     },
     interpolation: {

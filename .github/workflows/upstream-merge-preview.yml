@@ -1,0 +1,52 @@
+name: Upstream full-history merge preview
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  merge-preview:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'integration/upstream-backports-20261209'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Compute actual three-way merge without modifying the branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=f07aeb33bc762664ac72f45e04221babfa3c98a6
+          git fetch --no-tags https://github.com/boybook/tx-5dr.git "$upstream"
+          fork=$(git rev-parse HEAD)
+          mkdir -p merge-preview
+          git merge-base "$fork" "$upstream" > merge-preview/merge-base.txt
+          git rev-list --left-right --count "$fork...$upstream" > merge-preview/divergence.txt
+          status=0
+          git merge-tree --write-tree --messages "$fork" "$upstream" > merge-preview/merge-tree.txt 2>&1 || status=$?
+          cat merge-preview/merge-tree.txt
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          {
+            echo '## Full upstream merge preview (not a merge or build)'
+            echo "- Fork: $fork"
+            echo "- Upstream: $upstream"
+            echo "- git merge-tree exit: $status"
+            if [ "$status" -eq 1 ]; then
+              echo 'Unresolved conflicts require semantic reconciliation. This does not authorize a merge.'
+            else
+              echo 'No textual conflicts; semantic and build validation still required.'
+            fi
+          } | tee merge-preview/status.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-merge-preview
+          path: merge-preview/
+          if-no-files-found: error

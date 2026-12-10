@@ -295,7 +295,8 @@ export const LogBookQSOQueryOptionsSchema = z.object({
   mode: z.string().optional(),
   dxccStatus: z.enum(['deleted']).optional(),
   /** 只看 DXCC 实体待复核（未能可靠解析出实体）的记录；查询串传 "true"，解析为布尔值 */
-  dxccNeedsReview: z.enum(['true']).optional().transform(value => (value === 'true' ? (true as const) : undefined)),
+  // Transform before `.optional()` so the parsed type keeps the key optional.
+  dxccNeedsReview: z.enum(['true']).transform(() => true as const).optional(),
   qslFlow: z.enum(['two_way_confirmed', 'not_two_way_confirmed']).optional(),
   /** 排除的模式列表，逗号分隔，如 "FT8,FT4" */
   excludeModes: z.string().optional(),
@@ -350,11 +351,15 @@ export const LogBookRecentGlobeResponseSchema = z.object({
 
 export const LogBookWorkedGridQuerySchema = z.object({
   band: z.string().optional(),
+  mode: z.string().optional(),
 });
 
 export const LogBookWorkedGridItemSchema = z.object({
   grid: z.string().regex(/^[A-R]{2}[0-9]{2}$/),
+  /** QSOs in this 4-character grid. */
   count: z.number().int().positive(),
+  /** Of those, QSOs confirmed through LoTW or QRZ. */
+  confirmedCount: z.number().int().nonnegative(),
 });
 
 export const LogBookWorkedGridResponseSchema = z.object({
@@ -363,6 +368,7 @@ export const LogBookWorkedGridResponseSchema = z.object({
     items: z.array(LogBookWorkedGridItemSchema),
     meta: z.object({
       band: z.string().optional(),
+      mode: z.string().optional(),
       total: z.number().int().nonnegative(),
     }),
   }),
@@ -381,7 +387,8 @@ export const LogBookExportOptionsSchema = z.object({
   mode: z.string().optional(),
   dxccStatus: z.enum(['deleted']).optional(),
   /** 只看 DXCC 实体待复核（未能可靠解析出实体）的记录；查询串传 "true"，解析为布尔值 */
-  dxccNeedsReview: z.enum(['true']).optional().transform(value => (value === 'true' ? (true as const) : undefined)),
+  // Transform before `.optional()` so the parsed type keeps the key optional.
+  dxccNeedsReview: z.enum(['true']).transform(() => true as const).optional(),
   qslFlow: z.enum(['two_way_confirmed', 'not_two_way_confirmed']).optional(),
   /** 排除的模式列表，逗号分隔，如 "FT8,FT4" */
   excludeModes: z.string().optional(),

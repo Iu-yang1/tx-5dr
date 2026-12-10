@@ -455,7 +455,7 @@
     "telemetryTitle": "Share anonymous runtime information",
     "telemetryDescription": "When enabled, TX-5DR regularly shares a small amount of runtime information so we can understand version adoption and common environments. You can turn this off at any time.",
     "uploadTitle": "Submit problem logs",
-    "uploadDescription": "This is a one-time submission. Choose where and when the problem happened. Nothing is sent until you press the button below.",
+    "uploadDescription": "This is a one-time submission. Choose where and when the problem happened; nothing is sent until you press the upload button below. Uploads are anonymous, so send the receipt ID to the maintainer afterwards.",
     "privacyNotice": "Logs may contain callsigns, frequencies, network addresses, host information, and local paths. Credentials and registered tokens are removed again before upload.",
     "logSource": "Log",
     "timeRange": "Time range",
@@ -475,14 +475,17 @@
     "uploadButton": "Upload selected log",
     "uploading": "Preparing and uploading",
     "retry": "Reload",
+    "receiptCopy": "Copy",
+    "receiptCopied": "Copied",
+    "receiptCopyFailed": "Copy failed, select it manually",
     "sources": {
       "server": "TX-5DR server",
-      "electron-main": "Desktop app",
+      "app": "Desktop Supervisor",
       "client-tools": "Browser gateway"
     },
     "sourceDescriptions": {
       "server": "Best for operation, decoding, radio connection, and most runtime problems",
-      "electron-main": "Best for startup, window, update, and desktop app problems",
+      "app": "Startup, process lifecycle, updates, and desktop runtime diagnostics",
       "client-tools": "Best for browser access and local proxy problems"
     },
     "time": {
@@ -494,7 +497,7 @@
     },
     "status": {
       "success": "Log submitted",
-      "receipt": "Receipt {{id}} · {{lines}} lines · retained until {{until}}",
+      "receipt": "{{lines}} lines · retained until {{until}}",
       "noLogs": "No log entries were found in that time range. Try a wider range or another log.",
       "rangeTooLarge": "That range contains too much log data. Choose a shorter time range.",
       "networkFailed": "The upload did not finish. Check the network connection and try again.",
@@ -515,7 +518,20 @@
       "technicalMessage": "Technical message",
       "invalidRange": "Choose a valid range of no more than 7 days that ends before the current time.",
       "sourcesUnavailable": "Log sources could not be loaded. Reopen settings and try again.",
-      "noSources": "No supported log files are available on this installation."
+      "noSources": "No supported log files are available on this installation.",
+      "receiptLabel": "Receipt ID",
+      "anonymousTitle": "Send this receipt ID to the maintainer",
+      "anonymousNotice": "Logs are uploaded anonymously: the maintainer cannot tell who sent them and will not contact you. Copy the receipt ID above and send it to the maintainer together with a description of the problem (for example in a GitHub issue or the community group) so they can find this log.",
+      "reportIssue": "Report on GitHub"
+    },
+    "history": {
+      "title": "Submission history",
+      "description": "The last 100 submissions are kept on this station. Find a receipt ID here when you need to follow up with the maintainer.",
+      "empty": "No logs have been submitted yet.",
+      "loadFailed": "Could not load the submission history.",
+      "summary": "{{source}} · {{lines}} lines",
+      "retainedUntil": "Retained until {{until}}",
+      "expired": "Retention ended"
     }
   },
   "clientNotifications": {
@@ -593,6 +609,8 @@
     "pauseUpdateFailed": "Failed to update the QSO workflow pause state."
   },
   "plugins": {
+    "actionSucceeded": "Action completed",
+    "actionFailed": "Action failed or returned no result",
     "tabTitle": "Plugins",
     "title": "Plugin Management",
     "description": "Manage installed plugins and browse the plugin marketplace.",
@@ -727,7 +745,7 @@
     "pathCopied": "Copied",
     "openDirectory": "Open folder",
     "runtime": {
-      "electron": "Electron",
+      "electron": "Desktop App",
       "docker": "Docker",
       "linuxService": "Linux Server",
       "dev": "Dev",
@@ -1022,6 +1040,34 @@
       "message": "Bot detection cooldown active. The switch will execute automatically in {{seconds}} seconds."
     }
   },
+  "n1mm": {
+    "comOpen": "COM open",
+    "comClosed": "COM closed",
+    "title": "N1MM / Contest interfaces",
+    "description": "Save to apply CAT, WinKeyer and log broadcast listeners.",
+    "cat": "CAT (TCP)",
+    "winkey": "WinKeyer (TCP)",
+    "udp": "N1MM broadcast (UDP)",
+    "enable": "Enable interface",
+    "allowPtt": "Allow CAT PTT",
+    "stationCall": "Contest callsign",
+    "stationName": "N1MM computer name",
+    "radio": "Radio synchronization",
+    "fastPoll": "Fast CW frequency polling",
+    "virtualSerial": "Windows virtual serial",
+    "com": "N1MM COM port",
+    "providerHint": "Uses SerialLoom in the same Windows user session. Enable its Automation, save listeners, then create ports.",
+    "install": "Get SerialLoom v0.4.0",
+    "detect": "Detect",
+    "ready": "Provider API available",
+    "unavailable": "SerialLoom unavailable",
+    "windowsOnly": "Windows server required",
+    "start": "Create / start",
+    "stop": "Stop",
+    "remove": "Remove",
+    "connected": "TCP connected",
+    "disconnected": "TCP disconnected"
+  },
   "rigctld": {
     "title": "Rigctld Bridge",
     "description": "Opens a Hamlib NET rigctl port so N1MM, WSJT-X, JTDX, fldigi and similar tools can reach this radio.",
@@ -1064,9 +1110,10 @@
     "title": "Shortcut Settings",
     "description": "Configure local shortcuts for common actions. To avoid accidental triggers, each shortcut must include at least one of Ctrl, Alt, Shift, or Meta.",
     "browserScope": "In the browser, shortcuts only work while this page is focused. Browsers do not expose system-wide global shortcuts to webpages.",
-    "electronScope": "In Electron, shortcuts can be registered as system-wide global shortcuts and can trigger while the app is in the background.",
+    "electronScope": "In the desktop app, shortcuts can be registered as system-wide global shortcuts and can trigger while the app is in the background.",
+    "remoteReadOnly": "Global shortcuts belong to the desktop client and can only be viewed here. Change them in the window of the station on This Computer.",
     "conflictError": "Duplicate shortcuts found. Change or clear conflicting bindings before saving.",
-    "registrationFailed": "Some Electron global shortcuts failed to register, likely because the system or another app already owns them:",
+    "registrationFailed": "Some desktop global shortcuts failed to register, likely because the system or another app already owns them:",
     "saveSuccess": "Shortcuts saved",
     "saveFailed": "Failed to save shortcuts",
     "savePartialTitle": "Shortcuts saved, but some are inactive",

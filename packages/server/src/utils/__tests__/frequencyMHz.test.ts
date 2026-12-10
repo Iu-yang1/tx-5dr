@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { formatFrequencyMHz } from '../frequencyMHz.js';
+import { formatFrequencyMHz, parseFrequencyMHzToHz } from '../frequencyMHz.js';
 
 describe('frequency formatting', () => {
+  it.each([
+    [439_462_500, '439.4625'],
+    [7_000_001, '7.000001'],
+    [145_895_250, '145.89525'],
+  ] as const)('round-trips %i Hz without losing precision', (hz, mhz) => {
+    expect(formatFrequencyMHz(hz)).toBe(mhz);
+    expect(parseFrequencyMHzToHz(mhz)).toBe(hz);
+  });
+
   describe('formatFrequencyMHz', () => {
     it('pads to three decimals when fewer', () => {
       expect(formatFrequencyMHz(145_000_000)).toBe('145.000');

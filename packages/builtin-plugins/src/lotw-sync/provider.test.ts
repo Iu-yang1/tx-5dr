@@ -775,6 +775,33 @@ describe('LoTWSyncProvider', () => {
     expect(progress.map((item) => item.stage)).not.toContain('batch_verified');
   });
 
+  it('automatic upload sends unblocked QSOs and reports blocked ones as permanent per-QSO failures', async () => {
+    const { ctx, files, setSnapshotRecords } = createContext();
+    const provider = new LoTWSyncProvider(ctx);
+    configureProvider(provider);
+    files.set(
+      'callsigns/BG5DRB/certificates/current-cert.json',
+      Buffer.from(JSON.stringify(createStoredCertificate()), 'utf-8'),
+    );
+    const uploadable = createQso('qso-uploadable', {
+      callsign: 'N0CALL',
+      startTime: Date.parse('2026-04-17T12:00:00.000Z'),
+    });
+    const blocked = createQso('qso-blocked', {
+      callsign: 'K1BAD',
+      startTime: Date.parse('2024-04-17T12:00:00.000Z'),
+    });
+    setSnapshotRecords([uploadable, blocked]);
+    const internals = provider as unknown as LoTWProviderInternals;
+    const uploadBatch = vi.spyOn(internals, 'uploadBatch').mockResolvedValue({ acceptedAt: Date.now(), responseSummary: 'accepted' });
+
+    const result = await provider.upload('BG5DRB', { trigger: 'auto', records: [uploadable, blocked] });
+
+    expect(result).toMatchObject({ uploaded: 1, skipped: 0, failed: 1 });
+    expect((uploadBatch.mock.calls[0][0] as { qsos: QSORecord[] }).qsos).toEqual([uploadable]);
+    expect(result.failures).toEqual([expect.objectContaining({ qsoId: 'qso-blocked', retryable: false })]);
+  });
+
   it('marks accepted uploads as sent without querying LoTW reports', async () => {
     const { ctx, updateQSO, applyQsoBatch, setSnapshotRecords } = createContext();
     ctx.fetch.mockImplementation(async () => lotwResponse('ARRL Logbook of the World Status Report\n<eoh>\n'));
@@ -1352,6 +1379,39 @@ describe('LoTWSyncProvider', () => {
     expect(urls[3]).toContain('qso_endtime=055959');
     expect(urls[4]).toContain('qso_starttime=060000');
     expect(urls[4]).toContain('qso_endtime=115959');
+  });
+
+  it('stops the whole download when LoTW cannot be reached instead of splitting every window', async () => {
+    const { ctx } = createContext();
+    ctx.fetch.mockRejectedValue(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }));
+    const provider = new LoTWSyncProvider(ctx);
+    configureProvider(provider);
+
+    const result = await provider.download('BG5DRB', {
+      since: Date.parse('2026-01-01T00:00:00.000Z'),
+      until: Date.parse('2026-01-30T23:59:59.999Z'),
+    });
+
+    // One window's attempts, no split halves, no later windows.
+    expect(ctx.fetch).toHaveBeenCalledTimes(3);
+    expect(result.failures?.map((failure) => failure.code)).toEqual(['lotw_download_window_failed', 'lotw_download_stopped']);
+    expect(result.failures?.at(-1)?.retryable).toBe(true);
+  });
+
+  it('stops after repeated timeouts instead of halving windows for hours', async () => {
+    const { ctx } = createContext();
+    ctx.fetch.mockRejectedValue(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'AbortError' }));
+    const provider = new LoTWSyncProvider(ctx);
+    configureProvider(provider);
+
+    const result = await provider.download('BG5DRB', {
+      since: Date.parse('2026-01-01T00:00:00.000Z'),
+      until: Date.parse('2026-01-30T23:59:59.999Z'),
+    });
+
+    // Three consecutive failed windows (the first and two split halves), three attempts each.
+    expect(ctx.fetch).toHaveBeenCalledTimes(9);
+    expect(result.failures?.at(-1)?.code).toBe('lotw_download_stopped');
   });
 
   it('reports LoTW auth failure only for explicit credential errors', async () => {

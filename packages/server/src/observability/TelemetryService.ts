@@ -3,6 +3,7 @@ import {
   OBSERVABILITY_NOTICE_VERSION,
   type ObservabilitySettings,
   type ObservabilityStatus,
+  type PluginDistribution,
 } from '@tx5dr/contracts';
 import { ConfigManager } from '../config/config-manager.js';
 import { SERVER_BUILD_INFO } from '../generated/buildInfo.js';
@@ -49,7 +50,7 @@ interface AppMetadata {
   version: string;
   build_channel: 'release' | 'nightly';
   build_commit: string;
-  distribution: 'electron' | 'docker' | 'android-bridge' | 'linux-service' | 'generic-server' | 'web-dev';
+  distribution: Exclude<PluginDistribution, 'electron'>;
   os_family: 'win32' | 'darwin' | 'linux' | 'android' | 'other';
   arch: 'x64' | 'arm64' | 'arm' | 'other';
 }
@@ -120,11 +121,12 @@ export class TelemetryService {
       });
       this.state = await this.store.load();
       const dataDir = await tx5drPaths.getDataDir();
+      const distribution = resolveRuntimeDistribution(dataDir);
       this.metadata = {
         version: SERVER_BUILD_INFO.version || 'unknown',
         build_channel: SERVER_BUILD_INFO.channel === 'release' ? 'release' : 'nightly',
         build_commit: SERVER_BUILD_INFO.commitShort || SERVER_BUILD_INFO.commit || 'unknown',
-        distribution: resolveRuntimeDistribution(dataDir),
+        distribution: distribution === 'electron' ? 'app' : distribution,
         os_family: normalizeOsFamily(),
         arch: normalizeArch(),
       };

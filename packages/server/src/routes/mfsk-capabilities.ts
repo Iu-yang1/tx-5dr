@@ -21,8 +21,8 @@ import {
   type MfskCodecProbeResponse,
 } from '@tx5dr/contracts';
 import { requireAbility, requireOperatorAbility } from '../auth/authPlugin.js';
-import { MFSK_NATIVE_MODULE_PATH } from '../decode/MfskNativeAdapter.js';
-import { fileURLToPath } from 'node:url';
+import { MFSK_NATIVE_MODULE_PATH, MFSK_EXPECTED_CODEC_VERSION } from '../decode/MfskNativeAdapter.js';
+import { resolveMfskWorkerEntry } from '../decode/mfsk-worker-path.js';
 import { isMfskPhysicalTxConfirmed } from '../decode/MfskNativeTxService.js';
 import { DigitalRadioEngine } from '../DigitalRadioEngine.js';
 import { ConfigManager } from '../config/config-manager.js';
@@ -95,7 +95,7 @@ async function probeNative(): Promise<MfskCodecProbeResponse> {
       '-e', PROBE_CODE, MFSK_NATIVE_MODULE_PATH,
     ],{timeout:8_000,maxBuffer:16*1024,windowsHide:true});
     const obj=JSON.parse(stdout) as {version?:unknown;modes?:unknown};
-    if(typeof obj.version!=='string' || !obj.version.startsWith('mfsk-core/0.16.1;')
+    if(typeof obj.version!=='string' || obj.version !== MFSK_EXPECTED_CODEC_VERSION
       || !Array.isArray(obj.modes)
       || obj.modes.some(x=>typeof x!=='string')) {
       return buildCodecProbeResponse(undefined,'native ABI/version mismatch');
@@ -410,7 +410,7 @@ export async function mfskCapabilityRoutes(fastify:FastifyInstance):Promise<void
     }
     simulationInFlight=true;
     try {
-      const script=fileURLToPath(new URL('../decode/mfsk-sim-worker.js',import.meta.url));
+      const script=resolveMfskWorkerEntry('sim');
       const { stdout }=await execAsync(process.execPath,[
         script,JSON.stringify(payload),
       ],{timeout:120_000,maxBuffer:64*1024,windowsHide:true});

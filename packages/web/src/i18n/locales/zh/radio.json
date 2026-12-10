@@ -324,8 +324,26 @@
     "externalDescription": "发射短时单音，用于触发外部天调调协。请确认频率空闲并已连接天线。",
     "startToneTune": "手动单音调谐",
     "stopToneTune": "停止单音调谐 {{seconds}}s",
-    "toneBusy": "当前正在发射，无法启动单音调谐。",
-    "toneStartFailed": "启动单音调谐失败"
+    "toneRunFailed": "单音调谐意外中断",
+    "toneStopFailed": "未能正常停止调谐",
+    "retryStop": "重试停止调谐",
+    "releasePendingHint": "未确认 PTT 已释放。请重试停止，并在电台上确认已经恢复接收。",
+    "radioTuneTitle": "电台调谐（TUNE）",
+    "radioTuneDescription": "由电台软件生成调谐载波，使用调谐功率发射。请确认频率空闲并已连接天线。",
+    "startRadioTune": "开始电台调谐",
+    "stopRadioTune": "停止电台调谐 {{seconds}}s",
+    "tuneBusy": "当前正在发射，无法启动调谐。",
+    "errorTitle": {
+      "start": "无法开始调谐",
+      "run": "调谐意外中断",
+      "stop": "调谐未能正常停止"
+    },
+    "error": {
+      "radioNotConnected": "电台未连接。",
+      "transmitterBusy": "当前正在发射，请等发射结束后再调谐。",
+      "pttReleaseUnconfirmed": "未能确认 PTT 已释放，请重试停止并检查电台是否仍在发射。",
+      "playbackInterrupted": "调谐单音的播放被中断。"
+    }
   },
   "fakeFrequency": {
     "toggle": "虚拟频差",
@@ -463,6 +481,31 @@
     "freqSelected": "已选择空闲频率",
     "listening": "{{callsign}} 监听中...",
     "preparingTx": "准备发射...",
+    "transmitIssue": {
+      "retryHint": "本周期未能发射，将在下一个发射周期自动重试。",
+      "codes": {
+        "audio-output-unavailable": {
+          "title": "音频输出未就绪",
+          "description": "发射音频通道未运行或出现故障，为避免空发射已跳过 PTT。请检查电台连接和音频设置。"
+        },
+        "slot-timing": {
+          "title": "本周期剩余时间不足",
+          "description": "完整发射帧已无法在本周期剩余时间内发完，例如在周期中途开启发射或处理耗时过长。"
+        },
+        "transmitter-busy": {
+          "title": "发射机正被占用",
+          "description": "电台正在进行其他发射（如语音、调谐或上一帧收尾），本帧已顺延。"
+        },
+        "encode-failed": {
+          "title": "发射信号生成失败",
+          "description": "无法为本条消息生成发射波形。"
+        },
+        "transmit-failed": {
+          "title": "发射未能启动",
+          "description": "PTT 或音频播放未能成功启动。"
+        }
+      }
+    },
     "transmitStreams": "并行通联",
     "transmitStreamsCount": "{{count}} 路并行通联",
     "transmitStreamLabel": "并行通联 {{index}}",
@@ -1281,6 +1324,18 @@
     }
   },
   "cw": {
+    "contest": {
+      "receivedZone": "接收 CQ 分区",
+      "score": "N1MM 实时成绩",
+      "stationCall": "参赛呼号",
+      "sentZone": "发送 CQ 分区",
+      "hisCall": "对方呼号",
+      "useLookup": "使用 N1MM 呼号",
+      "logAuthority": "所有竞赛 QSO 在 N1MM 中确认和记录。TX-5DR 报文独立使用。",
+      "observed": "已接收 QSO（仅本次会话）",
+      "workedCandidate": "已见波段",
+      "mirrorUnavailable": "N1MM 镜像未启用、已过期或未配置。请继续使用 N1MM。"
+    },
     "title": "CW",
     "keyerTitle": "CW 发报",
     "wpm": "WPM 速度",

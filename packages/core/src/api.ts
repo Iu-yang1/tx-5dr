@@ -5,6 +5,7 @@ import {
   IncompleteQsoHealthResponseSchema,
   IncompleteQsoCommitResponseSchema, IncompleteQsoDismissResponseSchema,
   IncompleteQsoRetrySyncResponseSchema,
+  StationIdentitySchema,
 } from '@tx5dr/contracts';
 
 const logger = createLogger('API');
@@ -36,8 +37,6 @@ import type {
   LogbookRestorePreflightResponse,
   LogbookUnsavedQsoRetryResponse,
   LogbookUnsavedQsoDiscardResponse,
-  CreateLogbookBackupRequest,
-  PrepareLogbookRestoreRequest,
   RestoreLogbookRequest,
   LogbookConditionalMutationHeaders,
   LogbookIdempotentMutationHeaders,
@@ -67,6 +66,7 @@ import type {
   SetDdsFrequencyResponse,
   HamlibConfig,
   PSKReporterConfig,
+  PSKReporterReceptionConfig,
   PSKReporterStatus,
   ProfileListResponse,
   ProfileActionResponse,
@@ -95,6 +95,7 @@ import type {
   DiagnosticLogSourcesResponse,
   CreateDiagnosticUploadRequest,
   DiagnosticUploadReceipt,
+  DiagnosticUploadHistoryResponse,
   ClockStatusDetail,
   NtpServerListSettings,
   SetClockAutoApplyRequest,
@@ -126,6 +127,7 @@ import type {
   SystemUpdateStatus,
   BootstrapStatus,
   BootstrapPhaseId,
+  StationIdentity,
 } from '@tx5dr/contracts';
 import { sanitizeCallsignInput, sanitizeGridInput } from '@tx5dr/contracts';
 
@@ -1666,7 +1668,8 @@ export const api = {
 
   async createLogbookBackup(
     id: string,
-    request: CreateLogbookBackupRequest & LogbookIdempotentMutationHeaders,
+    // The request body is empty (CreateLogbookBackupRequest is a strict `{}`); only headers vary.
+    request: LogbookIdempotentMutationHeaders,
     apiBase?: string,
   ): Promise<LogbookBackupStatusResponse> {
     return apiRequest<LogbookBackupStatusResponse>(
@@ -1686,7 +1689,8 @@ export const api = {
 
   async prepareLogbookRestore(
     id: string,
-    request: PrepareLogbookRestoreRequest & LogbookConditionalMutationHeaders,
+    // The request body is empty (PrepareLogbookRestoreRequest is a strict `{}`); only headers vary.
+    request: LogbookConditionalMutationHeaders,
     apiBase?: string,
   ): Promise<LogbookRestorePreflightResponse> {
     return apiRequest<LogbookRestorePreflightResponse>(
@@ -2074,6 +2078,31 @@ export const api = {
     );
   },
 
+  /** Reception feedback setting (reports of other stations hearing this station). */
+  async getPSKReporterReceptionConfig(
+    apiBase?: string,
+  ): Promise<{ success: boolean; data: PSKReporterReceptionConfig }> {
+    return apiRequest<{ success: boolean; data: PSKReporterReceptionConfig }>(
+      '/pskreporter/reception/config',
+      undefined,
+      apiBase
+    );
+  },
+
+  async updatePSKReporterReceptionConfig(
+    config: Partial<PSKReporterReceptionConfig>,
+    apiBase?: string
+  ): Promise<{ success: boolean; data: PSKReporterReceptionConfig }> {
+    return apiRequest<{ success: boolean; data: PSKReporterReceptionConfig }>(
+      '/pskreporter/reception/config',
+      {
+        method: 'PUT',
+        body: JSON.stringify(config),
+      },
+      apiBase
+    );
+  },
+
   // ========== rigctld 桥接 API ==========
 
   /** Read the current rigctld bridge status (config + running state + clients). */
@@ -2251,6 +2280,11 @@ export const api = {
     );
   },
 
+  /** Uploads previously submitted from this station, newest first. */
+  async getDiagnosticUploadHistory(apiBase?: string): Promise<DiagnosticUploadHistoryResponse> {
+    return apiRequest<DiagnosticUploadHistoryResponse>('/diagnostics/uploads', undefined, apiBase);
+  },
+
   async getClockStatus(apiBase?: string): Promise<ClockStatusDetail> {
     return apiRequest<ClockStatusDetail>('/system/clock', undefined, apiBase);
   },
@@ -2304,6 +2338,11 @@ export const api = {
   },
 
   // ========== 电台站基础信息 ==========
+
+  /** Public build identity of the connected station (no authentication). */
+  async getStationIdentity(apiBase?: string): Promise<StationIdentity> {
+    return StationIdentitySchema.parse(await apiRequest<unknown>('/station/identity', undefined, apiBase));
+  },
 
   async getStationInfo(apiBase?: string): Promise<StationInfoResponse> {
     return apiRequest<StationInfoResponse>('/station/info', undefined, apiBase);
@@ -2591,6 +2630,33 @@ export const api = {
       { method: 'POST' },
       apiBase,
     );
+  },
+
+  // ===== CW Contest API =====
+  async getN1MMInterfaces(apiBase?:string):Promise<import('@tx5dr/contracts').N1MMInterfaceStatus>{
+    return apiRequest('/cw/contest/interfaces',undefined,apiBase);
+  },
+  async updateN1MMInterfaces(config:import('@tx5dr/contracts').N1MMInterfaceConfig,apiBase?:string):Promise<import('@tx5dr/contracts').N1MMInterfaceStatus>{
+    return apiRequest('/cw/contest/interfaces',{method:'PUT',body:JSON.stringify(config)},apiBase);
+  },
+  async getN1MMVirtualSerial(apiBase?:string):Promise<import('@tx5dr/contracts').N1MMVirtualSerialStatus>{
+    return apiRequest('/cw/contest/virtual-serial',undefined,apiBase);
+  },
+  async updateN1MMVirtualSerial(action:import('@tx5dr/contracts').N1MMVirtualSerialAction,apiBase?:string):Promise<import('@tx5dr/contracts').N1MMVirtualSerialStatus>{
+    return apiRequest('/cw/contest/virtual-serial',{method:'POST',body:JSON.stringify(action)},apiBase);
+  },
+  async getCWContestSnapshot(apiBase?: string, call?:string): Promise<import('@tx5dr/contracts').CWContestSnapshot> {
+    return apiRequest<import('@tx5dr/contracts').CWContestSnapshot>('/cw/contest/n1mm'+(call?'?call='+encodeURIComponent(call):''), undefined, apiBase);
+  },
+
+  async resetN1MMContestMirror(apiBase?: string): Promise<import('@tx5dr/contracts').CWContestSnapshot> {
+    return apiRequest('/cw/contest/mirror/reset', {method:'POST'}, apiBase);
+  },
+  async getN1MMEntry(apiBase?: string): Promise<import('@tx5dr/contracts').N1MMEntryState> {
+    return apiRequest('/cw/contest/entry', undefined, apiBase);
+  },
+  async updateN1MMEntry(fields: import('@tx5dr/contracts').N1MMEntryFields & {action?:import('@tx5dr/contracts').N1MMEntryAction}, apiBase?: string): Promise<import('@tx5dr/contracts').N1MMEntryState> {
+    return apiRequest('/cw/contest/entry', {method:'PUT',body:JSON.stringify(fields)}, apiBase);
   },
 
   // ===== CW Keyer API =====
@@ -2941,6 +3007,8 @@ export const {
   ,getPSKReporterConfig
   ,updatePSKReporterConfig
   ,getPSKReporterStatus
+  ,getPSKReporterReceptionConfig
+  ,updatePSKReporterReceptionConfig
   // rigctld bridge 函数
   ,getRigctldStatus
   ,updateRigctldConfig
@@ -2997,6 +3065,7 @@ export const {
   ,updateObservabilitySettings
   ,getDiagnosticLogSources
   ,uploadDiagnosticLogs
+  ,getDiagnosticUploadHistory
   ,getNtpServerListSettings
   ,updateNtpServerListSettings
   ,setClockAutoApply

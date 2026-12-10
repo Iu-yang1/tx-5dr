@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 napi = { version = "2.16", default-features = false, features = ["napi4"] }
 napi-derive = "2.16"
 rayon = "1"
-mfsk-core = { version = "=0.16.1", git = "https://github.com/Iu-yang1/mfsk-core-tx5dr", rev = "4d1d15835bd35327e20aad3ea4eee3dd98cb2997", default-features = false, features = [
+mfsk-core = { version = "=0.17.0", git = "https://github.com/Iu-yang1/mfsk-core-tx5dr", rev = "8ce588da3c77178eb0e599236870852bccd5fe6b", default-features = false, features = [
   "std", "fft-rustfft", "ft8", "ft4", "wspr", "q65", "msk144", "jtty", "parallel"
 ] }
 

@@ -6,49 +6,64 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { buildBlockMap } from 'app-builder-lib/out/targets/blockmap/blockmap.js';
-import { inflateRawSync } from 'node:zlib';
-import { extractAppImageBlockmap } from '../extract-appimage-blockmap.mjs';
 
-test('AppImage sidecar preserves the embedded blockmap size and package bytes', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-appimage-map-'));
+test('Tauri auto-update sidecar signature is embedded in app release manifest across all platforms', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-tauri-sig-'));
   try {
-    const file = path.join(directory, 'TX-5DR-linux-x64.AppImage');
-    await fs.writeFile(file, Buffer.alloc(256 * 1024, 37));
-    const built = await buildBlockMap(file, 'deflate');
-    const original = await fs.readFile(file);
-    assert.equal(await extractAppImageBlockmap(file), built.blockMapSize);
-    assert.deepEqual(await fs.readFile(file), original);
-    const sidecar = await fs.readFile(`${file}.blockmap`);
-    assert.equal(sidecar.length, built.blockMapSize);
-    assert.equal(JSON.parse(inflateRawSync(sidecar)).version, '2');
+    const fakeSig = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHRlc3Qgc2lnbmF0dXJl';
+    const artifacts = [
+      { name: 'TX-5DR-1.0.3-windows-x64-setup.exe', signed: true, target: 'tauri-windows', platform: 'windows', arch: 'x64', type: 'exe' },
+      { name: 'TX-5DR-1.0.3-windows-x64.zip', signed: false, platform: 'windows', arch: 'x64', type: 'zip' },
+      { name: 'TX-5DR-1.0.3-macos-arm64.dmg', signed: false, platform: 'macos', arch: 'arm64', type: 'dmg' },
+      { name: 'TX-5DR-1.0.3-macos-arm64.app.tar.gz', signed: true, target: 'tauri-macos', platform: 'macos', arch: 'arm64', type: 'tar.gz' },
+      { name: 'TX-5DR-1.0.3-macos-x64.dmg', signed: false, platform: 'macos', arch: 'x64', type: 'dmg' },
+      { name: 'TX-5DR-1.0.3-macos-x64.app.tar.gz', signed: true, target: 'tauri-macos', platform: 'macos', arch: 'x64', type: 'tar.gz' },
+      { name: 'TX-5DR-1.0.3-linux-x64.deb', signed: false, platform: 'linux', arch: 'x64', type: 'deb' },
+      { name: 'TX-5DR-1.0.3-linux-x64.rpm', signed: false, platform: 'linux', arch: 'x64', type: 'rpm' },
+      { name: 'TX-5DR-1.0.3-linux-x64.AppImage', signed: true, target: 'tauri-linux', platform: 'linux', arch: 'x64', type: 'AppImage' },
+      { name: 'TX-5DR-1.0.3-linux-arm64.deb', signed: false, platform: 'linux', arch: 'arm64', type: 'deb' },
+      { name: 'TX-5DR-1.0.3-linux-arm64.rpm', signed: false, platform: 'linux', arch: 'arm64', type: 'rpm' },
+      { name: 'TX-5DR-1.0.3-linux-arm64.AppImage', signed: true, target: 'tauri-linux', platform: 'linux', arch: 'arm64', type: 'AppImage' },
+    ];
+    for (const item of artifacts) {
+      const file = path.join(directory, item.name);
+      await fs.writeFile(file, Buffer.alloc(1024, 42));
+      if (item.signed) {
+        await fs.writeFile(`${file}.sig`, `${fakeSig}\n`, 'utf8');
+      }
+    }
     const output = path.join(directory, 'manifest.json');
     execFileSync(process.execPath, ['scripts/generate-oss-manifest.mjs',
-      '--product', 'app', '--channel', 'release', '--tag', 'v1.0.1',
-      '--version', '1.0.1', '--commit', 'a'.repeat(40), '--assets-dir', directory,
-      '--published-at', '2026-11-04T08:00:00Z',
-      '--base-url', 'https://dl.tx5dr.com', '--object-prefix', 'tx-5dr/app/builds/1.0.1',
+      '--product', 'app', '--desktop-runtime', 'tauri', '--channel', 'release', '--tag', 'v1.0.3',
+      '--version', '1.0.3', '--commit', 'a'.repeat(40), '--assets-dir', directory,
+      '--published-at', '2026-12-07T08:00:00Z',
+      '--base-url', 'https://dl.tx5dr.com', '--object-prefix', 'tx-5dr/app/builds/1.0.3',
       '--output', output]);
     const manifest = JSON.parse(await fs.readFile(output, 'utf8'));
-    assert.equal(manifest.assets[0].auto_update.blockMapSize, built.blockMapSize);
-  } finally { await fs.rm(directory, { recursive: true, force: true }); }
-});
-
-test('AppImage blockmap extraction rejects missing or corrupt embedded metadata', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-appimage-map-invalid-'));
-  try {
-    const file = path.join(directory, 'invalid.AppImage');
-    for (const bytes of [Buffer.alloc(0), Buffer.alloc(10), Buffer.from([0, 0, 0, 20]), Buffer.from([1, 2, 3, 0, 0, 0, 3])]) {
-      await fs.writeFile(file, bytes);
-      await assert.rejects(extractAppImageBlockmap(file));
-      await assert.rejects(fs.stat(`${file}.blockmap`), { code: 'ENOENT' });
+    assert.equal(manifest.assets.length, artifacts.length);
+    for (const item of artifacts) {
+      const found = manifest.assets.find((a) => a.name === item.name);
+      assert.ok(found, `Missing asset in manifest: ${item.name}`);
+      assert.equal(found.platform, item.platform, item.name);
+      assert.equal(found.arch, item.arch, item.name);
+      assert.equal(found.package_type, item.type, item.name);
+      assert.equal(found.auto_update, undefined, `${item.name} must not set legacy Electron auto_update`);
+      if (item.signed) {
+        assert.equal(found.tauri_update?.supported, true, item.name);
+        assert.equal(found.tauri_update?.target, item.target, item.name);
+        assert.equal(found.tauri_update?.signature, fakeSig, item.name);
+      } else {
+        assert.equal(found.tauri_update, undefined, item.name);
+      }
     }
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
+
 test('formal tag must match source version and cannot be a prerelease', () => {
   assert.equal(validateReleaseVersion('refs/tags/v1.0.0', '1.0.0'), 'v1.0.0');
   for (const tag of ['v1.0.1', 'v1.0.0-rc.1', '1.0.0', 'v01.0.0']) assert.throws(() => validateReleaseVersion(tag, '1.0.0'));
 });
+
 test('branch pushes and pull requests verify without building or publishing', () => {
   const idle = { verify: true, build: false, smoke: false, publish: false };
   for (const eventName of ['push', 'pull_request']) {
@@ -56,6 +71,7 @@ test('branch pushes and pull requests verify without building or publishing', ()
     assert.deepEqual(planRelease({ eventName, isTag: false, isCurrentMain: true, packagingChanged: true }), { ...idle, smoke: true });
   }
 });
+
 test('scheduled nightly publishes only an unpublished current main commit', () => {
   const all = { verify: true, build: true, smoke: false, publish: true };
   const none = { verify: false, build: false, smoke: false, publish: false };
@@ -63,6 +79,7 @@ test('scheduled nightly publishes only an unpublished current main commit', () =
   assert.deepEqual(planRelease({ eventName: 'schedule', isCurrentMain: true, nightlyPublished: true }), none);
   assert.deepEqual(planRelease({ eventName: 'schedule', isCurrentMain: false, nightlyPublished: false }), none);
 });
+
 test('formal tags publish and manual runs publish only on request for main or a tag', () => {
   const built = { verify: true, build: true, smoke: false };
   assert.deepEqual(planRelease({ eventName: 'push', isTag: true }), { ...built, publish: true });
@@ -71,19 +88,21 @@ test('formal tags publish and manual runs publish only on request for main or a 
   assert.deepEqual(planRelease({ eventName: 'workflow_dispatch', isTag: true, publishRequested: true }), { ...built, publish: true });
   assert.deepEqual(planRelease({ eventName: 'workflow_dispatch', isCurrentMain: false, publishRequested: true }), { ...built, publish: false });
 });
+
 test('packaging inputs are recognised and ordinary source changes are not', () => {
-  for (const file of ['yarn.lock', 'package.json', 'packages/server/package.json', 'scripts/package-linux.sh', '.github/workflows/release.yml', 'Dockerfile', 'linux/install.sh', 'electron-builder.config.cjs']) {
+  for (const file of ['yarn.lock', 'package.json', 'packages/server/package.json', 'scripts/package-linux.sh', '.github/workflows/release.yml', 'Dockerfile', 'linux/install.sh', 'packages/tauri-app/src-tauri/tauri.conf.json']) {
     assert.equal(touchesPackaging([file]), true, file);
   }
   assert.equal(touchesPackaging(['packages/server/src/index.ts', 'docs/README.md', 'AGENTS.md', 'packages/web/src/i18n/locales/ja/radio.json']), false);
   assert.equal(touchesPackaging([]), false);
 });
+
 test('nightly derives its base from source and keeps commit identity', () => {
-  assert.equal(resolveHostVersion({ sourceVersion: '1.0.1', channel: 'nightly', buildStamp: '202610241200', commit: 'abcdef123456' }), '1.0.1-nightly.202610241200+gabcdef1');
+  assert.equal(resolveHostVersion({ sourceVersion: '1.0.3', channel: 'nightly', buildStamp: '202610241200', commit: 'abcdef123456' }), '1.0.3-nightly.202610241200+gabcdef1');
 });
 
 test('nightly manifest and installer URLs preserve SemVer build metadata', async () => {
-  const version = '1.0.0-nightly.202610250440+gb45ca66';
+  const version = '1.0.3-nightly.202610250440+gb45ca66';
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-manifest-url-'));
   try {
     const assets = path.join(directory, 'assets');
@@ -100,15 +119,30 @@ test('nightly manifest and installer URLs preserve SemVer build metadata', async
       '--github-base-url', 'https://github.com', '--github-object-prefix', `boybook/tx-5dr/releases/download/build-${version}`,
       '--output', output]);
     const manifest = JSON.parse(await fs.readFile(output, 'utf8'));
-    assert.equal(manifest.latest_url_install_online, `${manifest.base_url}/install-online.sh`);
-    for (const url of [manifest.base_url, manifest.assets[0].url, manifest.assets[0].url_github]) {
+    // The fork intentionally exposes a stable online installer URL; the
+    // versioned asset itself must retain the immutable build identity.
+    assert.equal(manifest.latest_url_install_online, 'https://dl.tx5dr.com/tx-5dr/server/latest/install-online.sh');
+    assert.equal(manifest.assets.find(asset => asset.name === 'install-online.sh')?.url, `${manifest.base_url}/install-online.sh`);
+    for (const url of [manifest.base_url, ...manifest.assets.flatMap(asset => [asset.url, asset.url_oss, asset.url_github])]) {
       assert.ok(url.includes('%2B'), url);
       assert.ok(!url.includes('+'), url);
       assert.ok(decodeURIComponent(new URL(url).pathname).includes(version));
     }
+    // The coordinator publishes a channel-specific alias without changing the
+    // immutable URL for the installation asset.
+    execFileSync(process.execPath, ['scripts/generate-oss-manifest.mjs',
+      '--product', 'server', '--channel', 'nightly', '--tag', `build-${version}`,
+      '--version', version, '--commit', 'b45ca66'.padEnd(40, '0'),
+      '--published-at', '2026-10-25T04:40:00Z', '--assets-dir', assets,
+      '--base-url', 'https://dl.tx5dr.com', '--object-prefix', `tx-5dr/server/builds/${version}`,
+      '--online-installer-url', 'https://dl.tx5dr.com/tx-5dr/server/nightly/install-online.sh',
+      '--output', output]);
+    const channelManifest = JSON.parse(await fs.readFile(output, 'utf8'));
+    assert.equal(channelManifest.latest_url_install_online, 'https://dl.tx5dr.com/tx-5dr/server/nightly/install-online.sh');
+    assert.equal(channelManifest.assets.find(asset => asset.name === 'install-online.sh')?.url, `${manifest.base_url}/install-online.sh`);
     const urls = execFileSync('bash', ['-c',
       'source linux/lib/common.sh; get_server_manifest_url; echo; get_server_github_manifest_url'], {
-      encoding: 'utf8', env: { ...process.env, TX5DR_DOWNLOAD_BASE_URL: 'https://dl.tx5dr.com', TX5DR_UPDATE_CHANNEL: 'nightly', TX5DR_UPDATE_VERSION: version },
+      encoding: 'utf8', env: { ...process.env, TX5DR_DOWNLOAD_BASE_URL: 'https://dl.tx5dr.com', TX5DR_GITHUB_REPO: 'boybook/tx-5dr', TX5DR_UPDATE_CHANNEL: 'nightly', TX5DR_UPDATE_VERSION: version },
     }).trim().split('\n');
     assert.equal(urls[0], `${manifest.base_url}/latest.json`);
     assert.equal(urls[1], `https://github.com/boybook/tx-5dr/releases/download/build-${encodeURIComponent(version)}/server-manifest.json`);

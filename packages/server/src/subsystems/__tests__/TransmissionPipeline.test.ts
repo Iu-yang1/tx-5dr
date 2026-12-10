@@ -112,6 +112,7 @@ function createHarness(options: {
       return digitalFrameCoordinator.deferFrame(frameId, reason)?.phase === 'cancelled';
     }),
     requeuePhysicalFrameAfterOutputFailure: vi.fn((): string[] => []),
+    reportTransmitIssue: vi.fn(),
   };
   const intentCoordinator = new OperatorIntentCoordinator();
   const deps = {
@@ -260,6 +261,8 @@ describe('TransmissionPipeline lifecycle integration', () => {
       title: 'Digital TX did not start',
       text: expect.stringContaining('encoder failed'),
     })]);
+    expect(harness.deps.operatorManager.reportTransmitIssue)
+      .toHaveBeenCalledWith(frame.frame!.frameId, 'encode-failed', 'encoder failed');
   });
 
   it('reports on-air only after PTT confirmation and audio start, then completes once', async () => {
@@ -336,6 +339,8 @@ describe('TransmissionPipeline lifecycle integration', () => {
 
     expect(harness.deps.operatorManager.requeuePhysicalFrameAfterOutputFailure)
       .toHaveBeenCalledWith('frame-1', 'audio transmission failed');
+    expect(harness.deps.operatorManager.reportTransmitIssue)
+      .toHaveBeenCalledWith('frame-1', 'audio-output-unavailable', expect.any(String));
     expect(harness.deps.operatorManager.notifyPhysicalTransmissionComplete).not.toHaveBeenCalled();
     expect(harness.deps.digitalFrameCoordinator.getFrame('frame-1'))
       .toMatchObject({ phase: 'terminal' });
@@ -463,7 +468,7 @@ describe('TransmissionPipeline lifecycle integration', () => {
     await (harness.pipeline as any).handleMixedAudioReady(harness.mixedAudio);
 
     expect(harness.deps.operatorManager.deferPreparedFrameToNextSlot)
-      .toHaveBeenCalledWith('frame-1', expect.stringContaining('no longer fits'));
+      .toHaveBeenCalledWith('frame-1', expect.stringContaining('no longer fits'), 'slot-timing');
     expect(harness.deps.audioMixer.clearFrame).toHaveBeenCalledWith('frame-1', 1);
     expect(harness.setPTT).not.toHaveBeenCalled();
     expect(harness.playAudio).not.toHaveBeenCalled();
@@ -479,7 +484,7 @@ describe('TransmissionPipeline lifecycle integration', () => {
     await (harness.pipeline as any).handleMixedAudioReady(harness.mixedAudio);
 
     expect(harness.deps.operatorManager.deferPreparedFrameToNextSlot)
-      .toHaveBeenCalledWith('frame-1', expect.stringContaining('physical transmitter busy'));
+      .toHaveBeenCalledWith('frame-1', expect.stringContaining('physical transmitter busy'), 'transmitter-busy');
     expect(harness.deps.digitalFrameCoordinator.getFrame('frame-1')).toMatchObject({ phase: 'cancelled' });
     expect(harness.playAudio).not.toHaveBeenCalled();
     await harness.deps.physicalTxCoordinator.releaseLease(leaseId, 'voice complete');
@@ -501,7 +506,7 @@ describe('TransmissionPipeline lifecycle integration', () => {
     await handling;
 
     expect(harness.deps.operatorManager.deferPreparedFrameToNextSlot)
-      .toHaveBeenCalledWith('frame-1', expect.stringContaining('before PTT start'));
+      .toHaveBeenCalledWith('frame-1', expect.stringContaining('before PTT start'), 'slot-timing');
     expect(harness.setPTT).toHaveBeenCalledWith(false);
     expect(harness.playAudio).not.toHaveBeenCalled();
   });
@@ -868,7 +873,7 @@ describe('TransmissionPipeline lifecycle integration', () => {
     await (harness.pipeline as any).handleMixedAudioReady(harness.mixedAudio);
 
     expect(harness.deps.operatorManager.deferPreparedFrameToNextSlot)
-      .toHaveBeenCalledWith('frame-1', expect.stringContaining('audio output preparation failed'));
+      .toHaveBeenCalledWith('frame-1', expect.stringContaining('audio output preparation failed'), 'audio-output-unavailable');
     expect(harness.setPTT).not.toHaveBeenCalled();
     expect(harness.playAudio).not.toHaveBeenCalled();
   });
@@ -891,7 +896,7 @@ describe('TransmissionPipeline lifecycle integration', () => {
 
     expect(harness.deps.audioMixer.mixFrameById).toHaveBeenCalledWith('frame-1', 1, 2_000);
     expect(harness.deps.operatorManager.deferPreparedFrameToNextSlot)
-      .toHaveBeenCalledWith('frame-1', expect.stringContaining('before PTT start'));
+      .toHaveBeenCalledWith('frame-1', expect.stringContaining('before PTT start'), 'slot-timing');
     expect(harness.setPTT).not.toHaveBeenCalled();
     expect(harness.playAudio).not.toHaveBeenCalled();
   });

@@ -8,6 +8,7 @@ const mockState = vi.hoisted(() => ({
     config: { clientVersion?: string };
     connected: boolean;
     ready: boolean;
+    send: ReturnType<typeof vi.fn>;
     subscribeSpectrum: ReturnType<typeof vi.fn>;
     setSpectrumViewport: ReturnType<typeof vi.fn>;
     handlers: Map<string, Set<(data?: unknown) => void>>;
@@ -20,6 +21,7 @@ vi.mock('@tx5dr/core', () => {
     config: { clientVersion?: string };
     connected = false;
     ready = false;
+    send = vi.fn();
     subscribeSpectrum = vi.fn();
     setSpectrumViewport = vi.fn();
     handlers = new Map<string, Set<(data?: unknown) => void>>();
@@ -92,9 +94,9 @@ describe('RadioService spectrum subscription reliability', () => {
     const service = new RadioService();
     const client = mockState.clients[0]!;
 
-    // Versioned RC and stable builds must advertise the injected web build
+    // Stable, RC and nightly builds must advertise the injected web build
     // version, never a stale literal carried over from the 1.0.0 release.
-    expect(CLIENT_BUILD_VERSION).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    expect(CLIENT_BUILD_VERSION).toMatch(/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/);
     expect(client.config.clientVersion).toBe(CLIENT_BUILD_VERSION);
 
     service.subscribeSpectrum('audio');
@@ -173,5 +175,39 @@ describe('RadioService spectrum subscription reliability', () => {
       { frequency: 14_075_000 },
       '/api',
     );
+  });
+});
+
+describe('correlated plugin action responses', () => {
+  beforeEach(() => { vi.useFakeTimers(); mockState.clients.length = 0; vi.stubGlobal('window', { location: { protocol: 'http:', host: 'localhost:5173' } }); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  function connectedService() {
+    const service = new RadioService(); const client = mockState.clients[0]!;
+    client.connected = true; client.ready = true;
+    return { service, client };
+  }
+  it('matches concurrent identical actions by request and ignores other operators', async () => {
+    const { service, client } = connectedService();
+    const first = service.invokePluginUserAction('example', 'test:0', 'op1');
+    const second = service.invokePluginUserAction('example', 'test:0', 'op1');
+    const a = client.send.mock.calls[0][1]; const b = client.send.mock.calls[1][1];
+    expect(a.requestId).not.toBe(b.requestId);
+    client.emit('pluginUserActionResult', { ...a, operatorId: 'op2', result: { ok: false } });
+    client.emit('pluginUserActionResult', { ...b, result: { ok: true, value: 2 } });
+    client.emit('pluginUserActionResult', { ...a, result: { ok: true, value: 1 } });
+    await expect(first).resolves.toEqual({ ok: true, value: 1 });
+    await expect(second).resolves.toEqual({ ok: true, value: 2 });
+    expect(client.handlers.get('pluginUserActionResult')?.size).toBe(0);
+  });
+  it('cleans up on timeout, reconnect, and synchronous send failure', async () => {
+    const { service, client } = connectedService();
+    const timed = service.invokePluginUserAction('example', 'test:0', undefined, undefined, 20);
+    await vi.advanceTimersByTimeAsync(20);
+    await expect(timed).resolves.toBeNull();
+    const interrupted = service.invokePluginUserAction('example', 'test:0');
+    client.emit('reconnecting'); await expect(interrupted).resolves.toBeNull();
+    client.send.mockImplementationOnce(() => { throw Error('send failed'); });
+    await expect(service.invokePluginUserAction('example', 'test:0')).resolves.toBeNull();
+    expect(client.handlers.get('pluginUserActionResult')?.size).toBe(0);
   });
 });

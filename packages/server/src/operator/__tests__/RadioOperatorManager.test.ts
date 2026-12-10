@@ -340,6 +340,107 @@ describe('Hamlib automation recovery', () => {
     expect(operator.isTransmitting).toBe(false);
   });
 
+  it('accepts an explicit start during recovery while maintenance still withholds frames', async () => {
+    const { manager, operator, eventEmitter } = await recoveryFixture();
+    expect(() => manager.startOperator(operator.config.id)).not.toThrow();
+    expect(operator.isTransmitting).toBe(true);
+    eventEmitter.emit('requestTransmit', { operatorId: operator.config.id, transmission: 'CQ N0CALL AA00' } as any);
+    expect((manager as any).pendingTransmissions).toHaveLength(0);
+    // The explicit start replaced the saved intent; confirmation only lifts the gate.
+    manager.confirmRadioRecovery();
+    expect((manager as any).radioRecovery.intents.size).toBe(0);
+    eventEmitter.emit('requestTransmit', { operatorId: operator.config.id, transmission: 'CQ N0CALL AA00' } as any);
+    expect((manager as any).pendingTransmissions).toHaveLength(1);
+  });
+
+  it('keeps an operator started during recovery when restore cleanup stops operators again', async () => {
+    const { manager, operator, eventEmitter } = await recoveryFixture();
+    manager.startOperator(operator.config.id);
+    manager.stopAllOperators(true);
+    expect(operator.isTransmitting).toBe(false);
+    // The engine restore then stops and restarts the operator manager itself.
+    manager.startOperator(operator.config.id);
+    manager.stop();
+    manager.start();
+    expect(operator.isTransmitting).toBe(false);
+    manager.confirmRadioRecovery();
+    eventEmitter.emit('slotStart', createSlotInfo(15000), null);
+    expect(operator.isTransmitting).toBe(true);
+  });
+
+  it('closes the gate again when a second fault arrives before saved intents resume', async () => {
+    const { manager, operator, eventEmitter } = await recoveryFixture();
+    manager.confirmRadioRecovery();
+    manager.beginRadioRecovery();
+    eventEmitter.emit('requestTransmit', { operatorId: operator.config.id, transmission: 'CQ N0CALL AA00' } as any);
+    expect((manager as any).pendingTransmissions).toHaveLength(0);
+    eventEmitter.emit('slotStart', createSlotInfo(15000), null);
+    expect(operator.isTransmitting).toBe(false);
+    manager.confirmRadioRecovery();
+    eventEmitter.emit('slotStart', createSlotInfo(30000), null);
+    expect(operator.isTransmitting).toBe(true);
+  });
+
+  it('ignores unrelated plugin configuration writes during recovery', async () => {
+    const { manager, operator, eventEmitter } = await recoveryFixture();
+    const config = ConfigManager.getInstance();
+    const original = config.getPluginsConfig();
+    vi.spyOn(config, 'getPluginsConfig').mockReturnValue({ ...original,
+      configs: { ...original.configs, 'unrelated-sync': { enabled: true, settings: { cursor: 42 } } } } as any);
+    manager.confirmRadioRecovery();
+    eventEmitter.emit('slotStart', createSlotInfo(15000), null);
+    expect(operator.isTransmitting).toBe(true);
+  });
+
+  it('restores automation after routine intent submissions advanced the operator epoch', async () => {
+    const { manager, operator, eventEmitter } = await recoveryFixture();
+    const coordinator = (manager as any).intentCoordinator;
+    const epochAtFault = coordinator.getCurrentEpoch(operator.config.id);
+    await coordinator.submit(operator.config.id, 'slot-auto', () => undefined);
+    await coordinator.submit(operator.config.id, 'slot-auto', () => undefined);
+    expect(coordinator.getCurrentEpoch(operator.config.id)).toBeGreaterThan(epochAtFault);
+    manager.confirmRadioRecovery();
+    eventEmitter.emit('slotStart', createSlotInfo(15000), null);
+    expect(operator.isTransmitting).toBe(true);
+  });
+
+  it('resumes saved intents at the first running slot after a slow engine restart', async () => {
+    const { manager, operator, eventEmitter } = await recoveryFixture();
+    manager.confirmRadioRecovery();
+    manager.stop();
+    eventEmitter.emit('slotStart', createSlotInfo(15000), null);
+    expect(operator.isTransmitting).toBe(false);
+    manager.start();
+    eventEmitter.emit('slotStart', createSlotInfo(15000 * 6), null);
+    expect(operator.isTransmitting).toBe(true);
+  });
+
+  it('captures recovery inside a plugin band-switch window and keeps gating after that window ends', async () => {
+    const fixture = createManager({ logBook: { id: 'log', name: 'Band switch', provider: { hasWorkedCallsign: vi.fn().mockResolvedValue(false) } }, clockNow: 1000 });
+    await fixture.manager.addOperator({ id: 'op-band', myCallsign: 'N0CALL', myGrid: 'AA00', frequency: 1500, transmitCycles: [0] });
+    const operator = fixture.manager.getOperator('op-band')!;
+    operator.start();
+    fixture.manager.start();
+    fixture.manager.enterTransmissionMaintenance('plugin scheduled band switch');
+    fixture.manager.beginRadioRecovery();
+    fixture.manager.exitTransmissionMaintenance();
+    expect(operator.isTransmitting).toBe(false);
+    fixture.eventEmitter.emit('requestTransmit', { operatorId: 'op-band', transmission: 'CQ N0CALL AA00' } as any);
+    expect((fixture.manager as any).pendingTransmissions).toHaveLength(0);
+    fixture.manager.confirmRadioRecovery();
+    fixture.eventEmitter.emit('slotStart', createSlotInfo(15000), null);
+    expect(operator.isTransmitting).toBe(true);
+  });
+
+  it('does not reject operator starts during unrelated maintenance windows', async () => {
+    const fixture = createManager({ logBook: { id: 'log', name: 'Maintenance', provider: { hasWorkedCallsign: vi.fn().mockResolvedValue(false) } }, clockNow: 1000 });
+    await fixture.manager.addOperator({ id: 'op-maintenance', myCallsign: 'N0CALL', myGrid: 'AA00', frequency: 1500, transmitCycles: [0] });
+    fixture.manager.start();
+    fixture.manager.enterTransmissionMaintenance('plugin frequency change');
+    expect(() => fixture.manager.startOperator('op-maintenance')).not.toThrow();
+    fixture.manager.exitTransmissionMaintenance();
+  });
+
   it('rechecks strategy gates before restoring automation', async () => {
     const { manager, operator, eventEmitter } = await recoveryFixture();
     manager.setPluginManager({ getOperatorTransmitGate: () => ({ allowed: false, reason: 'permission revoked' }) } as any);
@@ -4264,6 +4365,47 @@ describe('RadioOperatorManager transmission acceptance notification', () => {
     expect(coordinator.getPlaybackOffsetMs(request.frameId, 4_500)).toBe(4_200);
   });
 
+  it('binds a late-decode mid-slot frame to the strategy lifecycle so its physical receipt is delivered', async () => {
+    // Regression: a 73 re-encoded mid-slot after a late RR73 decode carried no
+    // strategy origin, its physical receipt was dropped, and standard-qso stayed
+    // in TX5 and sent 73 again in the next transmit cycle.
+    mockMaxSameTransmissionCount(20);
+    const encodeQueue = { push: vi.fn() };
+    const slotMs = MODES.FT8.slotMs;
+    const { manager } = createManager({
+      logBook: { id: 'log-1', name: 'Test Log', provider: {} },
+      callsign: 'BG4IAJ',
+      clockNow: slotMs * 2 + 3_000,
+      encodeQueue,
+    });
+    const origin = { generation: 3, streamId: 'default', lifecycleEpoch: 7 };
+    const reDecideOperator = vi.fn(async () => true);
+    const getStrategyFactOrigin = vi.fn(() => ({ ...origin }));
+    manager.setPluginManager({
+      reDecideOperator,
+      getStrategyFactOrigin,
+      shouldProcessStoppedOperatorReDecision: vi.fn(() => false),
+      isQueueExecutionSuspended: vi.fn(() => false),
+      getCurrentTransmissions: vi.fn(() => defaultTransmissionSet('BG5AAA BG4IAJ 73')),
+      getOperatorRuntimeStatus: vi.fn(() => undefined),
+      isRunning: vi.fn(() => false),
+    } as any);
+    await addBasicOperator(manager, 'op1');
+    manager.start();
+
+    manager.reDecideOnLateDecodes(buildSlotPack('slot-prev', slotMs, []));
+    await vi.waitFor(() => expect(encodeQueue.push).toHaveBeenCalledTimes(1));
+
+    expect(reDecideOperator).toHaveBeenCalledWith('op1', expect.objectContaining({ startMs: slotMs }));
+    const request = encodeQueue.push.mock.calls[0][0];
+    expect(request).toMatchObject({ operatorId: 'op1', message: 'BG5AAA BG4IAJ 73' });
+    const coordinator = (manager as any).digitalFrameCoordinator;
+    const intents = coordinator.getIntentRequests(request.frameId);
+    expect(intents).toHaveLength(1);
+    expect(intents[0]).toMatchObject({ text: 'BG5AAA BG4IAJ 73', strategyOrigin: origin });
+    expect(getStrategyFactOrigin).toHaveBeenCalledWith('op1', 'default');
+  });
+
   it('keeps a too-late correction queued for the next slot', async () => {
     mockMaxSameTransmissionCount(20);
     const encodeQueue = { push: vi.fn() };
@@ -4348,7 +4490,7 @@ describe('RadioOperatorManager transmission acceptance notification', () => {
       replaceExisting: true,
       source: 'operator-edit',
     });
-    expect(manager.deferPreparedFrameToNextSlot(old.frame.frameId, 'old encode completed too late')).toBe(true);
+    expect(manager.deferPreparedFrameToNextSlot(old.frame.frameId, 'old encode completed too late', 'slot-timing')).toBe(true);
     manager.processPendingTransmissions(createSlotInfo(0));
 
     expect(encodeQueue.push).toHaveBeenCalledTimes(1);
@@ -4381,11 +4523,64 @@ describe('RadioOperatorManager transmission acceptance notification', () => {
       ],
     });
 
-    expect(manager.deferPreparedFrameToNextSlot(prepared.frame.frameId, 'not enough slot budget')).toBe(true);
+    expect(manager.deferPreparedFrameToNextSlot(prepared.frame.frameId, 'not enough slot budget', 'slot-timing')).toBe(true);
     expect((manager as any).pendingTransmissions).toEqual(expect.arrayContaining([
       expect.objectContaining({ streamId: 'stream-1', audioFrequencyHz: 1400, transmission: 'BG5AAA BG4IAJ -10' }),
       expect.objectContaining({ streamId: 'stream-2', audioFrequencyHz: 1600, transmission: 'BG5BBB BG4IAJ -08' }),
     ]));
+  });
+
+  it('reports a deferred frame as a transmit issue until the operator is confirmed on air', async () => {
+    const { manager } = createManager({
+      logBook: { id: 'log-1', name: 'Test Log', provider: {} },
+      callsign: 'BG4IAJ',
+    });
+    await addBasicOperator(manager, 'op1');
+    manager.start();
+
+    const coordinator = (manager as any).digitalFrameCoordinator;
+    const prepared = coordinator.prepareFrame({
+      slotId: `slot-${MODES.FT8.slotMs}`,
+      intents: [{ operatorId: 'op1', source: 'plugin', reason: 'cq', text: 'CQ BG4IAJ OM96' }],
+    });
+
+    expect(manager.deferPreparedFrameToNextSlot(
+      prepared.frame.frameId,
+      'audio output became unavailable before PTT: audio output is not running',
+      'audio-output-unavailable',
+    )).toBe(true);
+    expect(manager.getOperatorsStatus()[0]?.transmitIssue).toMatchObject({
+      code: 'audio-output-unavailable',
+      slotStartMs: MODES.FT8.slotMs,
+      detail: 'audio output became unavailable before PTT: audio output is not running',
+    });
+
+    manager.updateActiveTransmissionOperators(['op1']);
+    expect(manager.getOperatorsStatus()[0]?.transmitIssue).toBeUndefined();
+  });
+
+  it('does not report a transmit issue for an operator that is on air or not transmitting', async () => {
+    const { manager } = createManager({
+      logBook: { id: 'log-1', name: 'Test Log', provider: {} },
+      callsign: 'BG4IAJ',
+    });
+    const op1 = await addBasicOperator(manager, 'op1');
+    await addBasicOperator(manager, 'op2');
+    manager.start();
+    manager.updateActiveTransmissionOperators(['op2']);
+    op1.stop();
+
+    const coordinator = (manager as any).digitalFrameCoordinator;
+    const prepared = coordinator.prepareFrame({
+      slotId: 'slot-0',
+      intents: [
+        { operatorId: 'op1', source: 'plugin', reason: 'cq', text: 'CQ BG4IAJ OM96' },
+        { operatorId: 'op2', source: 'plugin', reason: 'replacement', text: 'BG5AAA BG4IAJ -10' },
+      ],
+    });
+    manager.reportTransmitIssue(prepared.frame.frameId, 'transmit-failed', 'replacement deferred');
+
+    expect(manager.getOperatorsStatus().map((status) => status.transmitIssue)).toEqual([undefined, undefined]);
   });
 
   it('requeues an on-air frame after severe output loss without mutating the physical frame', async () => {

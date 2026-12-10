@@ -20,6 +20,7 @@ import type {
 import { HamlibConnection } from '../radio/connections/HamlibConnection.js';
 import { IcomWlanConnection } from '../radio/connections/IcomWlanConnection.js';
 import { createLogger } from '../utils/logger.js';
+import { SustainedConditionLog } from '../utils/sustained-log.js';
 import type { SpectrumCoordinator } from './SpectrumCoordinator.js';
 import type { RadioSpectrumSpanController } from './RadioSpectrumSource.js';
 
@@ -30,7 +31,6 @@ const ICOM_WLAN_DISPLAY_STATE_POLL_INTERVAL_MS = 5000;
 const VOICE_STATE_POLL_INTERVAL_MS = 2000;
 const DISPLAY_STATE_RETRY_MS = 30_000;
 const RADIO_IO_BACKPRESSURE_WARN_MS = 30_000;
-const RADIO_IO_BACKPRESSURE_WARN_COOLDOWN_MS = 10_000;
 const RADIO_FRAME_SESSION_STATE_MIN_INTERVAL_MS = 2000;
 const ZOOM_CONFIRM_TIMEOUT_MS = 2000;
 const STANDARD_FREQUENCY_TOLERANCE_HZ = 1500;
@@ -142,7 +142,10 @@ export class SpectrumSessionCoordinator extends EventEmitter<SpectrumSessionCoor
   private cachedDigitalWindowState: DigitalWindowState | null = null;
   private nonDigitalFollowSyncPromise: Promise<void> | null = null;
   private radioIoBackpressureStartedAt: number | null = null;
-  private lastRadioIoBackpressureWarnAt = 0;
+  private readonly radioIoBackpressureLog = new SustainedConditionLog(
+    logger,
+    'Serial CAT queue remains busy; low-priority polling paused',
+  );
 
   constructor(
     private readonly engine: DigitalRadioEngine,
@@ -1707,6 +1710,7 @@ export class SpectrumSessionCoordinator extends EventEmitter<SpectrumSessionCoor
     const snapshot = radioManager.getActiveConnection?.()?.getRadioIoQueueSnapshot?.();
     if (!snapshot?.backpressure) {
       this.radioIoBackpressureStartedAt = null;
+      this.radioIoBackpressureLog.clear({ reason: 'spectrum-session-polling' });
       return false;
     }
 
@@ -1723,12 +1727,8 @@ export class SpectrumSessionCoordinator extends EventEmitter<SpectrumSessionCoor
     };
     logger.debug('Skipping spectrum CAT reads while radio I/O queue is busy', context);
 
-    if (
-      pauseDurationMs >= RADIO_IO_BACKPRESSURE_WARN_MS
-      && now - this.lastRadioIoBackpressureWarnAt >= RADIO_IO_BACKPRESSURE_WARN_COOLDOWN_MS
-    ) {
-      this.lastRadioIoBackpressureWarnAt = now;
-      logger.warn('Serial CAT queue remains busy; low-priority polling paused', context);
+    if (pauseDurationMs >= RADIO_IO_BACKPRESSURE_WARN_MS) {
+      this.radioIoBackpressureLog.report(context);
     }
 
     return true;

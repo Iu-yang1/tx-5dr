@@ -455,7 +455,7 @@
     "telemetryTitle": "分享匿名运行信息",
     "telemetryDescription": "开启后会持续分享少量运行信息，帮助我们判断版本分布和常见运行环境。此设置可随时关闭。",
     "uploadTitle": "提交问题日志",
-    "uploadDescription": "这是一次性提交。选择问题发生的位置和时间，只有点击下方上传按钮后才会发送。",
+    "uploadDescription": "这是一次性提交。选择问题发生的位置和时间，只有点击下方上传按钮后才会发送。提交是匿名的，完成后请把回执编号发给维护者。",
     "privacyNotice": "日志可能包含呼号、频率、网络地址、主机信息和本地路径。上传前会再次移除凭证及已登记的 Token。",
     "logSource": "日志",
     "timeRange": "时间范围",
@@ -475,14 +475,17 @@
     "uploadButton": "上传所选日志",
     "uploading": "正在整理并上传",
     "retry": "重新加载",
+    "receiptCopy": "复制",
+    "receiptCopied": "已复制",
+    "receiptCopyFailed": "复制失败，请手动选择",
     "sources": {
       "server": "TX-5DR 服务端",
-      "electron-main": "桌面应用",
+      "app": "桌面运行管理器",
       "client-tools": "浏览器网关"
     },
     "sourceDescriptions": {
       "server": "适合排查操作、解码、电台连接和大多数运行问题",
-      "electron-main": "适合排查启动、窗口、更新和桌面应用问题",
+      "app": "适合排查启动、进程生命周期、更新和桌面运行时问题",
       "client-tools": "适合排查浏览器访问和本地代理问题"
     },
     "time": {
@@ -494,7 +497,7 @@
     },
     "status": {
       "success": "日志已提交",
-      "receipt": "回执 {{id}} · {{lines}} 行 · 保留至 {{until}}",
+      "receipt": "{{lines}} 行 · 保留至 {{until}}",
       "noLogs": "这个时段内没有日志。请扩大时间范围或换一个日志。",
       "rangeTooLarge": "这个时段的日志过多，请缩短时间范围后重试。",
       "networkFailed": "上传未完成，请检查网络后重试。",
@@ -515,7 +518,20 @@
       "technicalMessage": "技术信息",
       "invalidRange": "请选择不超过 7 天、且结束时间不晚于现在的有效范围。",
       "sourcesUnavailable": "暂时无法读取日志列表，请重新打开设置后再试。",
-      "noSources": "当前安装中没有可提交的日志文件。"
+      "noSources": "当前安装中没有可提交的日志文件。",
+      "receiptLabel": "回执编号",
+      "anonymousTitle": "请把回执编号发给维护者",
+      "anonymousNotice": "日志是匿名提交的，维护者无法知道是谁提交的，也不会主动联系你。请复制上面的回执编号，连同问题描述一起发给维护者（例如提交 GitHub Issue 或在交流群里说明），维护者才能找到这份日志。",
+      "reportIssue": "在 GitHub 提交问题"
+    },
+    "history": {
+      "title": "提交记录",
+      "description": "本机保存最近 100 次提交。需要补充说明或再次联系维护者时，可以在这里找回回执编号。",
+      "empty": "还没有提交过日志。",
+      "loadFailed": "无法读取提交记录。",
+      "summary": "{{source}} · {{lines}} 行",
+      "retainedUntil": "保留至 {{until}}",
+      "expired": "已过保留期"
     }
   },
   "clientNotifications": {
@@ -593,6 +609,8 @@
     "pauseUpdateFailed": "更新通联机制暂停状态失败。"
   },
   "plugins": {
+    "actionSucceeded": "操作已完成",
+    "actionFailed": "操作失败或未返回结果",
     "tabTitle": "插件",
     "title": "插件管理",
     "description": "管理已安装的插件，并浏览插件市场。",
@@ -727,7 +745,7 @@
     "pathCopied": "已复制",
     "openDirectory": "打开目录",
     "runtime": {
-      "electron": "Electron",
+      "electron": "桌面应用",
       "docker": "Docker",
       "linuxService": "Linux Server",
       "dev": "Dev",
@@ -1022,6 +1040,34 @@
       "message": "防机器人冷却保护中，将在 {{seconds}} 秒后自动执行切换。"
     }
   },
+  "n1mm": {
+    "comOpen": "COM 已打开",
+    "comClosed": "COM 未打开",
+    "title": "N1MM / 竞赛接口",
+    "description": "保存后应用 CAT、WinKeyer 和日志广播监听服务。",
+    "cat": "CAT (TCP)",
+    "winkey": "WinKeyer (TCP)",
+    "udp": "N1MM 广播 (UDP)",
+    "enable": "启用接口",
+    "allowPtt": "允许 CAT PTT",
+    "stationCall": "参赛呼号",
+    "stationName": "N1MM 电脑名称",
+    "radio": "电台同步",
+    "fastPoll": "CW 快速频率轮询",
+    "virtualSerial": "Windows 虚拟串口",
+    "com": "N1MM COM 端口",
+    "providerHint": "使用 SerialLoom（同一 Windows 登录用户）。安装后启用其 Automation，再保存接口并创建串口。",
+    "install": "获取 SerialLoom v0.4.0",
+    "detect": "检测",
+    "ready": "驱动管理接口可用",
+    "unavailable": "未连接到 SerialLoom",
+    "windowsOnly": "需要 Windows 服务端",
+    "start": "创建 / 启动",
+    "stop": "停止",
+    "remove": "移除",
+    "connected": "TCP 已连接",
+    "disconnected": "TCP 未连接"
+  },
   "rigctld": {
     "title": "Rigctld 桥接",
     "description": "开放 Hamlib NET rigctl 端口，让 N1MM / WSJT-X / JTDX / fldigi 等软件接入当前电台。",
@@ -1064,9 +1110,10 @@
     "title": "快捷键设置",
     "description": "配置常用操作的本机快捷键。为避免误触，快捷键必须包含 Ctrl、Alt、Shift 或 Meta 中至少一个修饰键。",
     "browserScope": "浏览器端仅在当前页面获得焦点时生效；网页失焦后浏览器不会提供系统级全局快捷键。",
-    "electronScope": "Electron 端可将快捷键注册为系统级全局快捷键；应用在后台时也会触发当前主窗口中的操作。",
+    "electronScope": "桌面端可将快捷键注册为系统级全局快捷键；应用在后台时也会触发当前主窗口中的操作。",
+    "remoteReadOnly": "全局快捷键由桌面客户端统一管理，在这里只能查看。请在本机电台的窗口中修改。",
     "conflictError": "存在重复快捷键，请修改或清除冲突项后再保存。",
-    "registrationFailed": "部分 Electron 全局快捷键注册失败，可能已被系统或其他应用占用：",
+    "registrationFailed": "部分桌面端全局快捷键注册失败，可能已被系统或其他应用占用：",
     "saveSuccess": "快捷键已保存",
     "saveFailed": "保存快捷键失败",
     "savePartialTitle": "快捷键已保存，但部分未生效",

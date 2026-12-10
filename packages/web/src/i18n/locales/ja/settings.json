@@ -455,7 +455,7 @@
     "telemetryTitle": "匿名の実行情報を共有",
     "telemetryDescription": "有効にすると、バージョンの利用状況や一般的な実行環境を把握するため、少量の実行情報を定期的に共有します。いつでも無効にできます。",
     "uploadTitle": "問題のログを送信",
-    "uploadDescription": "これは一度だけの送信です。問題が起きた場所と時間を選びます。下のボタンを押すまで何も送信されません。",
+    "uploadDescription": "これは1回限りの送信です。問題が起きた場所と時間を選んでください。下のアップロードボタンを押すまで何も送信されません。送信は匿名のため、完了後に受付番号をメンテナーに伝えてください。",
     "privacyNotice": "ログにはコールサイン、周波数、ネットワークアドレス、ホスト情報、ローカルパスが含まれる場合があります。認証情報と登録済み Token は送信前に再度削除されます。",
     "logSource": "ログ",
     "timeRange": "時間範囲",
@@ -475,14 +475,17 @@
     "uploadButton": "選択したログを送信",
     "uploading": "準備して送信中",
     "retry": "再読み込み",
+    "receiptCopy": "コピー",
+    "receiptCopied": "コピーしました",
+    "receiptCopyFailed": "コピーできませんでした。手動で選択してください",
     "sources": {
       "server": "TX-5DR サーバー",
-      "electron-main": "デスクトップアプリ",
+      "app": "デスクトップ管理プロセス",
       "client-tools": "ブラウザーゲートウェイ"
     },
     "sourceDescriptions": {
       "server": "操作、デコード、無線機接続など、多くの実行時の問題に適しています",
-      "electron-main": "起動、ウィンドウ、更新、デスクトップアプリの問題に適しています",
+      "app": "起動、プロセス管理、更新、デスクトップ実行環境の診断",
       "client-tools": "ブラウザーアクセスやローカルプロキシの問題に適しています"
     },
     "time": {
@@ -494,7 +497,7 @@
     },
     "status": {
       "success": "ログを送信しました",
-      "receipt": "受付番号 {{id}} · {{lines}} 行 · {{until}} まで保持",
+      "receipt": "{{lines}} 行 · {{until}} まで保持",
       "noLogs": "この時間範囲にはログがありません。範囲を広げるか、別のログを選んでください。",
       "rangeTooLarge": "ログの量が多すぎます。時間範囲を短くしてください。",
       "networkFailed": "送信を完了できませんでした。ネットワークを確認して再試行してください。",
@@ -515,7 +518,20 @@
       "technicalMessage": "技術情報",
       "invalidRange": "現在時刻以前で、7 日以内の有効な範囲を選んでください。",
       "sourcesUnavailable": "ログ一覧を読み込めませんでした。設定を開き直してお試しください。",
-      "noSources": "このインストールには送信可能なログがありません。"
+      "noSources": "このインストールには送信可能なログがありません。",
+      "receiptLabel": "受付番号",
+      "anonymousTitle": "受付番号をメンテナーに送ってください",
+      "anonymousNotice": "ログは匿名で送信されるため、メンテナーは送信者を特定できず、こちらから連絡することもありません。上の受付番号をコピーし、問題の説明と一緒にメンテナーへ送ってください（GitHub Issue やコミュニティグループなど）。そうすることでメンテナーがこのログを見つけられます。",
+      "reportIssue": "GitHub で報告"
+    },
+    "history": {
+      "title": "送信履歴",
+      "description": "このステーションに直近 100 件の送信を保存しています。メンテナーに追加で連絡するときは、ここで受付番号を確認できます。",
+      "empty": "まだログを送信していません。",
+      "loadFailed": "送信履歴を読み込めませんでした。",
+      "summary": "{{source}} · {{lines}} 行",
+      "retainedUntil": "{{until}} まで保持",
+      "expired": "保持期間終了"
     }
   },
   "clientNotifications": {
@@ -593,6 +609,8 @@
     "pauseUpdateFailed": "交信方式の一時停止状態を更新できませんでした。"
   },
   "plugins": {
+    "actionSucceeded": "操作が完了しました",
+    "actionFailed": "操作に失敗したか、結果が返されませんでした",
     "tabTitle": "プラグイン",
     "title": "プラグイン管理",
     "description": "インストールされているプラグインを管理し、プラグイン マーケットプレイスを参照します。",
@@ -725,7 +743,7 @@
     "pathCopied": "コピーされました",
     "openDirectory": "ディレクトリを開く",
     "runtime": {
-      "electron": "Electron",
+      "electron": "デスクトップアプリ",
       "docker": "Docker",
       "linuxService": "Linux Server",
       "dev": "Dev",
@@ -1022,6 +1040,34 @@
       "message": "ロボット冷却防止保護中は、{{seconds}} 秒後に自動的に切り替えが行われます。"
     }
   },
+  "n1mm": {
+    "comOpen": "COM 使用中",
+    "comClosed": "COM 未使用",
+    "title": "N1MM / コンテスト接続",
+    "description": "保存時に CAT、WinKeyer、ログ配信を適用します。",
+    "cat": "CAT (TCP)",
+    "winkey": "WinKeyer (TCP)",
+    "udp": "N1MM 配信 (UDP)",
+    "enable": "接続を有効化",
+    "allowPtt": "CAT PTT を許可",
+    "stationCall": "コンテストコール",
+    "stationName": "N1MM PC 名",
+    "radio": "無線機同期",
+    "fastPoll": "CW 高速周波数ポーリング",
+    "virtualSerial": "Windows 仮想シリアル",
+    "com": "N1MM COM ポート",
+    "providerHint": "同じ Windows ユーザーで SerialLoom を使用します。Automation を有効にし、保存してポートを作成します。",
+    "install": "SerialLoom v0.4.0 を取得",
+    "detect": "検出",
+    "ready": "API 使用可能",
+    "unavailable": "SerialLoom 未接続",
+    "windowsOnly": "Windows サーバーが必要",
+    "start": "作成 / 開始",
+    "stop": "停止",
+    "remove": "削除",
+    "connected": "TCP 接続済み",
+    "disconnected": "TCP 未接続"
+  },
   "rigctld": {
     "title": "Rigctld ブリッジ",
     "description": "Hamlib NET の rigctl ポートを開き、N1MM / WSJT-X / JTDX / fldigi などのソフトウェアが現在の局にアクセスできるようにします。",
@@ -1064,9 +1110,10 @@
     "title": "ショートカットキーの設定",
     "description": "頻繁に使用する操作にネイティブのショートカット キーを設定します。誤って押してしまうのを避けるため、ショートカット キーには Ctrl、Alt、Shift、または Meta の修飾キーが少なくとも 1 つ含まれている必要があります。",
     "browserScope": "ブラウザは、現在のページがフォーカスされている場合にのみ有効になります。 Web ページがフォーカスから外れると、ブラウザーはシステム レベルのグローバル ショートカット キーを提供しません。",
-    "electronScope": "Electron 側はシステムレベルのグローバル ショートカット キーとして登録できます。アプリケーションがバックグラウンドにあるときは、現在のメイン ウィンドウの操作もトリガーされます。",
+    "electronScope": "デスクトップアプリでは、ショートカットをシステムレベルのグローバルショートカットとして登録でき、バックグラウンド時にも現在のメインウィンドウの操作をトリガーできます。",
+    "remoteReadOnly": "グローバル ショートカットはデスクトップ クライアントが管理しているため、ここでは表示のみできます。「このコンピュータ」の局のウィンドウで変更してください。",
     "conflictError": "ショートカットキーが重複しています。保存する前に、競合する項目を変更またはクリアしてください。",
-    "registrationFailed": "一部の Electron グローバル ショートカット キーの登録が失敗し、システムまたは他のアプリケーションによって占有されている可能性があります。",
+    "registrationFailed": "一部のデスクトップグローバルショートカットの登録に失敗しました。システムまたは他のアプリで使用されている可能性があります：",
     "saveSuccess": "ショートカットキーが保存されました",
     "saveFailed": "ショートカットキーの保存に失敗しました",
     "savePartialTitle": "ショートカット キーは保存されましたが、一部は有効になっていません。",

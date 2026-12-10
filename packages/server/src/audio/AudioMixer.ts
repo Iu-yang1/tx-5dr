@@ -51,7 +51,7 @@ export interface AudioMixerOptions {
   mixingWindowMs?: number;
   multiSignalRmsBackoffDb?: number;
   multiSignalPeakCeiling?: number;
-  /** Same UTC-adjusted clock as the digital slot and physical TX coordinators. */
+  /** Shared calibrated wall clock for slot scheduling and physical TX playback. */
   now?: () => number;
 }
 

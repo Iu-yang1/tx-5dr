@@ -126,6 +126,7 @@ export * from './schema/voice-keyer.schema.js';
 // CW Keyer Schema
 export * from './schema/cw-keyer.schema.js';
 export * from './schema/cw-decoder.schema.js';
+export * from './schema/cw-contest.schema.js';
 export * from './schema/keyboard-message.schema.js';
 export * from './schema/rtty.schema.js';
 
@@ -183,3 +184,8 @@ export * from './schema/digital-codec.schema.js';
 
 // Shared station-wide native decoder preferences
 export * from './schema/native-decode-preferences.schema.js';
+
+// Tauri desktop station bridge and live map contracts.
+export * from './schema/live.schema.js';
+export * from './schema/station-identity.schema.js';
+export * from './schema/desktop-stations.schema.js';

@@ -324,8 +324,26 @@
     "externalDescription": "Transmit a short steady tone to trigger an external antenna tuner. Make sure the frequency is clear and an antenna is connected.",
     "startToneTune": "Manual tone tune",
     "stopToneTune": "Stop tone tune {{seconds}}s",
-    "toneBusy": "The transmitter is already active, so tone tune cannot start.",
-    "toneStartFailed": "Failed to start tone tune"
+    "toneRunFailed": "Tone tuning was interrupted",
+    "toneStopFailed": "Could not stop tuning cleanly",
+    "retryStop": "Retry stopping tune",
+    "releasePendingHint": "PTT release was not confirmed. Retry stopping and verify the radio is back on receive.",
+    "radioTuneTitle": "Radio tune (TUNE)",
+    "radioTuneDescription": "The radio software generates the tune carrier at its tune power. Make sure the frequency is clear and an antenna is connected.",
+    "startRadioTune": "Start radio tune",
+    "stopRadioTune": "Stop radio tune {{seconds}}s",
+    "tuneBusy": "The transmitter is already active, so tuning cannot start.",
+    "errorTitle": {
+      "start": "Could not start tuning",
+      "run": "Tuning was interrupted",
+      "stop": "Tuning did not stop cleanly"
+    },
+    "error": {
+      "radioNotConnected": "The radio is not connected.",
+      "transmitterBusy": "A transmission is in progress. Tune after it ends.",
+      "pttReleaseUnconfirmed": "PTT release was not confirmed. Retry the stop and check whether the radio is still transmitting.",
+      "playbackInterrupted": "The tune tone playback was interrupted."
+    }
   },
   "fakeFrequency": {
     "toggle": "Virtual Frequency Offset",
@@ -463,6 +481,31 @@
     "freqSelected": "Idle frequency selected",
     "listening": "{{callsign}} listening...",
     "preparingTx": "Preparing TX...",
+    "transmitIssue": {
+      "retryHint": "Not transmitted this cycle. It will be retried automatically in the next transmit cycle.",
+      "codes": {
+        "audio-output-unavailable": {
+          "title": "Audio output not ready",
+          "description": "The transmit audio path is not running or has failed, so PTT was skipped to avoid keying without a signal. Check the radio connection and audio settings."
+        },
+        "slot-timing": {
+          "title": "Not enough time left in this cycle",
+          "description": "The complete frame no longer fits in the remaining time of this cycle, for example after enabling TX mid-cycle or a slow preparation."
+        },
+        "transmitter-busy": {
+          "title": "Transmitter busy",
+          "description": "The radio is busy with another transmission (such as voice, tuning or the tail of the previous frame), so this frame was postponed."
+        },
+        "encode-failed": {
+          "title": "Failed to generate the transmit signal",
+          "description": "The transmit waveform for this message could not be generated."
+        },
+        "transmit-failed": {
+          "title": "Transmission failed to start",
+          "description": "PTT or audio playback could not be started."
+        }
+      }
+    },
     "transmitStreams": "Parallel QSOs",
     "transmitStreamsCount": "{{count}} parallel QSOs",
     "transmitStreamLabel": "Parallel QSO {{index}}",
@@ -1281,6 +1324,18 @@
     }
   },
   "cw": {
+    "contest": {
+      "receivedZone": "Received CQ zone",
+      "score": "N1MM score",
+      "stationCall": "Contest callsign",
+      "sentZone": "Sent CQ zone",
+      "hisCall": "Other callsign",
+      "useLookup": "Use N1MM lookup",
+      "logAuthority": "Log and confirm all contest QSOs in N1MM. TX-5DR presets are independent.",
+      "observed": "Observed QSOs (session only)",
+      "workedCandidate": "Seen on band",
+      "mirrorUnavailable": "N1MM mirror inactive, stale, or not configured. Continue in N1MM."
+    },
     "title": "CW",
     "keyerTitle": "CW Keyer",
     "wpm": "WPM",

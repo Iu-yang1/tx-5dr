@@ -9,6 +9,7 @@ import {
   sanitizeDiagnosticRequestUrl,
 } from '../DiagnosticLogUploadService.js';
 import { tx5drPaths } from '../../utils/app-paths.js';
+import { DiagnosticUploadHistory } from '../DiagnosticUploadHistory.js';
 
 const roots: string[] = [];
 const fromMs = Date.parse('2026-08-21T00:00:00.000Z');
@@ -31,7 +32,7 @@ const gatewayContext = {
     version: '1.2.3',
     build_channel: 'release' as const,
     build_commit: 'abcdef0',
-    distribution: 'electron' as const,
+    distribution: 'app' as const,
     os_family: 'darwin' as const,
     arch: 'arm64' as const,
   },
@@ -72,6 +73,15 @@ describe('DiagnosticLogUploadService', () => {
     expect(result.sources[0].availableToMs).toBe(Date.parse('2026-08-21T00:30:00.000Z'));
   });
 
+  it('lists desktop supervisor and legacy desktop logs independently', async () => {
+    const { logs, temporary } = await createDirectories();
+    await writeFile(join(logs, 'app.log'), '[2026-08-21T00:30:00.000Z] supervisor\n');
+    await writeFile(join(logs, 'app.old.log'), '[2026-08-21T00:00:00.000Z] rotated\n');
+    await writeFile(join(logs, 'electron-main.log'), '[2026-08-21T00:10:00.000Z] legacy\n');
+    const service = new DiagnosticLogUploadService({ getLogsDir: async () => logs, getGatewayContext: async () => gatewayContext, getTemporaryRoot: async () => temporary });
+    expect((await service.listSources()).sources).toMatchObject([{ id: 'app', fileCount: 2 }, { id: 'electron-main', fileCount: 1 }]);
+  });
+
   it('merges rotated logs by timestamp, keeps stack lines, redacts again, and cleans the 0600 temp file', async () => {
     const { logs, temporary } = await createDirectories();
     const registeredSecret = 'registered-secret-value';
@@ -106,7 +116,12 @@ describe('DiagnosticLogUploadService', () => {
         expect(temporaryEntries).toHaveLength(1);
         const files = await readdir(join(temporary, temporaryEntries[0]));
         expect(files).toHaveLength(1);
-        expect((await stat(join(temporary, temporaryEntries[0], files[0]))).mode & 0o777).toBe(0o600);
+        const tempFileStat = await stat(join(temporary, temporaryEntries[0], files[0]));
+        expect(tempFileStat.isFile()).toBe(true);
+        expect(tempFileStat.size).toBeGreaterThan(0);
+        // Windows uses inherited NTFS ACLs; Node stat.mode does not encode them.
+        // Keep the exact privacy assertion on POSIX without inventing an ACL check.
+        if (process.platform !== 'win32') expect(tempFileStat.mode & 0o777).toBe(0o600);
         const file = (options?.body as FormData).get('file') as Blob;
         uploadedLog = gunzipSync(Buffer.from(await file.arrayBuffer())).toString('utf8');
         return new Response(null, { status: 204 });
@@ -120,13 +135,17 @@ describe('DiagnosticLogUploadService', () => {
       throw new Error(`Unexpected URL ${value}`);
     });
 
+    const history = new DiagnosticUploadHistory(async () => join(logs, '..', 'history.json'));
     const service = new DiagnosticLogUploadService({
       getLogsDir: async () => logs,
       getGatewayContext: async () => gatewayContext,
       fetch: fetchMock as typeof fetch,
       getTemporaryRoot: async () => temporary,
+      history,
     });
     const result = await service.upload({ sourceId: 'server', fromMs, toMs, feedback: '  radio stopped  ' });
+
+    expect(await service.listHistory()).toEqual([{ ...result, feedback: 'radio stopped' }]);
 
     expect(result).toMatchObject({ sourceId: 'server', lineCount: 4, includedFromMs: Date.parse('2026-08-21T00:10:00.000Z') });
     expect(uploadedLog.indexOf('oldStack')).toBeLessThan(uploadedLog.indexOf('path=/tmp/radio'));
@@ -176,7 +195,9 @@ describe('DiagnosticLogUploadService', () => {
 
     expect(getCacheDir).toHaveBeenCalledOnce();
     const uploadRoot = join(cache, 'diagnostic-uploads');
-    expect((await stat(uploadRoot)).mode & 0o777).toBe(0o700);
+    const uploadRootStat = await stat(uploadRoot);
+    expect(uploadRootStat.isDirectory()).toBe(true);
+    if (process.platform !== 'win32') expect(uploadRootStat.mode & 0o777).toBe(0o700);
     expect(await readdir(uploadRoot)).toEqual([]);
   });
 

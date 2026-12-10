@@ -10,12 +10,13 @@ ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
 ENV PATH="/usr/local/cargo/bin:${PATH}"
 
 # 设置环境变量
-ENV YARN_VERSION=4.18.1
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NODE_ENV=production
 ARG VCS_REF=development
 ARG BUILD_DATE=development
 ARG BUILD_STAMP=docker
+ARG TX5DR_BUILD_CHANNEL=nightly
+ARG TX5DR_RELEASE_VERSION=
 ARG TX5DR_CLUBLOG_API_KEY=
 
 # 显示构建信息
@@ -31,6 +32,10 @@ RUN apt-get update && apt-get install -y \
     pkg-config \
     libasound2-dev \
     libpulse-dev \
+    libopus-dev \
+    libudev-dev \
+    libusb-1.0-0-dev \
+    portaudio19-dev \
     libx11-dev \
     libxrandr-dev \
     libxinerama-dev \
@@ -45,16 +50,14 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
-# 启用Corepack并安装Yarn
-RUN corepack enable && \
-    corepack prepare yarn@${YARN_VERSION} --activate && \
-    yarn --version
+RUN corepack enable
 
 # 创建应用目录
 WORKDIR /app
 
 # 复制包管理文件以利用Docker缓存
 COPY package.json yarn.lock turbo.json ./
+RUN corepack prepare "$(node -p 'require("./package.json").packageManager')" --activate && yarn --version
 
 # 复制Yarn配置
 COPY .yarnrc.yml ./
@@ -64,14 +67,14 @@ COPY .yarn/patches/ ./.yarn/patches/
 COPY scripts ./scripts/
 
 # 创建packages目录结构并复制package.json文件
-RUN mkdir -p packages/builtin-plugins packages/client-tools packages/contracts packages/core packages/create-tx5dr-plugin packages/electron-main packages/electron-preload packages/plugin-api packages/rigctld-server packages/server packages/shared-config packages/web
+RUN mkdir -p packages/builtin-plugins packages/client-tools packages/contracts packages/core packages/create-tx5dr-plugin packages/desktop-supervisor packages/tauri-app packages/plugin-api packages/rigctld-server packages/server packages/shared-config packages/web
 COPY packages/builtin-plugins/package.json ./packages/builtin-plugins/
 COPY packages/client-tools/package.json ./packages/client-tools/
 COPY packages/contracts/package.json ./packages/contracts/
 COPY packages/core/package.json ./packages/core/
 COPY packages/create-tx5dr-plugin/package.json ./packages/create-tx5dr-plugin/
-COPY packages/electron-main/package.json ./packages/electron-main/
-COPY packages/electron-preload/package.json ./packages/electron-preload/
+COPY packages/desktop-supervisor/package.json ./packages/desktop-supervisor/
+COPY packages/tauri-app/package.json ./packages/tauri-app/
 COPY packages/plugin-api/package.json ./packages/plugin-api/
 COPY packages/rigctld-server/package.json ./packages/rigctld-server/
 COPY packages/server/package.json ./packages/server/
@@ -96,23 +99,25 @@ COPY . .
 RUN node scripts/generate-ico.js || true
 
 # 生成服务端构建元数据
-RUN node scripts/check-version-consistency.mjs && \
-    node scripts/prepare-server-build-info.mjs \
-    --channel nightly \
-    --commit "${VCS_REF}" \
-    --build-timestamp "${BUILD_DATE}" \
-    --build-stamp "${BUILD_STAMP}" \
-    --distribution docker
+RUN set -eu; \
+    node scripts/check-version-consistency.mjs; \
+    set -- --channel "${TX5DR_BUILD_CHANNEL}" --commit "${VCS_REF}" \
+      --build-timestamp "${BUILD_DATE}" --build-stamp "${BUILD_STAMP}" --distribution docker; \
+    if [ "${TX5DR_BUILD_CHANNEL}" = release ]; then \
+      test -n "${TX5DR_RELEASE_VERSION}"; \
+      set -- "$@" --version "${TX5DR_RELEASE_VERSION}"; \
+    else \
+      test -z "${TX5DR_RELEASE_VERSION}"; \
+    fi; \
+    node scripts/prepare-server-build-info.mjs "$@"
 
 # Compile for the container's real CPU architecture: neither x64 nor arm64
 # may accidentally ship a host-architecture .node binary.
-RUN cargo build --manifest-path packages/mfsk-native/Cargo.toml --release \
-    && cp packages/mfsk-native/target/release/libtx5dr_mfsk_native.so packages/mfsk-native/mfsk-native.node \
-    && node packages/mfsk-native/smoke.cjs
+RUN node scripts/build-mfsk-native.mjs
 
 # 构建应用
 RUN echo "Building application for $(uname -m)..." && \
-    TX5DR_CLUBLOG_API_KEY="$TX5DR_CLUBLOG_API_KEY" yarn build
+    TX5DR_CLUBLOG_API_KEY="$TX5DR_CLUBLOG_API_KEY" yarn build --filter=@tx5dr/server... --filter=@tx5dr/web... --filter=@tx5dr/client-tools... --filter=@tx5dr/rigctld-server...
 
 # A Docker production image must not retain the compiled comparison modules
 # emitted by the common TypeScript build. Only the staging builder is pruned.
@@ -124,7 +129,7 @@ RUN node scripts/prune-wsjtx-comparison.mjs /app
 RUN rm -rf node_modules/wsjtx-lib && \
     yarn cache clean && \
     rm -rf .yarn/cache .yarn/unplugged && \
-    rm -rf packages/*/src packages/*/test && \
+    rm -rf packages/*/src packages/*/test packages/mfsk-native/target packages/tauri-app/src-tauri/target && \
     rm -rf scripts/generate-ico.js && \
     rm -rf node_modules/.cache \
     packages/*/node_modules/.cache

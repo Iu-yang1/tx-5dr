@@ -1,4 +1,6 @@
 import { api, WSClient } from '@tx5dr/core';
+import { PluginUserActionResultPayloadSchema, WSMessageType } from '@tx5dr/contracts';
+import { createClientId } from '../utils/clientId';
 import type {
   OperatorRuntimeSlot,
   SpectrumKind,
@@ -472,6 +474,48 @@ export class RadioService {
     if (this.isConnected) {
       this.wsClient.send('pluginUserAction', { pluginName, actionId, operatorId, payload });
     }
+  }
+
+  /** Correlated result path for settings controls; existing quick actions remain fire-and-forget. */
+  invokePluginUserAction(
+    pluginName: string,
+    actionId: string,
+    operatorId?: string,
+    payload?: unknown,
+    timeoutMs = 8000,
+  ): Promise<unknown> {
+    if (!this.isConnected) return Promise.resolve(null);
+    const requestId = createClientId();
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = (value: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.wsClient.offWSEvent('pluginUserActionResult', onResult);
+        this.wsClient.offWSEvent('disconnected', onDisconnected);
+        this.wsClient.offWSEvent('reconnecting', onDisconnected);
+        resolve(value);
+      };
+      const onResult = (value: unknown) => {
+        const parsed = PluginUserActionResultPayloadSchema.safeParse(value);
+        if (!parsed.success) return;
+        const result = parsed.data;
+        if (result.requestId === requestId && result.pluginName === pluginName
+          && result.actionId === actionId && result.operatorId === operatorId) finish(result.result ?? null);
+      };
+      const onDisconnected = () => finish(null);
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      this.wsClient.onWSEvent('pluginUserActionResult', onResult);
+      this.wsClient.onWSEvent('disconnected', onDisconnected);
+      this.wsClient.onWSEvent('reconnecting', onDisconnected);
+      try {
+        this.wsClient.send(WSMessageType.PLUGIN_USER_ACTION, { pluginName, actionId, operatorId, requestId, payload });
+      } catch (error) {
+        logger.warn('Failed to send plugin user action', error);
+        finish(null);
+      }
+    });
   }
   
   /**

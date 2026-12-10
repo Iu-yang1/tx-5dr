@@ -52,6 +52,9 @@ export const WS_MESSAGE_EVENT_MAP: Record<string, string> = {
   [WSMessageType.LOGBOOK_HEALTH_CHANGED]: 'logbookHealthChanged',
   [WSMessageType.LOGBOOK_WRITE_FAILED]: 'logbookWriteFailed',
   [WSMessageType.LOGBOOK_CHANGE_NOTICE]: 'logbookChangeNotice',
+  [WSMessageType.PSKREPORTER_RECEPTION_UPDATE]: 'pskreporterReceptionUpdate',
+  [WSMessageType.LIVE_DECODES]: 'liveDecodes',
+  [WSMessageType.LIVE_SELECT_TARGET_RESULT]: 'liveSelectTargetResult',
 
   // 频率相关事件
   [WSMessageType.FREQUENCY_CHANGED]: 'frequencyChanged',
@@ -125,6 +128,7 @@ export const WS_MESSAGE_EVENT_MAP: Record<string, string> = {
   [WSMessageType.PLUGIN_LIST]: 'pluginList',
   [WSMessageType.PLUGIN_STATUS_CHANGED]: 'pluginStatusChanged',
   [WSMessageType.PLUGIN_DATA]: 'pluginData',
+  [WSMessageType.PLUGIN_USER_ACTION_RESULT]: 'pluginUserActionResult',
   [WSMessageType.PLUGIN_LOG]: 'pluginLog',
   [WSMessageType.PLUGIN_RUNTIME_LOG]: 'pluginRuntimeLog',
   [WSMessageType.PLUGIN_RUNTIME_LOG_HISTORY]: 'pluginRuntimeLogHistory',

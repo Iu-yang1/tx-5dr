@@ -1,6 +1,6 @@
 {
   "name": "@tx5dr/server",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "type": "module",
   "main": "dist/index.js",
   "exports": {
@@ -60,11 +60,13 @@
     "rasterwave-node": "0.6.0",
     "rubato-fft-node": "^0.2.0",
     "serialport": "^13.0.0",
-    "tci-client-node": "https://github.com/boybook/tci-client-node.git#commit=7359e718e4b0efe97ef7e2172754b397c36a6b16",
+    "tci-client-node": "0.5.5",
     "wav": "^1.0.2",
     "xstate": "^5.23.0",
     "zod": "^4.6.7",
-    "zod-to-json-schema": "^3.24.5"
+    "zod-to-json-schema": "^3.24.5",
+    "bonjour-service": "^1.4.4",
+    "mqtt": "^5.16.1"
   },
   "devDependencies": {
     "@statelyai/inspect": "^0.7.2",

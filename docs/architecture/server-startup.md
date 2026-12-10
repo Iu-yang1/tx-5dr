@@ -121,24 +121,42 @@ activation 负责长生命周期后台行为，只能在 bootstrap 完成后开�
 独立宿主通过 Node `fork()` 与 `advanced` 二进制 IPC 运行。操作目录中的运行时
 schema 是调用白名单；请求、结果、事件与快照均绑定宿主代次。同步查询读取门面
 快照，原生 I/O 仍由 Runtime 的唯一队列调度。频谱帧保留一个正在发送帧和一个
-最新待发送帧，旧会话消息不能更新新连接。
+最新待发送帧，旧会话消息不能更新新连接。不符合 schema 的单个遥测帧或事件在 worker
+内丢弃，错误诊断上下文降级为可传输的字符串；只有超时、全局锁超时、宿主退出或
+协议信封损坏才使宿主失效。
 
 原生调用的开始、结束与时限由 `HamlibNativeMonitor` 记录；父进程同时监督执行
 进展和心跳，心跳正常不能掩盖原生调用挂起。等待超时使旧 Runtime 永久失效，
 不会释放该实例继续执行新 I/O。独立宿主必须确认退出后才能创建替代进程；进程内
 宿主失效后需要重启服务。worker 没有自己的重连循环，重建继续由
-`PhysicalRadioManager` 的会话流程及现有五次退避重连负责。
+`PhysicalRadioManager` 的会话流程负责：非主动断线按 2/4/8/16/30 秒退避后以
+60 秒间隔持续重连，不设次数上限，直到电台恢复或用户停止重连。宿主致命故障即使
+发生在电源操作或主动断开窗口内也会触发重建，不能让状态机停在已失效的门面上。
+开机 `setPowerstat` 的时限为 60 秒，容忍 ICOM 等机型较慢的唤醒。
 
 电台型号与配置项查询经过相同宿主边界，父进程缓存解码后的元数据，无活动连接
 时使用短生命周期宿主。普通服务启动不加载 Hamlib 原生模块。为保持公开 Plugin API
 兼容，明确使用 `host:hamlib` Rotator 的插件仍会按需在 Host 进程加载其原生依赖；
 该 Rotator 实例不属于电台 CAT worker 的恢复范围。
 
-宿主故障先撤销旧发射意图与音频帧。新会话完成 bootstrap、PTT-off 应答及可用
-读回检查、物理发射租约清理后，`RadioBridge` 才恢复引擎。操作员自动化只保存
-启用意图，并在下一完整时隙通过现有 Host 重新决策；旧命令不重放。用户停止、
-配置或 Profile 变化、策略门禁变化会取消相应恢复。语音按键、测试音和旧 CW
-消息不自动恢复。终止 worker 不代表物理 PTT 已经释放。
+宿主故障先撤销旧发射意图与音频帧。新会话必须确认电台未在发射：PTT-off 被应答，
+或电台明确拒绝该命令（command rejected / not implemented / feature not available，
+不含可能来自乱码应答的 protocol error）且读回为 RX（无读回的机型 Hamlib 返回
+缓存值，因此静默失败不能用读回豁免）；读回因 CAT 队列繁忙被跳过时短暂重试。随后清理物理发射
+租约，`RadioBridge` 才恢复引擎并确认恢复。确认前维护门禁丢弃全部发射请求，但不
+拒绝用户启停操作员，手动操作取代保存的意图；确认后普通发射不再受恢复门禁限制。恢复门禁独立于
+模式切换、插件换频等维护窗口，故障发生在这些窗口内同样保存意图，窗口结束也不
+会提前解除恢复门禁。租约未回到 idle 时物理发射协调器继续阻止键控，
+`RadioBridge` 在连接保持期间按 5/10/20/30/60 秒退避重试释放，回到 idle 后继续
+恢复引擎与保存的自动化意图。操作员自动化只保存启用意图，并在
+引擎运行后的下一完整时隙通过现有 Host 重新决策；旧命令不重放。引擎重启较慢时
+意图继续等待；停止引擎、用户停止、配置或 Profile 变化、策略门禁变化会取消相应
+恢复。语音按键、测试音和旧 CW 消息不自动恢复。终止 worker 不代表物理 PTT 已经
+释放。
+
+正常关闭独立宿主时先请求 Runtime 断开并关闭 rig，超时后才发信号终止。SIGKILL
+后未能及时确认退出的宿主会继续阻止替代宿主，直到观察到旧进程退出。父进程消失时
+worker 自行有界退出；终端中断信号由父进程的关闭流程处理。
 
 ### 通用约束
 
@@ -223,6 +241,34 @@ rigctld 优先报告连接的物理 VFO；后端明确不支持 VFO 命令时保
 - `RadioBridge.test.ts`：连接事件投影不执行连接期写频
 - `HamlibConnection.test.ts` / `IcomWlanConnection.test.ts`：关键 I/O 串行化、复合切换与低优先级让路
 
+## Local network announcement
+
+After startup completes and the signal handlers are installed,
+`StationDiscoveryAdvertiser` announces the station as DNS-SD `_tx5dr._tcp` when
+`resolveStationAdvertisement` allows it:
+
+- never with the `local` remote access preset;
+- with the `lan` preset, by default for Electron, Linux service and generic
+  servers;
+- with the `public` preset, or for Docker, Android and development servers, only
+  with `TX5DR_DISCOVERY=1`. `TX5DR_DISCOVERY=0` always turns it off.
+
+The announced port is the browser-facing Web entrypoint
+(`TX5DR_DISCOVERY_HTTPS_PORT`, else `TX5DR_DISCOVERY_PORT`, `WEB_PORT` or
+`TX5DR_HTTP_PORT`). TXT records carry only the version, the station instance ID
+and the protocol. Address records are published under `tx5dr-<instance id
+prefix>.local`, never the machine's host name, which would expose it and compete
+with the operating system's own mDNS responder.
+
+`AuthManager.onRemoteAccessChanged` re-evaluates the announcement after a saved
+preset change, and a 30-second check of the machine's addresses republishes it
+after a network change. When nothing is announced, the mDNS socket is closed.
+
+Discovery starts in the background and never blocks or fails startup. A failed
+bind of UDP 5353 is logged once and closes the socket without retrying; the next
+preset or address change tries again. Shutdown withdraws the announcement before
+the engine stops.
+
 ## Station test composition
 
 Station tests select external audio device ports before discovery and keep the
@@ -230,3 +276,23 @@ normal resource plan, sidecar, radio bootstrap and TX coordinator. Profile
 handover must finish stopping the previous engine before switching; a failed
 stop retains the previous Profile. Audio peers are independent of radio type.
 See [Station testing](station-testing.md) for lifetime and physical permission.
+
+### Tauri renderer termination
+
+The embedded main WebView listens for WebKitGTK process termination. At most one automatic recovery attempt per minute navigates to a newly authenticated URL of the existing ready station. It never starts or restarts the backend or replays transmit intent. The server remains responsible for releasing connection-owned PTT and keyers on WebSocket disconnect. If the backend is unavailable or recovery repeatedly fails, the existing explicit tray recovery remains available. Windows uses the WebView2 ProcessFailed event for main render-process exits and the same ready-station recovery path. Browser-process exit requires environment recreation and is not treated as a renderer exit. macOS uses the Tauri builder's native web-content-process termination callback rather than replacing Wry's navigation delegate. The three OS paths share a single main-window recovery budget. Platform runtime verification remains outstanding.
+
+### Desktop process memory diagnostics
+
+The supervisor samples the Tauri host's descendant WebView processes asynchronously once per minute. Windows uses the process table's WebView2 renderer classification and private committed bytes; Linux uses WebKit process names, RSS and private clean/dirty pages where readable. These metrics describe processes, not logical windows (a renderer can be shared). Only host descendants are included: the sample explicitly reports its attribution scope and never substitutes zero for unavailable private memory. macOS XPC WebKit services cannot reliably be attributed using the parent process tree and are reported as unsupported rather than including unrelated applications. An authenticated local control RPC exposes the last 30 samples at `/memory/snapshots`; no radio or PTT control is performed by the sampler.
+
+### Windows browser-process failure
+
+A WebView2 browser-process exit takes the recreation path instead of the renderer reload path. It destroys the embedded/shell windows (remote station profiles are not deliberately destroyed), waits for their window registrations to disappear, and opens a fresh embedded main window against the ready server. Secondary embedded windows can be reopened through their original entry points. No server restart, data-directory deletion or PTT replay is performed. Manual tray recovery also recreates the embedded windows if normal navigation reports failure. Real WebView2 browser crash injection is still required.
+
+### macOS renderer RSS attribution
+
+The macOS host now queries each WKWebView's live content-process PID on its native UI thread through the optional WebKit `_webProcessIdentifier` SPI. The project already enables macOS private APIs for direct distribution. The selector is checked before use; unsupported OS versions report unavailable attribution without interrupting operation. The authenticated supervisor measures RSS only for these PIDs, verifies the WebKit process identity and deduplicates shared renderers. Private memory remains unknown rather than fabricating a value. No browser-supplied process identifiers are accepted through the public station bridge. This diagnostic is best-effort and not a release gate for radio operation.
+
+### Native updater transaction
+
+The host advertises native automatic update only when its compiled configuration includes a verification public key, and the selected architecture/runtime artifact carries a signature. A manual installer remains available without a key. The selected artifact is re-resolved and compared before station drain, then checked again in the authenticated prepare RPC. Native update operations are serialized. After a successful safe drain the supervisor marks its embedded runtime idle, and an installation failure requests application restart so a dead supervisor is not left behind. Production signing and upgrade testing require the matching signing key; candidate builds may remain unsigned.

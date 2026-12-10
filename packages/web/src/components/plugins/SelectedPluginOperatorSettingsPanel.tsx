@@ -289,6 +289,7 @@ export const SelectedPluginOperatorSettingsPanel = forwardRef<SelectedPluginOper
                     ) : (
                       <PluginOperatorSettingsForm
                         plugin={plugin}
+                        operatorId={operator.id}
                         settings={settingsMap[operator.id] ?? {}}
                         originalSettings={originalSettingsMap[operator.id] ?? {}}
                         onChange={(key, value) => handleChange(operator.id, key, value)}

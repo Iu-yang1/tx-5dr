@@ -1,14 +1,16 @@
-import { pathToFileURL } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { MFSK_NATIVE_MODULE_PATH } from '../decode/MfskNativeAdapter.js';
+import { validateNativeModule, MFSK_NATIVE_MODULE_PATH } from '../decode/MfskNativeAdapter.js';
 
-const loadNative=createRequire(import.meta.url);
+const loadNative = createRequire(import.meta.url);
 
 /**
  * Native module diagnostic script — runs as an isolated child process.
  *
  * Sequentially attempts to import each native module used by the server.
- * The parent process (electron-main) reads stdout line-by-line to determine
+ * The desktop supervisor reads stdout line-by-line to determine
  * which modules loaded and which failed or crashed the process.
  *
  * Protocol (one line per event, flushed immediately):
@@ -49,11 +51,19 @@ function defaultWriteLine(line: string): void {
 
 export async function runNativeModulePreflight({
   importer = (moduleName: string) => moduleName==='mfsk-native'
-    ? Promise.resolve(loadNative(MFSK_NATIVE_MODULE_PATH)) : import(moduleName),
+    ? Promise.resolve().then(() => {
+      const result = validateNativeModule(loadNative(MFSK_NATIVE_MODULE_PATH));
+      if (!result.ready) throw new Error(result.reason);
+      return result.module;
+    }) : import(moduleName),
   writeLine = defaultWriteLine,
+  platform = process.platform,
+  arch = process.arch,
 }: {
   importer?: NativeModuleImporter;
   writeLine?: NativeModuleLineWriter;
+  platform?: NodeJS.Platform;
+  arch?: string;
 } = {}): Promise<boolean> {
   let blockingFailure = false;
 
@@ -63,7 +73,8 @@ export async function runNativeModulePreflight({
       await importer(mod);
       writeLine(`OK:${mod}`);
     } catch (err: unknown) {
-      if (!DEGRADABLE_NATIVE_MODULES.has(mod)) {
+      const optionalOnnx = mod === 'onnxruntime-node' && platform === 'darwin' && arch === 'x64';
+      if (!DEGRADABLE_NATIVE_MODULES.has(mod) && !optionalOnnx) {
         blockingFailure = true;
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -80,9 +91,16 @@ export async function main(): Promise<number> {
   return allOk ? 0 : 1;
 }
 
-const isDirectRun = process.argv[1] ? import.meta.url === pathToFileURL(process.argv[1]).href : false;
+export function isDirectEntryRun(entry: string | undefined = process.argv[1], moduleUrl = import.meta.url): boolean {
+  if (!entry) return false;
+  try {
+    return fs.realpathSync(fileURLToPath(moduleUrl)) === fs.realpathSync(path.resolve(entry));
+  } catch {
+    return false;
+  }
+}
 
-if (isDirectRun) {
+if (isDirectEntryRun()) {
   main().then((exitCode) => {
     process.exitCode = exitCode;
   }).catch((err) => {

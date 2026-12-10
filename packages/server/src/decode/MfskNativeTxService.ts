@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { resolveMfskWorkerEntry } from './mfsk-worker-path.js';
 import { setTimeout as waitMs } from 'node:timers/promises';
 import {
   type DigitalCodecMode, type Q65Submode,
@@ -226,7 +226,7 @@ export class MfskNativeTxService {
 /** Child-process encoder: does not execute Rust DSP on the Fastify thread. */
 export function encodeMfskInChild(request:MfskTxRequest,signal?:AbortSignal):Promise<MfskTxWaveform> {
   return new Promise((resolve,reject)=>{
-    const entry=fileURLToPath(new URL('./mfsk-tx-worker.js',import.meta.url));
+    const entry=resolveMfskWorkerEntry('tx');
     const child=fork(entry,[],{
       execArgv:[],serialization:'advanced',stdio:['ignore','ignore','pipe','ipc'],
     });
@@ -242,7 +242,7 @@ export function encodeMfskInChild(request:MfskTxRequest,signal?:AbortSignal):Pro
     if(signal?.aborted){onAbort();return;}
     signal?.addEventListener('abort',onAbort,{once:true});
     child.on('error',fail);
-    child.on('exit',(code)=>{if(!complete)fail(new Error(`Native TX encoder exited ${code}`));});
+    child.on('exit',(code,exitSignal)=>{if(!complete)fail(new Error(`Native TX encoder exited before reply: ${code ?? exitSignal}`));});
     child.on('message',(payload:unknown)=>{
       if(complete)return;
       if(!payload||typeof payload!=='object')return fail(new Error('Invalid native TX IPC reply'));
@@ -258,12 +258,14 @@ export function encodeMfskInChild(request:MfskTxRequest,signal?:AbortSignal):Pro
       for(let i=0;i<samples.length;i++)samples[i]=data.readFloatLE(i*4);
       complete=true;clearTimeout(timeout);
       signal?.removeEventListener('abort',onAbort);
-      child.kill();
+      // A validated full reply is the acknowledgement. Close IPC only now;
+      // the worker exits naturally after observing the disconnect.
+      if(child.connected)child.disconnect();
       resolve({audioData:samples,sampleRate:12000,canonicalText:reply.canonicalText});
     });
     child.send({mode:request.mode,text:request.text,operatorId:request.operatorId,
       audioFrequencyHz:request.audioHz,
       ...(request.q65Submode?{q65Submode:request.q65Submode}:{}),
-      ...(request.mskPeriodSeconds?{mskPeriodSeconds:request.mskPeriodSeconds}:{})});
+      ...(request.mskPeriodSeconds?{mskPeriodSeconds:request.mskPeriodSeconds}:{})},error=>{if(error)fail(error);});
   });
 }

@@ -162,6 +162,13 @@ export enum WSMessageType {
   LOGBOOK_WRITE_FAILED = 'logbookWriteFailed',
   // 仅通知的日志本变更事件（专用于日志本WS）
   LOGBOOK_CHANGE_NOTICE = 'logbookChangeNotice',
+  // PSK Reporter reception feedback for the followed callsigns (live WS only)
+  PSKREPORTER_RECEPTION_UPDATE = 'pskreporterReceptionUpdate',
+  // Decodes of the latest receive slots, analysed per operator (live WS only)
+  LIVE_DECODES = 'liveDecodes',
+  // Pick a heard station as an operator's QSO target from the live map, and its answer (live WS only)
+  LIVE_SELECT_TARGET = 'liveSelectTarget',
+  LIVE_SELECT_TARGET_RESULT = 'liveSelectTargetResult',
   
   // ===== 电台连接管理 =====
   RADIO_STATUS_CHANGED = 'radioStatusChanged',
@@ -294,6 +301,7 @@ export enum WSMessageType {
   GET_PLUGIN_RUNTIME_LOG_HISTORY = 'getPluginRuntimeLogHistory',
   PLUGIN_RUNTIME_LOG_HISTORY = 'pluginRuntimeLogHistory',
   PLUGIN_USER_ACTION = 'pluginUserAction',
+  PLUGIN_USER_ACTION_RESULT = 'pluginUserActionResult',
   PLUGIN_PAGE_PUSH = 'pluginPagePush',
   PLUGIN_PANEL_META = 'pluginPanelMeta',
   PLUGIN_PANEL_CONTRIBUTIONS_CHANGED = 'pluginPanelContributionsChanged',
@@ -463,14 +471,30 @@ export const TuneToneStartPayloadSchema = z.object({
 });
 export type TuneToneStartPayload = z.infer<typeof TuneToneStartPayloadSchema>;
 
+/**
+ * How a tune carrier is produced:
+ * - `audio-tone`: TX-5DR keys PTT and transmits a sine tone at the normal drive level.
+ * - `radio-tune`: the radio software's own TUNE function generates the carrier and
+ *   applies its tune power; TX-5DR only switches it on and off.
+ */
+export const TuneMethodSchema = z.enum(['audio-tone', 'radio-tune']);
+export type TuneMethod = z.infer<typeof TuneMethodSchema>;
+
 export const TuneToneStatusSchema = z.object({
   active: z.boolean(),
+  /** Method in use while active, otherwise the method the next start will use. */
+  method: TuneMethodSchema,
   toneHz: z.number().nullable(),
   startedAt: z.number().nullable(),
   maxDurationMs: z.number(),
   error: z.string().optional(),
+  /** Which part of the tune the error belongs to: starting it, while on the air, or stopping it. */
+  errorStage: z.enum(['start', 'run', 'stop']).optional(),
+  /** A stop could not confirm the PTT release; stopping again retries it. */
+  releasePending: z.boolean().optional(),
 });
 export type TuneToneStatus = z.infer<typeof TuneToneStatusSchema>;
+export type TuneToneErrorStage = NonNullable<TuneToneStatus['errorStage']>;
 
 export const SquelchStatusSchema = z.object({
   supported: z.boolean(),
@@ -1033,6 +1057,37 @@ export const QsoPersistenceStatusSchema = z.object({
 });
 export type QsoPersistenceStatus = z.infer<typeof QsoPersistenceStatusSchema>;
 
+/**
+ * Why a planned transmission did not reach the air in a slot.
+ * - audio-output-unavailable: the audio output path was not ready or failed
+ * - slot-timing: the complete frame no longer fit in the remaining slot time
+ * - transmitter-busy: the physical transmitter was held by another transmission
+ * - encode-failed: the transmit waveform could not be generated
+ * - transmit-failed: PTT or physical playback failed for another reason
+ */
+export const OperatorTransmitIssueCodeSchema = z.enum([
+  'audio-output-unavailable',
+  'slot-timing',
+  'transmitter-busy',
+  'encode-failed',
+  'transmit-failed',
+]);
+export type OperatorTransmitIssueCode = z.infer<typeof OperatorTransmitIssueCodeSchema>;
+
+/**
+ * The latest transmit failure of an operator. It belongs to one slot and is
+ * cleared once the operator is confirmed on air.
+ */
+export const OperatorTransmitIssueSchema = z.object({
+  code: OperatorTransmitIssueCodeSchema,
+  /** Slot start timestamp (ms) of the transmission that did not reach the air. */
+  slotStartMs: z.number().nonnegative(),
+  /** Technical reason in English, for diagnosis. */
+  detail: z.string().max(500),
+  occurredAt: z.number().nonnegative(),
+});
+export type OperatorTransmitIssue = z.infer<typeof OperatorTransmitIssueSchema>;
+
 export const OperatorStatusSchema = z.object({
   id: z.string(),
   isActive: z.boolean(),
@@ -1040,6 +1095,7 @@ export const OperatorStatusSchema = z.object({
   isTransmitting: z.boolean(), // 是否已授予策略自动发射许可（发射开关状态）
   isInActivePTT: z.boolean().optional(), // 该操作员的音频是否正在被实际播放
   hasTransmitIntent: z.boolean().optional(), // 当前策略是否有可在合法周期发射的有效内容
+  transmitIssue: OperatorTransmitIssueSchema.optional(), // 最近一次计划发射却未能实际发射的原因
   currentTransmissions: z.array(StrategyTransmissionSchema).optional(),
   currentSlot: z.string().optional(),
   context: z.object({
@@ -1303,6 +1359,8 @@ export const WSServerHandshakeCompleteMessageSchema = WSBaseMessageSchema.extend
   type: z.literal(WSMessageType.SERVER_HANDSHAKE_COMPLETE),
   data: z.object({
     serverVersion: z.string().optional(),
+    /** Full source commit of the server build. */
+    sourceSha: z.string().optional(),
     supportedFeatures: z.array(z.string()).optional(),
     finalEnabledOperatorIds: z.array(z.string()).optional(),
     finalSelectedOperatorId: z.string().nullable().optional(),
@@ -1853,6 +1911,10 @@ export const WSAccessDeniedDataSchema = z.object({
     'authentication_timeout',
     'handshake_timeout',
     'ip_limit_reached',
+    /** The token is missing, invalid, revoked or expired (live map socket). */
+    'unauthenticated',
+    /** The token's role does not allow this socket (live map socket). */
+    'forbidden',
   ]),
   current: z.number().int().nonnegative().optional(),
   limit: z.number().int().positive().optional(),
@@ -1940,6 +2002,19 @@ export const WSPluginUserActionMessageSchema = WSBaseMessageSchema.extend({
   data: PluginUserActionPayloadSchema,
 });
 export type WSPluginUserActionMessage = z.infer<typeof WSPluginUserActionMessageSchema>;
+
+export const PluginUserActionResultPayloadSchema = z.object({
+  pluginName: z.string(),
+  actionId: z.string(),
+  operatorId: z.string().optional(),
+  requestId: z.string().min(1).max(128),
+  result: z.unknown(),
+});
+export type PluginUserActionResultPayload = z.infer<typeof PluginUserActionResultPayloadSchema>;
+export const WSPluginUserActionResultMessageSchema = WSBaseMessageSchema.extend({
+  type: z.literal(WSMessageType.PLUGIN_USER_ACTION_RESULT),
+  data: PluginUserActionResultPayloadSchema,
+});
 
 // 联合所有WebSocket消息类型
 export const WSMessageSchema = z.discriminatedUnion('type', [
@@ -2079,6 +2154,7 @@ export const WSMessageSchema = z.discriminatedUnion('type', [
   WSGetPluginRuntimeLogHistoryMessageSchema,
   WSPluginRuntimeLogHistoryMessageSchema,
   WSPluginUserActionMessageSchema,
+  WSPluginUserActionResultMessageSchema,
 ]);
 
 // ===== 导出消息类型 =====
@@ -2246,6 +2322,9 @@ export interface DigitalRadioEngineEvents {
   logbookUpdated: (data: { logBookId: string; statistics: z.infer<typeof LogBookStatisticsSchema>; operatorId?: string }) => void;
   logbookHealthChanged: (data: { logBookId: string; health: z.infer<typeof LogbookHealthSchema> }) => void;
   logbookWriteFailed: (data: z.infer<typeof WSLogbookWriteFailedMessageSchema>['data']) => void;
+  pskreporterReceptionUpdate: (data: import('./pskreporter.schema.js').PSKReporterReceptionUpdate) => void;
+  liveDecodes: (data: import('./live.schema.js').LiveDecodesUpdate) => void;
+  liveSelectTargetResult: (data: import('./live.schema.js').LiveSelectTargetResult) => void;
   textMessage: (data: z.infer<typeof WSTextMessageSchema>['data']) => void;
 
   /** @deprecated Tuner state is now delivered via radioCapabilityChanged event (id='tuner_switch') */
@@ -2321,6 +2400,7 @@ export interface DigitalRadioEngineEvents {
     data?: unknown;
   }) => void;
   pluginPanelMeta: (data: import('./plugin.schema.js').PluginPanelMetaPayload) => void;
+  pluginUserActionResult: (data: PluginUserActionResultPayload) => void;
   pluginPanelContributionsChanged: (data: import('./plugin.schema.js').PluginUIPanelContributionGroup) => void;
   pluginRemoteReplyToDecode: (data: { operatorId: string; callsign: string; modifiers?: number }) => void;
   pluginRemoteClearDecodes: (data: { operatorId: string; window?: number }) => void;

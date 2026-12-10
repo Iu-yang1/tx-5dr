@@ -316,27 +316,45 @@
     "dontRemind": "次回から表示しない"
   },
   "tuner": {
-    "control": "自然なコントロール",
-    "switch": "空調整スイッチ",
-    "auto": "自動自然調整",
-    "manual": "マニュアルチューニング",
+    "control": "アンテナチューナー",
+    "switch": "チューナースイッチ",
+    "auto": "オートチューナー",
+    "manual": "手動チューニング",
     "tuning": "チューニング中...",
-    "enabled": "天屯は有効です",
-    "disabled": "天屯は無効です",
-    "enableFirst": "まず、Tiantun を有効にしてください",
-    "enableFirstDesc": "マニュアルチューニングを行う前に、ナチュラルチューニングスイッチをオンにする必要があります。",
-    "tuningStarted": "天屯が始まりました",
+    "enabled": "チューナーを有効にしました",
+    "disabled": "チューナーを無効にしました",
+    "enableFirst": "先にチューナーを有効にしてください",
+    "enableFirstDesc": "手動チューニングの前にチューナースイッチをオンにしてください。",
+    "tuningStarted": "チューニングを開始しました",
     "startFailed": "手動チューニングの開始に失敗しました",
-    "toggleFailed": "天候調整ステータスの切り替えに失敗しました",
-    "builtInTitle": "内蔵無線機チューナー",
-    "builtInDescription": "無線レポートを使用した自動空調整機能。",
-    "builtInUnsupported": "現在の無線機は、内蔵のアンテナチューナー機能を報告しません。",
-    "externalTitle": "外部チューニング",
-    "externalDescription": "外部の空中チューニングをトリガーするために短期間の単一トーンを発します。周波数が空いているか、アンテナが接続されているかを確認してください。",
-    "startToneTune": "マニュアルモノトーンチューニング",
-    "stopToneTune": "単調チューニングを停止 {{seconds}}s",
-    "toneBusy": "現在送信中のため、モノトーンチューニングを開始できません。",
-    "toneStartFailed": "モノトーンチューニングの開始に失敗しました"
+    "toggleFailed": "チューナーの切り替えに失敗しました",
+    "builtInTitle": "内蔵アンテナチューナー",
+    "builtInDescription": "無線機が報告する内蔵チューナー機能を使用します。",
+    "builtInUnsupported": "現在の無線機は内蔵アンテナチューナー機能を報告していません。",
+    "externalTitle": "外部アンテナチューナー",
+    "externalDescription": "短時間の単一トーンを送信して外部アンテナチューナーを動作させます。周波数が空いていること、アンテナが接続されていることを確認してください。",
+    "startToneTune": "トーンで手動チューニング",
+    "stopToneTune": "トーンチューニングを停止 {{seconds}}s",
+    "toneRunFailed": "トーンチューニングが中断されました",
+    "toneStopFailed": "チューニングを正常に停止できませんでした",
+    "retryStop": "チューニング停止を再試行",
+    "releasePendingHint": "PTT の解除を確認できませんでした。停止を再試行し、無線機が受信に戻ったことを確認してください。",
+    "radioTuneTitle": "無線機チューン（TUNE）",
+    "radioTuneDescription": "無線機ソフトウェアがチューン電力でキャリアを生成します。周波数が空いていること、アンテナが接続されていることを確認してください。",
+    "startRadioTune": "無線機チューンを開始",
+    "stopRadioTune": "無線機チューンを停止 {{seconds}}s",
+    "tuneBusy": "現在送信中のため、チューニングを開始できません。",
+    "errorTitle": {
+      "start": "チューニングを開始できません",
+      "run": "チューニングが中断されました",
+      "stop": "チューニングを正常に停止できませんでした"
+    },
+    "error": {
+      "radioNotConnected": "無線機が接続されていません。",
+      "transmitterBusy": "送信中です。送信が終わってからチューニングしてください。",
+      "pttReleaseUnconfirmed": "PTT の解除を確認できませんでした。停止を再試行し、無線機が送信を続けていないか確認してください。",
+      "playbackInterrupted": "チューニング用トーンの再生が中断されました。"
+    }
   },
   "power": {
     "on": {
@@ -463,6 +481,31 @@
     "freqSelected": "選択されたアイドル周波数",
     "listening": "{{callsign}} モニター中...",
     "preparingTx": "送信準備中...",
+    "transmitIssue": {
+      "retryHint": "このサイクルでは送信されませんでした。次の送信サイクルで自動的に再試行します。",
+      "codes": {
+        "audio-output-unavailable": {
+          "title": "音声出力が準備できていません",
+          "description": "送信音声経路が動作していないか故障しているため、無変調送信を避けるために PTT をスキップしました。無線機の接続と音声設定を確認してください。"
+        },
+        "slot-timing": {
+          "title": "このサイクルの残り時間が不足しています",
+          "description": "フレーム全体をこのサイクルの残り時間内に送信できません（サイクル途中で送信を有効にした場合や準備に時間がかかった場合など）。"
+        },
+        "transmitter-busy": {
+          "title": "送信機が使用中です",
+          "description": "無線機が別の送信（音声、チューニング、前のフレームの末尾など）中のため、このフレームを延期しました。"
+        },
+        "encode-failed": {
+          "title": "送信信号の生成に失敗しました",
+          "description": "このメッセージの送信波形を生成できませんでした。"
+        },
+        "transmit-failed": {
+          "title": "送信を開始できませんでした",
+          "description": "PTT または音声再生を開始できませんでした。"
+        }
+      }
+    },
     "transmitStreams": "並行QSO",
     "transmitStreamsCount": "{{count}} 件の並行QSO",
     "transmitStreamLabel": "並行QSO {{index}}",
@@ -1281,6 +1324,18 @@
     }
   },
   "cw": {
+    "contest": {
+      "receivedZone": "受信 CQ ゾーン",
+      "score": "N1MM スコア",
+      "stationCall": "コンテストコール",
+      "sentZone": "送信 CQ ゾーン",
+      "hisCall": "相手コール",
+      "useLookup": "N1MM のコールを使用",
+      "logAuthority": "コンテスト QSO は N1MM で確認・記録します。TX-5DR のメッセージは独立しています。",
+      "observed": "受信 QSO（セッションのみ）",
+      "workedCandidate": "確認済みバンド",
+      "mirrorUnavailable": "N1MM ミラーが無効、期限切れ、または未設定です。N1MM で操作を続けてください。"
+    },
     "title": "CW",
     "keyerTitle": "CWレポート",
     "wpm": "WPM速度",

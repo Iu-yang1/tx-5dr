@@ -27,14 +27,14 @@ assertVersion(
     buildStamp: '202608311200',
     commit: 'abcdef1234567890',
   }),
-  '1.0.8-nightly.202608311200+gabcdef1',
+  `${hostVersion}-nightly.202608311200+gabcdef1`,
   'TX-5DR nightly version policy',
 );
 const hostPackages = [
   'packages/builtin-plugins',
   'packages/client-tools',
-  'packages/electron-main',
-  'packages/electron-preload',
+  'packages/desktop-supervisor',
+  'packages/tauri-app',
   'packages/server',
   'packages/shared-config',
   'packages/web',
@@ -43,6 +43,13 @@ for (const packagePath of hostPackages) {
   const manifest = await readPackage(packagePath);
   assertVersion(manifest.version, hostVersion, manifest.name);
 }
+
+const tauriConfig = JSON.parse(await fs.readFile(
+  path.join(projectRoot, 'packages/tauri-app/src-tauri/tauri.conf.json'), 'utf8',
+));
+assertVersion(tauriConfig.version, hostVersion, 'Tauri bundle base');
+const cargoManifest = await fs.readFile(path.join(projectRoot, 'packages/tauri-app/src-tauri/Cargo.toml'), 'utf8');
+assertVersion(cargoManifest.match(/^version = "([^"]+)"$/m)?.[1], hostVersion, 'Tauri Cargo base');
 
 const pluginApiPackage = await readPackage('packages/plugin-api');
 const pluginApiVersion = pluginApiPackage.version;

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useConnection, useOperators, useCurrentOperatorId } from '../../store/radioStore';
 import { useTranslation } from 'react-i18next';
 import { createLogger } from '../../utils/logger';
+import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 import { api, getDisplayMode } from '@tx5dr/core';
 import type { DigitalRadioEngineEvents, QSORecord } from '@tx5dr/contracts';
 
@@ -137,7 +138,7 @@ export const ModeRecentQSOList: React.FC<ModeRecentQSOListProps> = ({
   };
 
   const formatFreq = (freqHz: number): string => {
-    return (freqHz / 1000000).toFixed(3);
+    return formatFrequencyMHz(freqHz);
   };
 
   const getDateKey = (timestamp: number): string => {
