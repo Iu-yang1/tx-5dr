@@ -136,14 +136,14 @@ fn enable_linux_media(window: &WebviewWindow) {
             webview.inner().connect_web_process_terminated(move |_, reason| {
                 let now = std::time::Instant::now();
                 if last_recovery.get().is_some_and(|last| now.duration_since(last).as_secs() < 60) {
-                    log::warn!("Repeated main WebView termination; use tray recovery: {reason:?}");
+                    eprintln!("Repeated main WebView termination; use tray recovery: {reason:?}");
                     return;
                 }
                 last_recovery.set(Some(now));
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Err(error) = reload_ready_main_after_renderer_exit(&app).await {
-                        log::warn!("Main WebView recovery failed: {error}");
+                        eprintln!("Main WebView recovery failed: {error}");
                     }
                 });
             });
@@ -155,7 +155,63 @@ fn enable_linux_media(window: &WebviewWindow) {
     });
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn enable_linux_media(window: &WebviewWindow) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PROCESS_FAILED_KIND,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        },
+        ProcessFailedEventHandler,
+    };
+
+    if window.label() != "main" {
+        return;
+    }
+    let app = window.app_handle().clone();
+    // The COM event source owns the handler for this WebView's lifetime.
+    // Do not capture the controller in its callback or create a COM cycle.
+    if let Err(error) = window.with_webview(move |webview| {
+        let result = (|| -> Result<(), String> {
+            let core = unsafe { webview.controller().CoreWebView2() }
+                .map_err(|e| e.to_string())?;
+            let mut last_recovery: Option<std::time::Instant> = None;
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()); };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                unsafe { args.ProcessFailedKind(&mut kind)?; }
+                // Browser process exit requires recreating the WebView environment.
+                // GPU/utility exits may self-heal. Reload only main renderer exits.
+                if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    return Ok(());
+                }
+                let now = std::time::Instant::now();
+                if last_recovery.is_some_and(|last| now.duration_since(last).as_secs() < 60) {
+                    eprintln!("Repeated main WebView2 renderer termination; use tray recovery");
+                    return Ok(());
+                }
+                last_recovery = Some(now);
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = reload_ready_main_after_renderer_exit(&app).await {
+                        eprintln!("Main WebView2 recovery failed: {error}");
+                    }
+                });
+                Ok(())
+            }));
+            let mut token = 0i64;
+            unsafe { core.add_ProcessFailed(&handler, &mut token) }
+                .map_err(|e| e.to_string())
+        })();
+        if let Err(error) = result {
+            eprintln!("WebView2 process failure subscription failed: {error}");
+        }
+    }) {
+        eprintln!("Unable to access WebView2 process failure subscription: {error}");
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn enable_linux_media(_window: &WebviewWindow) {}
 
 fn sync_open_stations(app: &AppHandle, active_station_id: Option<String>) {
@@ -251,7 +307,7 @@ pub async fn navigate_main_to_embedded(app: &AppHandle, origin: String) -> Resul
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn reload_ready_main_after_renderer_exit(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {

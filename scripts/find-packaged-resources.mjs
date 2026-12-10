@@ -36,7 +36,7 @@ export function extractDmgResources(installerDir, extractionDir, run) {
     run('ditto', [source, installed]);
   } finally {
     if (attached) run('hdiutil', ['detach', mount]);
-    fs.rmdirSync(mount);
+    if (fs.existsSync(mount)) fs.rmdirSync(mount);
   }
   return { appPath, resourcesDir: findPackagedResources(path.join(installed, 'Contents', 'Resources')) };
 }
