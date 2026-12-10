@@ -1,0 +1,32 @@
+name: Dispatch TX-5DR v1.0.9 once
+on:
+  push:
+    branches: [release/dispatch-v1.0.9]
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: tx5dr-dispatch-v1.0.9
+  cancel-in-progress: false
+jobs:
+  tag-and-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 74ce76b7b56d8a83f8ee6ffee1cb5e1f6305f8c7
+      RELEASE_TAG: v1.0.9
+    steps:
+      - name: Create immutable formal tag and dispatch canonical release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "Iu-yang1/tx-5dr"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$SOURCE_SHA" --jq .content | base64 -d | jq -r .version)" = "${RELEASE_TAG#v}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$SOURCE_SHA" --jq .ref
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          # GITHUB_TOKEN tag pushes do not recursively start workflows.
+          # Explicit workflow_dispatch is supported and uses the canonical tagged source.
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG" -f "ref=refs/tags/$RELEASE_TAG" -F publish=true
+          echo "Created $RELEASE_TAG at $SOURCE_SHA and dispatched formal release."
