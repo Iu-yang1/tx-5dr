@@ -8,7 +8,7 @@
     "build": "node -e \"require('node:fs').mkdirSync('dist',{recursive:true});require('node:fs').writeFileSync('dist/.keep','');console.log('client-tools: no build step')\"",
     "dev": "echo 'client-tools: skipped in dev mode (only needed for production/desktop)'",
     "start": "node src/proxy.js",
-    "test": "vitest run"
+    "test": "vitest run --exclude src/proxyForwarding.test.mjs && node --test src/proxyForwarding.test.mjs"
   },
   "devDependencies": {
     "node-forge": "^1.4.2",
