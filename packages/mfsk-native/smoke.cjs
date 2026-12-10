@@ -20,6 +20,32 @@ for (const [mode, message] of [
   assert.equal(tx.pcmF32Le.length, tx.sampleCount * 4);
   console.log(mode, tx.canonicalText, tx.sampleCount, 'samples');
 }
+// Exercise the newly exposed receiver controls through the actual N-API ABI.
+for (const mode of ['FT8','FT4']) {
+  const rx = new native.SlottedSession(mode);
+  rx.setParameters(3, false, 1500);
+  rx.setApContext('', '', '', '', 0, false);
+  rx.setParallelThreads(4);
+  rx.setFrameOptions('full', mode === 'FT8' ? 'early' : 'sic3', undefined, undefined);
+  const config = rx.frameDiagnostics();
+  assert.equal(config.mode, mode);
+  assert.equal(config.depth, 3);
+  assert.equal(config.apMode, 'cq-only');
+  assert.equal(config.strategy, mode === 'FT8' ? 'early' : 'sic3');
+  assert.equal(config.osd, true);
+}
+const q65Tuned = new native.SlottedSession('Q65-60B');
+q65Tuned.setParameters(3, false, 1500, 200);
+q65Tuned.setQ65SearchOptions(undefined, undefined, 64);
+q65Tuned.setQ65ChannelOptions(5, undefined, undefined);
+q65Tuned.setQ65ChannelOptions(0, 'gaussian', 1);
+const wsprTuned = new native.SlottedSession('WSPR');
+wsprTuned.setParameters(3, false, 1500, 200);
+wsprTuned.setWsprOptions(100000, 1000, 5, 3);
+wsprTuned.setWsprOptions(undefined, undefined, undefined, undefined);
+for (const depth of [1,2,3]) assert(new native.Msk144Session(1500, 200, depth));
+assert(new native.JttySession(1500,50,true,false,true));
+console.log('Native receiver tuning ABI smoke passed.');
 const jtty = native.encodeJtty('CQ K1ABC CQ', 1500);
 assert(jtty.sampleCount > 0);
 console.log('JTTY', jtty.sampleCount, 'samples');

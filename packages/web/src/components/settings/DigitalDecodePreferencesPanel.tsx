@@ -198,13 +198,13 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
       <h5 className="text-xs font-semibold">{t('system.nativeDecode.q65ChannelTitle')}</h5>
       <label className={labelClass}>{t('system.nativeDecode.q65Drift')}
         <select className={inputClass} value={value.q65Channel?.driftBins ?? 0}
-          onChange={e=>update({q65Channel:{...value.q65Channel,driftBins:Number(e.target.value),fading:undefined}})}>
+          onChange={e=>update({...(Number(e.target.value)>0?{averaging:false}:{}),q65Channel:{...value.q65Channel,driftBins:Number(e.target.value),fading:undefined}})}>
           {[0,1,2,5,10,20,50].map(n=><option key={n} value={n}>{n}</option>)}
         </select>
       </label>
       <label className={labelClass}>{t('system.nativeDecode.q65Fading')}
         <select className={inputClass} value={value.q65Channel?.fading?.model ?? 'off'}
-          onChange={e=>update({q65Channel:{...value.q65Channel,driftBins:0,
+          onChange={e=>update({...(e.target.value!=='off'?{averaging:false}:{}),q65Channel:{...value.q65Channel,driftBins:0,
             fading:e.target.value==='off'?undefined:{model:e.target.value as 'gaussian'|'lorentzian',b90Ts:value.q65Channel?.fading?.b90Ts??1}}})}>
           <option value="off">{t('system.nativeDecode.nativeDefault')}</option>
           <option value="gaussian">Gaussian</option><option value="lorentzian">Lorentzian</option>

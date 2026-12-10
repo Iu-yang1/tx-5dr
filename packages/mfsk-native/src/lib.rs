@@ -500,8 +500,9 @@ impl SlottedSession {
         }
         let mut d = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
         if let AnyExtras::Wspr(e) = d.extras_mut() {
-            e.max_cycles_per_bit = Some(cycles.unwrap_or(10000) as u64);
-            e.search.max_candidates = Some(candidates.unwrap_or(100) as usize);
+            // None means the pinned core's depth-specific default, not a second host default.
+            e.max_cycles_per_bit = cycles.map(u64::from);
+            e.search.max_candidates = candidates.map(|v| v as usize);
             e.osd = osd_depth.map(|v| if v < 0 { WsprOsd::Off } else { WsprOsd::Wsprd(v as u8) });
             e.passes = passes.map(|v| v as u8);
             Ok(())
@@ -838,6 +839,8 @@ mod tests {
         let wspr = SlottedSession::new("WSPR".into()).unwrap();
         wspr.set_wspr_options(Some(20000), Some(200), Some(4), Some(3)).unwrap();
         if let AnyExtras::Wspr(e) = wspr.inner.lock().unwrap().extras_mut() { assert_eq!(e.max_cycles_per_bit, Some(20000)); assert_eq!(e.search.max_candidates, Some(200)); assert_eq!(e.passes, Some(3)); } else { panic!("WSPR extras unavailable"); }
+        wspr.set_wspr_options(None, None, None, None).unwrap();
+        if let AnyExtras::Wspr(e) = wspr.inner.lock().unwrap().extras_mut() { assert_eq!(e.max_cycles_per_bit, None); assert_eq!(e.search.max_candidates, None); assert_eq!(e.passes, None); } else { panic!("WSPR extras unavailable"); }
         assert!(Msk144Session::new(1500.0, 200.0, Some(1)).is_ok());
         assert!(Msk144Session::new(1500.0, 200.0, Some(0)).is_err());
         assert!(JttySession::new(1500.0, Some(100.0), Some(true), Some(false), Some(true)).is_ok());
