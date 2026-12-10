@@ -51,13 +51,15 @@ export interface MfskNativeModule {
     setParameters(depth: number, averaging: boolean, rxHz?: number, toleranceHz?: number): void;
     setParallelThreads(threads: number): void;
     setQ65SearchOptions(seconds?: number, score?: number, maxCandidates?: number): void;
+    setQ65ChannelOptions(driftBins?: number, fadingModel?: string, b90Ts?: number): void;
+    setWsprOptions(cycles?: number, candidates?: number, osdDepth?: number, passes?: number): void;
     setFrameOptions(apMode: string, strategy: string, syncMin?: number, maxCandidates?: number): void;
     frameDiagnostics(): { mode: 'FT8'|'FT4'; depth: 1|2|3; threads: number; apMode: 'off'|'cq-only'|'full'; strategy: string; syncMin: number; maxCandidates: number; osd: boolean };
     setApContext(myCall: string, myGrid: string, dxCall: string, dxGrid: string, progress: number, enabled: boolean): void;
     setEmeDelay(enabled: boolean): void;
     clear(): void;
   };
-  JttySession: new (audioHz: number) => {
+  JttySession: new (audioHz: number, toleranceHz?: number, rawFirst?: boolean, sequential?: boolean, carry?: boolean) => {
     push(pcmF32Le: Buffer): Array<{
       id: string; text: string; state: string; frequencyHz: number;
       startSeconds: number; endSeconds: number; snrDb: number;
@@ -68,7 +70,7 @@ export interface MfskNativeModule {
     }>;
     reset(): void;
   };
-  Msk144Session: new (audioHz: number, toleranceHz: number) => {
+  Msk144Session: new (audioHz: number, toleranceHz: number, depth?: number) => {
     push(pcmF32Le: Buffer): MfskNativeRow[];
     configureShorthand(enabled: boolean, call1: string, call2: string): void;
     configureEqualizer(enabled: boolean, dxCall: string): void;

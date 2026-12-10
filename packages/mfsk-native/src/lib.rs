@@ -471,6 +471,43 @@ impl SlottedSession {
         Ok(FrameDiagnostics { mode: self.mode.clone(), depth, threads: self.last_threads.load(Ordering::Acquire), ap_mode: ap_mode.into(), strategy, sync_min: f64::from(sync_min), max_candidates: max_candidates as u32, osd })
     }
 
+    #[napi]
+    pub fn set_q65_channel_options(&self, drift_bins: Option<u32>, fading_model: Option<String>, b90_ts: Option<f64>) -> Result<()> {
+        use mfsk_core::fec::qra::FadingModel;
+        if drift_bins.unwrap_or(0) > 50 { return Err(invalid("Q65 drift bins must be 0..50")); }
+        let fading = match (fading_model.as_deref(), b90_ts) {
+            (None, None) => None,
+            (Some(model), Some(v)) if v.is_finite() && v > 0.0 && v <= f32::MAX as f64 => {
+                let model = match model { "gaussian" => FadingModel::Gaussian, "lorentzian" => FadingModel::Lorentzian, _ => return Err(invalid("invalid Q65 fading model")) };
+                Some((model, v as f32))
+            },
+            _ => return Err(invalid("Q65 fading requires model and positive B90*Ts")),
+        };
+        let mut d = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
+        if let AnyExtras::Q65(e) = d.extras_mut() {
+            e.max_drift = drift_bins.unwrap_or(0);
+            e.fading = fading;
+            Ok(())
+        } else { Err(invalid("Q65 channel tuning requires Q65")) }
+    }
+
+    #[napi]
+    pub fn set_wspr_options(&self, cycles: Option<u32>, candidates: Option<u32>, osd_depth: Option<i32>, passes: Option<u32>) -> Result<()> {
+        use mfsk_core::decoder::WsprOsd;
+        if cycles.is_some_and(|v| !(1..=100000).contains(&v)) || candidates.is_some_and(|v| !(1..=1000).contains(&v))
+            || osd_depth.is_some_and(|v| !(-1..=5).contains(&v)) || passes.is_some_and(|v| !(1..=3).contains(&v)) {
+            return Err(invalid("invalid WSPR search tuning"));
+        }
+        let mut d = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
+        if let AnyExtras::Wspr(e) = d.extras_mut() {
+            e.max_cycles_per_bit = Some(cycles.unwrap_or(10000) as u64);
+            e.search.max_candidates = Some(candidates.unwrap_or(100) as usize);
+            e.osd = osd_depth.map(|v| if v < 0 { WsprOsd::Off } else { WsprOsd::Wsprd(v as u8) });
+            e.passes = passes.map(|v| v as u8);
+            Ok(())
+        } else { Err(invalid("WSPR tuning requires WSPR")) }
+    }
+
     /// Override only Q65's real time-domain sync search and candidate gates.
     /// Omitted options keep the per-submode defaults (15/30/60/120/300 s).
     #[napi]
@@ -596,9 +633,13 @@ pub struct JttySession {
 #[napi]
 impl JttySession {
     #[napi(constructor)]
-    pub fn new(audio_hz: f64) -> Result<Self> {
+    pub fn new(audio_hz: f64, tolerance_hz: Option<f64>, raw_first: Option<bool>, sequential: Option<bool>, carry: Option<bool>) -> Result<Self> {
         let mut p = mfsk_core::jtty::rx::Params::default();
         p.f0_hz = validate_audio_frequency(audio_hz)?;
+        if let Some(v) = tolerance_hz { if !v.is_finite() || !(1.0..=500.0).contains(&v) { return Err(invalid("invalid JTTY tolerance")); } p.ftol_hz = v as f32; }
+        p.raw_first = raw_first.unwrap_or(p.raw_first);
+        p.sequential = sequential.unwrap_or(p.sequential);
+        p.carry = carry.unwrap_or(p.carry);
         let rx = mfsk_core::jtty::rx::Stream::new(Arc::new(mfsk_core::jtty::rx::Receiver::new()), p);
         Ok(Self { inner: std::sync::Mutex::new(rx) })
     }
@@ -664,14 +705,15 @@ pub struct Msk144Session {
 #[napi]
 impl Msk144Session {
     #[napi(constructor)]
-    pub fn new(audio_hz: f64, tolerance_hz: f64) -> Result<Self> {
+    pub fn new(audio_hz: f64, tolerance_hz: f64, depth: Option<u32>) -> Result<Self> {
+        let depth = match depth.unwrap_or(3) { 1 => Depth::Fast, 2 => Depth::Normal, 3 => Depth::Deep, _ => return Err(invalid("invalid MSK144 depth")) };
         let f = validate_audio_frequency(audio_hz)?;
         if !tolerance_hz.is_finite() || tolerance_hz <= 0.0 || tolerance_hz > 5000.0 {
             return Err(invalid("invalid MSK144 tolerance"));
         }
         Ok(Self {
             inner: std::sync::Mutex::new(
-                mfsk_core::msk144::decode::Stream::new(f,tolerance_hz as f32,Depth::Deep,None)
+                mfsk_core::msk144::decode::Stream::new(f,tolerance_hz as f32,depth,None)
             ),
         })
     }

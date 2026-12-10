@@ -1,8 +1,11 @@
-import type { DigitalCodecMode, Q65Submode } from '@tx5dr/contracts';
+import { Q65ChannelTuningSchema, WsprDecoderTuningSchema, JttyDecoderTuningSchema, type Q65ChannelTuning, type WsprDecoderTuning, type JttyDecoderTuning, type DigitalCodecMode, type Q65Submode } from '@tx5dr/contracts';
 
 export type NativeDigitalMode = Exclude<DigitalCodecMode, 'FT8' | 'FT4'>;
 
 export interface NativeDecodePreferences {
+  q65Channel?: Q65ChannelTuning;
+  wsprTuning?: WsprDecoderTuning;
+  jttyTuning?: JttyDecoderTuning;
   frequencyHz: number;
   toleranceHz: number;
   depth: 1 | 2 | 3;
@@ -63,7 +66,13 @@ export function normalizeNativeDecodePreferences(candidate: unknown): NativeDeco
   const defaults = DEFAULT_NATIVE_DECODE_PREFERENCES;
   const depth = bounded(entry.depth, 1, 3, defaults.depth);
   const q65 = entry.q65Submode;
+  const q65Channel = Q65ChannelTuningSchema.safeParse(entry.q65Channel);
+  const wsprTuning = WsprDecoderTuningSchema.safeParse(entry.wsprTuning);
+  const jttyTuning = JttyDecoderTuningSchema.safeParse(entry.jttyTuning);
   return {
+    ...(q65Channel.success ? { q65Channel: q65Channel.data } : {}),
+    ...(wsprTuning.success ? { wsprTuning: wsprTuning.data } : {}),
+    ...(jttyTuning.success ? { jttyTuning: jttyTuning.data } : {}),
     frequencyHz: bounded(entry.frequencyHz, 100, 5500, defaults.frequencyHz),
     toleranceHz: bounded(entry.toleranceHz, 1, 5000, defaults.toleranceHz),
     depth: Math.round(depth) as 1 | 2 | 3,

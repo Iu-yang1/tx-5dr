@@ -1,3 +1,4 @@
+import { Q65ChannelTuningSchema, WsprDecoderTuningSchema, JttyDecoderTuningSchema, type Q65ChannelTuning, type WsprDecoderTuning, type JttyDecoderTuning } from '@tx5dr/contracts';
 import {
   DigitalCodecRuntimeCapabilitySchema, DigitalRxEventSchema,
   type DigitalCodecMode, type DigitalCodecRuntimeCapability, type DigitalRxEvent,
@@ -16,6 +17,8 @@ export interface NativeSlotDecoder {
   decode(pcmF32Le: Buffer, periodIndex?: number, earlyPrefix?: boolean): MfskNativeRow[];
   setParameters(depth: number, averaging: boolean, rxHz?: number, toleranceHz?: number): void;
   setQ65SearchOptions?: (seconds?: number, score?: number, maxCandidates?: number) => void;
+  setQ65ChannelOptions?: (driftBins?: number, fadingModel?: string, b90Ts?: number) => void;
+  setWsprOptions?: (cycles?: number, candidates?: number, osdDepth?: number, passes?: number) => void;
   setApContext(myCall: string, myGrid: string, dxCall: string, dxGrid: string, progress: number, enabled: boolean): void;
   setEmeDelay(enabled: boolean): void;
   clear(): void;
@@ -42,6 +45,9 @@ export interface MfskSessionConfig {
   sessionId: string;
   mode: DigitalCodecMode;
   q65Submode?: Q65Submode;
+  q65Channel?: Q65ChannelTuning;
+  wsprTuning?: WsprDecoderTuning;
+  jttyTuning?: JttyDecoderTuning;
   q65Search?: { timeToleranceSeconds?: number; scoreThreshold?: number; maxCandidates?: number };
   audioFrequencyHz?: number;
   toleranceHz?: number;
@@ -124,6 +130,9 @@ export class MfskMultimodeRuntime {
     if (cfg.depth !== undefined && ![1, 2, 3].includes(cfg.depth)) throw new Error('Invalid depth');
     if (cfg.averaging && cfg.mode !== 'Q65') throw new Error('Averaging is only enabled for Q65 in this bridge');
     if (cfg.emeDelay && cfg.mode !== 'Q65') throw new Error('EME delay is only supported here for Q65');
+    if(cfg.q65Channel) { if(cfg.mode !== 'Q65') throw new Error('Q65 channel tuning requires Q65'); Q65ChannelTuningSchema.parse(cfg.q65Channel); }
+    if(cfg.wsprTuning) { if(cfg.mode !== 'WSPR') throw new Error('WSPR tuning requires WSPR'); WsprDecoderTuningSchema.parse(cfg.wsprTuning); }
+    if(cfg.jttyTuning) { if(cfg.mode !== 'JTTY') throw new Error('JTTY tuning requires JTTY'); JttyDecoderTuningSchema.parse(cfg.jttyTuning); }
     if (cfg.q65Search) {
       if (cfg.mode !== 'Q65') throw new Error('Q65 sync options require Q65 mode');
       const opts=cfg.q65Search;
@@ -150,12 +159,12 @@ export class MfskMultimodeRuntime {
     let source: SessionState['source'];
     const raw = this.native as unknown as {
       SlottedSession: new (name:string) => NativeSlotDecoder;
-      JttySession: new (hz:number) => NativeJttySession;
-      Msk144Session: new (hz:number,tolerance:number) => NativeMsk144Session;
+      JttySession: new (hz:number,tolerance?:number,rawFirst?:boolean,sequential?:boolean,carry?:boolean) => NativeJttySession;
+      Msk144Session: new (hz:number,tolerance:number,depth?:number) => NativeMsk144Session;
     };
-    if (cfg.mode === 'JTTY') source = new raw.JttySession(f);
+    if (cfg.mode === 'JTTY') source = new raw.JttySession(f,cfg.jttyTuning?.toleranceHz,cfg.jttyTuning?.rawFirst,cfg.jttyTuning?.sequential,cfg.jttyTuning?.carry);
     else if (cfg.mode === 'MSK144') {
-      const receiver=new raw.Msk144Session(f,tolerance);
+      const receiver=new raw.Msk144Session(f,tolerance,cfg.depth ?? 3);
       if(cfg.msk144Rx){
         receiver.configureEqualizer(Boolean(cfg.msk144Rx.adaptiveEqualizer),cfg.msk144Rx.dxCall);
         receiver.configureShorthand(Boolean(cfg.msk144Rx.shorthand),
@@ -174,6 +183,16 @@ export class MfskMultimodeRuntime {
           cfg.q65Search.scoreThreshold,
           cfg.q65Search.maxCandidates,
         );
+      }
+      if (cfg.q65Channel) {
+        if (!source.setQ65ChannelOptions) throw new Error('Native addon lacks Q65 channel tuning');
+        const q=cfg.q65Channel;
+        source.setQ65ChannelOptions(q.driftBins,q.fading?.model,q.fading?.b90Ts);
+      }
+      if (cfg.wsprTuning) {
+        if (!source.setWsprOptions) throw new Error('Native addon lacks WSPR tuning');
+        const w=cfg.wsprTuning;
+        source.setWsprOptions(w.maxCyclesPerBit,w.maxCandidates,w.osdDepth,w.passes);
       }
       source.setEmeDelay(cfg.emeDelay ?? false);
     }
@@ -234,7 +253,11 @@ export class MfskMultimodeRuntime {
       throw new Error('Native period index out of range');
     }
     const decoder = state.source as NativeSlotDecoder;
-    const ap=input.ap;
+    // Explicit non-averaged channel search takes priority over Q65 AP-list,
+    // which the pinned core otherwise selects before fading or drift.
+    const channelSearch = state.cfg.mode === 'Q65' && !state.cfg.averaging
+      && Boolean(state.cfg.q65Channel?.fading || state.cfg.q65Channel?.driftBins);
+    const ap=channelSearch ? undefined : input.ap;
     decoder.setApContext(ap?.myCall??'',ap?.myGrid??'',ap?.dxCall??'',ap?.dxGrid??'',ap?.progress??0, Boolean(ap));
     state.lastSlotStartMs = input.slotStartMs;
     const prefix = state.cfg.mode === 'FT8' && !input.final;
