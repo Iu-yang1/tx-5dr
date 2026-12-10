@@ -14,6 +14,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
@@ -59,11 +60,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - uses: docker/build-push-action@v6
+        if: ${{ !inputs.verify_only }}
         id: build
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ !inputs.verify_only }}
+          push: true
           tags: ${{ steps.registry.outputs.image }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=registry,ref=${{ steps.registry.outputs.image }}:buildcache
           cache-to: ${{ !inputs.verify_only && format('type=registry,ref={0}:buildcache,mode=max', steps.registry.outputs.image) || '' }}
@@ -74,6 +76,37 @@ jobs:
             TX5DR_BUILD_CHANNEL=${{ steps.identity.outputs.channel }}
             TX5DR_RELEASE_VERSION=${{ inputs.version }}
             TX5DR_CLUBLOG_API_KEY=${{ secrets.CLUBLOG_API_KEY }}
+      - name: Build and smoke both architectures locally (no registry writes)
+        if: inputs.verify_only
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_ref }}
+          BUILD_DATE: ${{ steps.identity.outputs.date }}
+          BUILD_STAMP: ${{ steps.identity.outputs.stamp }}
+          CHANNEL: ${{ steps.identity.outputs.channel }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            image="tx5dr-local-candidate:$arch"
+            docker buildx build --load --platform "linux/$arch" --tag "$image" \
+              --build-arg "VCS_REF=$SOURCE_SHA" --build-arg "BUILD_DATE=$BUILD_DATE" \
+              --build-arg "BUILD_STAMP=$BUILD_STAMP" --build-arg "TX5DR_BUILD_CHANNEL=$CHANNEL" \
+              --build-arg "TX5DR_RELEASE_VERSION=$VERSION" .
+            container=$(docker run -d --platform "linux/$arch" "$image")
+            trap 'docker rm -f "$container" >/dev/null' EXIT
+            healthy=false
+            for attempt in $(seq 1 45); do
+              if docker exec "$container" node -e 'fetch("http://127.0.0.1:4000/api/hello").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'; then healthy=true; break; fi
+              sleep 2
+            done
+            if [[ "$healthy" != true ]]; then docker logs "$container"; exit 1; fi
+            docker exec -e EXPECTED_SHA="$SOURCE_SHA" -e EXPECTED_CHANNEL="$CHANNEL" "$container" node -e 'const i=require("/app/packages/server/dist/generated/buildInfo.json");if(i.commit!==process.env.EXPECTED_SHA||i.channel!==process.env.EXPECTED_CHANNEL)throw Error("Image identity mismatch")'
+            docker stop -t 45 "$container"
+            docker rm "$container"
+            trap - EXIT
+            docker image rm "$image"
+          done
       - name: Smoke both image architectures
         if: ${{ !inputs.verify_only }}
         env:

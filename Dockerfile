@@ -15,6 +15,8 @@ ENV NODE_ENV=production
 ARG VCS_REF=development
 ARG BUILD_DATE=development
 ARG BUILD_STAMP=docker
+ARG TX5DR_BUILD_CHANNEL=nightly
+ARG TX5DR_RELEASE_VERSION=
 ARG TX5DR_CLUBLOG_API_KEY=
 
 # 显示构建信息
@@ -95,13 +97,17 @@ COPY . .
 RUN node scripts/generate-ico.js || true
 
 # 生成服务端构建元数据
-RUN node scripts/check-version-consistency.mjs && \
-    node scripts/prepare-server-build-info.mjs \
-    --channel nightly \
-    --commit "${VCS_REF}" \
-    --build-timestamp "${BUILD_DATE}" \
-    --build-stamp "${BUILD_STAMP}" \
-    --distribution docker
+RUN set -eu; \
+    node scripts/check-version-consistency.mjs; \
+    set -- --channel "${TX5DR_BUILD_CHANNEL}" --commit "${VCS_REF}" \
+      --build-timestamp "${BUILD_DATE}" --build-stamp "${BUILD_STAMP}" --distribution docker; \
+    if [ "${TX5DR_BUILD_CHANNEL}" = release ]; then \
+      test -n "${TX5DR_RELEASE_VERSION}"; \
+      set -- "$@" --version "${TX5DR_RELEASE_VERSION}"; \
+    else \
+      test -z "${TX5DR_RELEASE_VERSION}"; \
+    fi; \
+    node scripts/prepare-server-build-info.mjs "$@"
 
 # Compile for the container's real CPU architecture: neither x64 nor arm64
 # may accidentally ship a host-architecture .node binary.
