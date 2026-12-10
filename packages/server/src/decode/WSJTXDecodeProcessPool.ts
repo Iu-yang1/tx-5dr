@@ -486,8 +486,8 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
       activeThreads: active,
       readyWorkers: ready,
       workerProcesses: this.workers.size,
-      nativeThreadsPerWorker: this.nativeThreads,
-      totalNativeDecodeThreads: this.nativeThreads * this.desiredWorkers,
+      nativeThreadsPerWorker: Math.max(this.nativeThreads, ...[...this.workers.values()].map(w => w.lastTelemetry?.nativeThreads ?? 0)),
+      totalNativeDecodeThreads: [...this.workers.values()].reduce((sum, w) => sum + (w.lastTelemetry?.nativeThreads ?? this.nativeThreads), 0),
       utilization: this.desiredWorkers > 0 ? active / this.desiredWorkers : 0,
       lastFailure: this.stalledSince === null ? this.lastFailure : 'Decode queue stopped making progress',
       lastFailureAt: this.lastFailureAt,
@@ -521,7 +521,7 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
         busyCount: workers.filter((worker) => worker.busy).length,
         totalRss: workers.reduce((sum, worker) => sum + worker.memory.rss, 0),
         totalCpu: workers.reduce((sum, worker) => sum + worker.cpu.total, 0),
-        nativeThreadsPerWorker: this.nativeThreads,
+        nativeThreadsPerWorker: Math.max(this.nativeThreads, ...workers.map(w => w.nativeThreads)),
         pendingJobs: this.pending.length,
         activeJobs: this.getActiveJobCount(),
         lastError: this.stalledSince === null ? this.lastFailure : 'Decode queue stopped making progress',
@@ -693,7 +693,7 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
         pid: state.process.pid ?? workerMessage.metrics.pid,
         ready: state.ready,
         busy: Boolean(state.activeJob),
-        nativeThreads: this.nativeThreads,
+        nativeThreads: workerMessage.metrics.nativeThreads,
         lastSeenAt: Date.now(),
       };
       return;
@@ -1116,7 +1116,7 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
       busy: Boolean(activeJob),
       ...(worker.session ? { reservedSessionId: worker.session.id } : {}),
       ...(worker.ending ? { sessionCleanupPending: true } : {}),
-      nativeThreads: this.nativeThreads,
+      nativeThreads: worker.lastTelemetry.nativeThreads,
       currentJob: activeJob
         ? {
             jobId: activeJob.id,

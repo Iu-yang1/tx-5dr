@@ -150,3 +150,7 @@ DSP source of truth for TX-5DR MSK40 short-message RX/TX and guarded MSK144 adap
 
 ## mfsk-core 0.17.0 candidate (2026-12-10)
 Full two-parent source merge preserves MSK40, adaptive equalizer and callsign collision handling. The production desktop build must compile this exact revision and pass the existing independent six-mode tests; no RF or platform acceptance is implied by the source merge.
+
+## Native frame tuning (post-v1.0.9)
+
+Maximum FT8 uses the pinned native A/B/full-period checkpoint timings (11.82/13.55/15 s), rather than submitting five overlapping requests. Full-period audio completes the prefix session; shorter legacy/custom final windows retain whole-frame decoding. FT4 maximum avoids the truncated first window and keeps a complete-signal early attempt and full period. AP CQ-only uses the codec's call-independent CQ hypothesis. Explicit Full selects a real RX-cycle FT8/FT4 QSO context where available, otherwise CQ-only; no fabricated target. Default conservatism remains, but Deep and explicit AP policies are not subject to the old slow-decode suppression. Diagnostics project the last successfully configured native frame and observed Rayon pool size, not instantaneous CPU utilization.

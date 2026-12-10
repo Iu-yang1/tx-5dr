@@ -52,6 +52,7 @@ export interface MfskNativeModule {
     setParallelThreads(threads: number): void;
     setQ65SearchOptions(seconds?: number, score?: number, maxCandidates?: number): void;
     setFrameOptions(apMode: string, strategy: string, syncMin?: number, maxCandidates?: number): void;
+    frameDiagnostics(): { mode: 'FT8'|'FT4'; depth: 1|2|3; threads: number; apMode: 'off'|'cq-only'|'full'; strategy: string; syncMin: number; maxCandidates: number; osd: boolean };
     setApContext(myCall: string, myGrid: string, dxCall: string, dxGrid: string, progress: number, enabled: boolean): void;
     setEmeDelay(enabled: boolean): void;
     clear(): void;

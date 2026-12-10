@@ -78,3 +78,10 @@ describe('per-mode native decoder tuning contract', () => {
     for (const input of cases) expect(DecodeWindowSettingsSchema.safeParse(input).success).toBe(false);
   });
 });
+
+it('maximum windows cover the native FT8 checkpoints and full FT4 signal', () => {
+  expect(FT8_WINDOW_PRESETS.maximum).toEqual([-3180, -1450, 0]);
+  expect(FT4_WINDOW_PRESETS.maximum).toEqual([-900, 0]);
+  expect((15000 + FT8_WINDOW_PRESETS.maximum[0]) * 12).toBeGreaterThanOrEqual(141696);
+  expect((15000 + FT8_WINDOW_PRESETS.maximum[1]) * 12).toBeGreaterThanOrEqual(162432);
+});

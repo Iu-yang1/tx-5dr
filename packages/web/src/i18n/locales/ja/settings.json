@@ -896,6 +896,7 @@
     "marketReadmeSource": "README のソースを表示"
   },
   "serverHealth": {
+    "nativeFrameLast": "直近のネイティブ復号",
     "title": "サーバープロセスの健全性ステータス",
     "tooltip": "サーバーの健全性ステータスの表示",
     "statusGood": "普通の",

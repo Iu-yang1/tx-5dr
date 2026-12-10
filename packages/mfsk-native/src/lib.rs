@@ -263,6 +263,18 @@ fn configure_slot_decoder(mode: &str, decoder: &mut AnyDecoder) {
     }
 }
 
+#[napi(object)]
+pub struct FrameDiagnostics {
+    pub mode: String,
+    pub depth: u32,
+    pub threads: u32,
+    pub ap_mode: String,
+    pub strategy: String,
+    pub sync_min: f64,
+    pub max_candidates: u32,
+    pub osd: bool,
+}
+
 // A bounded Rayon pool is shared by sessions in the same isolated decoder
 // process. A change to worker count never touches physical TX or the radio.
 static DECODE_POOLS: OnceLock<Mutex<HashMap<u32, Arc<rayon::ThreadPool>>>> = OnceLock::new();
@@ -291,6 +303,7 @@ pub struct SlottedSession {
     // 0 preserves mfsk-core's original global Rayon policy when no
     // user override exists. Explicit 1..4 scopes the actual decode work.
     threads: AtomicU32,
+    last_threads: AtomicU32,
 }
 
 #[napi]
@@ -301,7 +314,7 @@ impl SlottedSession {
             .ok_or_else(|| invalid(format!("unknown slotted mode: {mode}")))?;
         let mut decoder = AnyDecoder::with_defaults(protocol);
         configure_slot_decoder(&mode, &mut decoder);
-        Ok(Self { mode, inner: std::sync::Mutex::new(decoder), threads: AtomicU32::new(0) })
+        Ok(Self { mode, inner: std::sync::Mutex::new(decoder), threads: AtomicU32::new(0), last_threads: AtomicU32::new(0) })
     }
 
     /// Seed a fresh slot decoder from the receiver-level registry. The
@@ -330,6 +343,7 @@ impl SlottedSession {
         let mut slot = SlotInput::f32(&audio);
         slot.period = period_index.map(i64::from);
         let run = || -> Result<Vec<NativeDecodeRow>> {
+            self.last_threads.store(rayon::current_num_threads() as u32, Ordering::Release);
             let mut decoder = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
             let decoded = if prefix { decoder.decode_prefix(&slot) } else { decoder.decode(&slot) };
             Ok(decoded.rows.into_iter().map(|r| NativeDecodeRow {
@@ -430,6 +444,31 @@ impl SlottedSession {
             _ => return Err(invalid("unsupported frame tuning mode")),
         }
         Ok(())
+    }
+
+    /// Read back native frame configuration and the pool size of the last decode.
+    /// Defaults mirror the pinned mfsk-core 0.17.0 frame.rs depth mapping.
+    #[napi]
+    pub fn frame_diagnostics(&self) -> Result<FrameDiagnostics> {
+        let mut d = self.inner.lock().map_err(|_| invalid("decoder lock poisoned"))?;
+        let depth = d.params().depth.ndepth();
+        let ap = d.params().ap;
+        let ap_mode = if ap == ApMode::Off || (self.mode == "FT4" && depth == 1) { "off" }
+            else if ap == ApMode::CqOnly { "cq-only" } else { "full" };
+        let (strategy, sync_min, max_candidates, osd) = match d.extras_mut() {
+            AnyExtras::Ft8(e) => {
+                let strategy = e.tuning.strategy.unwrap_or(if depth == 1 { Ft8Strategy::SicRounds(2) } else { Ft8Strategy::SicEarly });
+                let name = match strategy { Ft8Strategy::SinglePass => "single".into(), Ft8Strategy::SicRounds(n) => format!("sic{n}"), Ft8Strategy::SicEarly => "early".into(), _ => "unknown".into() };
+                (name, e.tuning.sync_min.unwrap_or(if depth == 3 { 1.3 } else { 2.1 }), e.tuning.max_cand.unwrap_or(1000), e.tuning.osd.unwrap_or(depth > 1))
+            },
+            AnyExtras::Ft4(e) => {
+                let strategy = e.tuning.strategy.unwrap_or(if depth == 1 { Ft4Strategy::SinglePass } else { Ft4Strategy::SicRounds(3) });
+                let name = match strategy { Ft4Strategy::SinglePass => "single".into(), Ft4Strategy::SicRounds(n) => format!("sic{n}"), _ => "unknown".into() };
+                (name, e.tuning.sync_min.unwrap_or(1.18), e.tuning.max_cand.unwrap_or(200), e.tuning.osd.unwrap_or(depth == 3))
+            },
+            _ => return Err(invalid("frame diagnostics require FT8 or FT4")),
+        };
+        Ok(FrameDiagnostics { mode: self.mode.clone(), depth, threads: self.last_threads.load(Ordering::Acquire), ap_mode: ap_mode.into(), strategy, sync_min: f64::from(sync_min), max_candidates: max_candidates as u32, osd })
     }
 
     /// Override only Q65's real time-domain sync search and candidate gates.
@@ -716,6 +755,10 @@ mod tests {
         let d=ft8.inner.lock().unwrap();
         assert_eq!(d.params().ap,ApMode::CqOnly);
         drop(d);
+        let effective = ft8.frame_diagnostics().unwrap();
+        assert_eq!(effective.strategy, "sic3");
+        assert_eq!(effective.max_candidates, 250);
+        assert_eq!(effective.ap_mode, "cq-only");
         assert!(ft8.set_frame_options("off".into(),"invalid".into(),None,None).is_err());
         assert!(ft8.set_frame_options("full".into(),"early".into(),Some(0.1),None).is_err());
     }

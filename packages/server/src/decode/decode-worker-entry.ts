@@ -90,6 +90,7 @@ function sendTelemetry(): void {
     };
   }
 
+  const lastFrameDiagnostics = decoder instanceof MfskDecodeWorkerCore ? decoder.getFrameDiagnostics() : undefined;
   send({
     type: 'telemetry',
     workerId,
@@ -98,7 +99,8 @@ function sendTelemetry(): void {
       pid: process.pid,
       ready: true,
       busy,
-      nativeThreads,
+      nativeThreads: lastFrameDiagnostics?.threads ?? nativeThreads,
+      ...(lastFrameDiagnostics ? { lastFrameDiagnostics } : {}),
       uptimeSeconds: process.uptime(),
       memory: getMemorySnapshot(),
       cpu: calculateCpuSinceLastSample(now),
