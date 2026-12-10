@@ -49,9 +49,11 @@ export function parseLinuxProcessTable(text: string): ProcessRow[] {
 
 export function parseWindowsProcessTable(text: string): ProcessRow[] {
   const value: unknown = JSON.parse(text);
-  const rows = Array.isArray(value) ? value : value ? [value] : [];
-  return rows.flatMap((row: Record<string, unknown>) => {
-    if (!row || typeof row !== 'object') return [];
+  const rows: unknown[] = Array.isArray(value) ? value : value ? [value] : [];
+  return rows.flatMap(item => {
+    if (!item || typeof item !== 'object') return [];
+    const row = item as Record<string, unknown>;
+    if (row.ProcessId == null || row.ParentProcessId == null || row.WorkingSetSize == null) return [];
     const pid = Number(row.ProcessId), parentPid = Number(row.ParentProcessId);
     const rss = Number(row.WorkingSetSize);
     const privateBytes = row.PrivatePageCount == null ? null : Number(row.PrivatePageCount);

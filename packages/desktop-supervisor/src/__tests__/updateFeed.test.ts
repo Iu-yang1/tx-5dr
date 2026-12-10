@@ -96,4 +96,29 @@ describe('DesktopUpdateFeed', () => {
     expect(payload.version).toBe('9.9.9');
     expect(payload.signature).toBe('dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWdu');
   });
+  it('does not offer Electron or another architecture as a Tauri update', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-update-runtime-'));
+    dirs.push(dir);
+    const base = { schema_version: 1, product: 'app', channel: 'release', tag: 'v99.0.0',
+      version: '99.0.0', commit: 'c'.repeat(40), published_at: '2026-12-10T00:00:00Z' };
+    const asset = { name: 'desktop.exe', url: 'https://example.invalid/desktop.exe',
+      size: 1024, sha256: 'd'.repeat(64), platform: 'windows', arch: 'x64', package_type: 'exe' };
+    for (const manifest of [
+      { ...base, desktop_runtime: 'electron', assets: [asset] },
+      { ...base, assets: [asset] },
+      { ...base, desktop_runtime: 'tauri', assets: [{ ...asset, arch: 'arm64' }] },
+      { ...base, desktop_runtime: 'tauri', assets: [asset] },
+    ]) {
+      const baseUrl = await startMockUpdateServer(manifest);
+      const feed = new DesktopUpdateFeed({ getChannel: () => 'release', saveChannel: () => {},
+        isPackaged: true, configDir: dir, baseUrl, platform: 'win32', arch: 'x64' });
+      const status = await feed.checkForUpdates();
+      const compatible = manifest.desktop_runtime === 'tauri' && manifest.assets[0].arch === 'x64';
+      expect(status.downloadOptions).toHaveLength(compatible ? 1 : 0);
+      expect(status.downloadUrl).toBe(compatible ? asset.url : null);
+      expect(status.autoUpdateSupported).toBe(false);
+      expect(() => feed.resolveInstallPayload({ identity: status.identity!, allowDowngrade: true })).toThrow('update_not_checked');
+    }
+  });
+
 });

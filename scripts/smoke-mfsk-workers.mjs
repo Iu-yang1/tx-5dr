@@ -4,7 +4,14 @@ import assert from 'node:assert/strict';
 
 export async function verifyPackagedMfskWorkers(appRoot, nodeBin, env) {
   const dist = path.join(appRoot, 'packages/server/dist');
-  const input = { mode: 'FT8', text: 'CQ K1ABC FN42', audioFrequencyHz: 1500, noiseAmplitude: 0 };
+  const fixtures = [
+    { mode: 'FT8', text: 'CQ K1ABC FN42' },
+    { mode: 'FT4', text: 'CQ K1ABC FN42' },
+    { mode: 'WSPR', text: 'K1ABC FN42 37' },
+    { mode: 'Q65', q65Submode: 'Q65-60B', text: 'CQ K1ABC FN42' },
+    { mode: 'MSK144', text: 'K1ABC K2ABC -10', mskPeriodSeconds: 5 },
+    { mode: 'JTTY', text: 'CQ K1ABC CQ' },
+  ];
   const probe = (kind, command, verify) => new Promise((resolve, reject) => {
     const worker = spawn(nodeBin, [path.join(dist, `mfsk-${kind}-worker.js`)], {
       cwd: dist, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', windowsHide: true,
@@ -23,14 +30,29 @@ export async function verifyPackagedMfskWorkers(appRoot, nodeBin, env) {
     worker.on('message', result => { try { verify(result); finish(); } catch (err) { finish(err); } });
     worker.send(command, error => { if (error) finish(error); });
   });
-  await probe('live', { cmd: 'start', generation: 1, config: { sessionId: 'package-smoke', mode: 'FT8', audioFrequencyHz: 1500 } }, result => {
-    assert.equal(result.type, 'started'); assert.equal(result.generation, 1);
-  });
-  await probe('tx', input, result => {
-    assert.equal(result.type, 'waveform'); assert.equal(result.sampleRate, 12000); assert.equal(result.canonicalText, input.text);
-    assert(Buffer.isBuffer(result.data) && result.data.length > 0 && result.data.length % 4 === 0);
-  });
-  const decoded = JSON.parse(execFileSync(nodeBin, [path.join(dist, 'mfsk-sim-worker.js'), JSON.stringify(input)], { cwd: dist, env, encoding: 'utf8', timeout: 120000 }));
-  assert.equal(decoded.messageRecovered, true); assert.equal(decoded.physicalTxEnabled, false); assert.equal(decoded.sampleRate, 12000);
-  process.stdout.write('Packaged MFSK live, TX and simulation workers verified (no physical radio).\\n');
+  for (const fixture of fixtures) {
+    const input = { ...fixture, audioFrequencyHz: 1500, noiseAmplitude: 0 };
+    const decoded = JSON.parse(execFileSync(nodeBin, [path.join(dist, 'mfsk-sim-worker.js'), JSON.stringify(input)], {
+      cwd: dist, env, encoding: 'utf8', timeout: 120000,
+    }));
+    assert.equal(decoded.mode, input.mode);
+    assert.equal(decoded.messageRecovered, true, input.mode + ': ' + JSON.stringify(decoded));
+    assert.equal(decoded.physicalTxEnabled, false);
+    assert.equal(decoded.simulationOnly, true);
+    assert.equal(decoded.sampleRate, 12000);
+    await probe('live', { cmd: 'start', generation: 1, config: {
+      sessionId: 'package-smoke', mode: input.mode, audioFrequencyHz: 1500,
+      ...(input.q65Submode ? { q65Submode: input.q65Submode } : {}),
+    } }, result => {
+      assert.equal(result.type, 'started', JSON.stringify(result));
+      assert.equal(result.generation, 1);
+    });
+    await probe('tx', input, result => {
+      assert.equal(result.type, 'waveform', JSON.stringify(result));
+      assert.equal(result.sampleRate, 12000);
+      assert.equal(result.canonicalText, decoded.canonicalText);
+      assert(Buffer.isBuffer(result.data) && result.data.length > 0 && result.data.length % 4 === 0);
+    });
+    process.stdout.write('Packaged MFSK ' + input.mode + ' live/TX/simulation verified (no physical radio).\n');
+  }
 }

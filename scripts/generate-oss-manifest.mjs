@@ -324,6 +324,7 @@ async function main() {
 
   const manifest = {
     product,
+    ...(product === 'app' ? { desktop_runtime: desktopRuntime } : {}),
     channel,
     tag,
     version,

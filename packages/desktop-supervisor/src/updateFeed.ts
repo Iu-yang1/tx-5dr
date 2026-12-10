@@ -332,6 +332,8 @@ export class DesktopUpdateFeed {
   async checkForUpdates(): Promise<DesktopUpdateStatus> {
     const channel = this.options.getChannel();
     const baseUrl = this.options.baseUrl ?? process.env.TX5DR_UPDATE_BASE_URL ?? 'https://dl.tx5dr.com';
+    this.latestPrepared = null;
+    this.latestManifest = null;
     this.status = {
       ...this.status,
       channel,
@@ -350,7 +352,7 @@ export class DesktopUpdateFeed {
 
       const platform = currentPlatformName(this.options.platform);
       const arch = currentArchName(this.options.arch);
-      const operation = updateOperation(
+      const candidateOperation = updateOperation(
         {
           channel: BUILD_INFO.channel,
           version: BUILD_INFO.version,
@@ -359,12 +361,19 @@ export class DesktopUpdateFeed {
         manifest,
       );
       const identity = releaseIdentity(manifest);
-      const updateAvailable = operation !== 'none';
-
-      const matchingAssets = manifest.assets.filter(a => a.platform === platform && a.arch === arch);
-      const autoAsset = matchingAssets.find(a => Boolean(resolveTauriUpdateMeta(a)?.supported));
+      // Unmarked historical feeds are accepted only for explicitly Tauri assets.
+      // Never offer a legacy Electron installer, or an incompatible architecture.
+      const matchingAssets = manifest.assets.filter(a => a.platform === platform && a.arch === arch
+        && manifest.desktop_runtime !== 'electron'
+        && (manifest.desktop_runtime === 'tauri' || resolveTauriUpdateMeta(a)?.supported));
+      const autoAsset = matchingAssets.find(a => {
+        const meta = resolveTauriUpdateMeta(a);
+        return Boolean(meta?.supported && meta.signature);
+      });
       const autoMeta = autoAsset ? resolveTauriUpdateMeta(autoAsset) : null;
-      const primaryAsset = autoAsset ?? matchingAssets[0] ?? manifest.assets[0] ?? null;
+      const primaryAsset = autoAsset ?? matchingAssets[0] ?? null;
+      const operation = primaryAsset ? candidateOperation : 'none';
+      const updateAvailable = operation !== 'none';
 
       const downloadOptions: DesktopDownloadOption[] = matchingAssets.map((asset) => {
         const picked = pickAssetUrl(asset, source);
@@ -393,7 +402,7 @@ export class DesktopUpdateFeed {
         && autoUpdateSignature,
       );
 
-      this.latestPrepared = autoAsset && pickedPrimary
+      this.latestPrepared = autoSupported && autoAsset && pickedPrimary
         ? {
             identity,
             version: manifest.version,
@@ -419,7 +428,7 @@ export class DesktopUpdateFeed {
       this.status = {
         ...this.status,
         checking: false,
-        availability: updateAvailable ? 'available' : 'up-to-date',
+        availability: !primaryAsset ? 'empty' : updateAvailable ? 'available' : 'up-to-date',
         operation,
         updateAvailable,
         latestVersion: manifest.version,
