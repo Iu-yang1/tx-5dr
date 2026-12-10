@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DesktopUpdateFeed } from '../updateFeed.js';
 import { BUILD_INFO } from '../generated/buildInfo.js';
 
@@ -10,6 +10,8 @@ const servers: http.Server[] = [];
 const dirs: string[] = [];
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   while (servers.length > 0) {
     const srv = servers.pop()!;
     await new Promise<void>(resolve => srv.close(() => resolve()));
@@ -39,6 +41,19 @@ async function startMockUpdateServer(manifest: Record<string, unknown>): Promise
 }
 
 describe('DesktopUpdateFeed', () => {
+  it('uses only the fork release feed when no mirror is configured', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-fork-feed-'));
+    dirs.push(dir);
+    vi.stubEnv('TX5DR_UPDATE_BASE_URL', '');
+    const fetchMock = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const feed = new DesktopUpdateFeed({ getChannel: () => 'release', saveChannel: () => {},
+      isPackaged: true, configDir: dir, platform: 'win32', arch: 'x64' });
+    const status = await feed.checkForUpdates();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith('https://github.com/Iu-yang1/tx-5dr/releases/latest/download/latest.json', expect.anything());
+    expect(status.availability).toBe('empty');
+  });
   it('checks manifest with canonical app target/distribution and validates install requests', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-update-feed-'));
     dirs.push(dir);

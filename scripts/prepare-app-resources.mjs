@@ -316,6 +316,13 @@ async function resolveRuntimeExternals(platform, arch) {
   const roots = planRuntimeDependencies(PROJECT_ROOT, [...allowlistDirs].map(dir => [graph.get(dir).name, dir]), include);
   return {
     externalNpmNames: [...roots.keys()].sort(),
+    // Keep ambiguous pure-JS imports bundled at their original resolved
+    // versions. Native seeds must remain external; their locked ABI is checked.
+    bundleExternalNames: [...roots].filter(([name, source]) => {
+      if (seedExternalNames.has(name) && !EXPLICIT_EXTERNAL_PACKAGES.has(name)) return true;
+      const instances = nameToDirs.get(name);
+      return instances?.size === 1 && instances.has(fs.realpathSync(source));
+    }).map(([name]) => name).sort(),
     seedExternalNames: [...seedExternalNames].sort(),
     roots,
     include,
@@ -845,7 +852,7 @@ async function main() {
   fs.mkdirSync(appRoot, { recursive: true });
 
   const externalsInfo = await resolveRuntimeExternals(platform, arch);
-  const { metafiles, serverWorkers } = await bundleRuntimeWorkspaces(appRoot, externalsInfo.externalNpmNames);
+  const { metafiles, serverWorkers } = await bundleRuntimeWorkspaces(appRoot, externalsInfo.bundleExternalNames);
   copyAllowlistedNodeModules(appRoot, externalsInfo, platform, arch);
   stageForkRuntime(PROJECT_ROOT, appRoot);
   verifyForkRuntimeFiles(appRoot);
@@ -867,7 +874,8 @@ async function main() {
   const nmStats = collectDirectoryStats(path.join(appRoot, 'node_modules'));
   console.log(
     `Dependency audit passed (${audit.checkedFiles} JS files, ${audit.checkedSpecifiers} specifiers, `
-    + `${audit.verifiedWorkers.length} workers: ${audit.verifiedWorkers.join(', ')}).`,
+    + `${audit.verifiedWorkers.length} workers: ${audit.verifiedWorkers.join(', ')}; `
+    + `${audit.dependencyClosure.packages} external packages, ${audit.dependencyClosure.edges} required dependency edges).`,
   );
   console.log(
     `Staged Tauri resources successfully at ${STAGE_ROOT}: `

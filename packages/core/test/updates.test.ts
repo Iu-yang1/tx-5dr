@@ -30,3 +30,18 @@ test('download source fallback stays in channel and rejects a mismatched product
     await assert.rejects(fetchChannelManifest('app', 'release'), /target_mismatch/);
   } finally { globalThis.fetch = previous; }
 });
+
+test('fork origin uses its published latest.json and never falls back to upstream', async () => {
+  const { fetchChannelManifest, EmptyReleaseChannelError } = await import('../src/updates.js');
+  const previous = globalThis.fetch;
+  const calls: string[] = [];
+  const origin = { githubRepository: 'Iu-yang1/tx-5dr', githubManifestName: 'latest.json' };
+  try {
+    globalThis.fetch = (async (url: string) => { calls.push(url); return { ok: false, status: 404 }; }) as typeof fetch;
+    await assert.rejects(fetchChannelManifest('app', 'release', null, undefined, origin), EmptyReleaseChannelError);
+    assert.deepEqual(calls, ['https://github.com/Iu-yang1/tx-5dr/releases/latest/download/latest.json']);
+    calls.length = 0;
+    await assert.rejects(fetchChannelManifest('app', 'nightly', 'https://mirror.example.invalid', undefined, origin), EmptyReleaseChannelError);
+    assert.deepEqual(calls, ['https://mirror.example.invalid/tx-5dr/app/nightly/latest.json', 'https://github.com/Iu-yang1/tx-5dr/releases/download/nightly-app/latest.json']);
+  } finally { globalThis.fetch = previous; }
+});

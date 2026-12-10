@@ -19,7 +19,8 @@ import { createLogger } from './utils/logger.js';
 
 const logger = createLogger('UpdateFeed');
 
-const WEBSITE_URL = 'https://tx5dr.com';
+const WEBSITE_URL = 'https://github.com/Iu-yang1/tx-5dr/releases';
+const FORK_UPDATE_ORIGIN = { githubRepository: 'Iu-yang1/tx-5dr', githubManifestName: 'latest.json' };
 const PENDING_UPDATE_FILE = 'pending-update-install.json';
 const RECENT_COMMITS_LIMIT = 10;
 
@@ -332,7 +333,7 @@ export class DesktopUpdateFeed {
 
   async checkForUpdates(): Promise<DesktopUpdateStatus> {
     const channel = this.options.getChannel();
-    const baseUrl = this.options.baseUrl ?? process.env.TX5DR_UPDATE_BASE_URL ?? 'https://dl.tx5dr.com';
+    const baseUrl = this.options.baseUrl ?? process.env.TX5DR_UPDATE_BASE_URL ?? null;
     this.latestPrepared = null;
     this.latestManifest = null;
     this.status = {
@@ -348,7 +349,7 @@ export class DesktopUpdateFeed {
     this.emit();
 
     try {
-      const { manifest, source } = await fetchChannelManifest('app', channel, baseUrl);
+      const { manifest, source } = await fetchChannelManifest('app', channel, baseUrl, undefined, FORK_UPDATE_ORIGIN);
       this.latestManifest = manifest;
 
       const platform = currentPlatformName(this.options.platform);

@@ -198,7 +198,7 @@ async function main() {
     // on Rust linking and installer creation; the matrix still tests real installers.
     if (args['stage-only'] === 'true') {
       const resourcesDir = path.join(TAURI_DIR, 'staged-resources');
-      run(process.execPath, ['scripts/smoke-packaged-server.mjs', path.join(resourcesDir, 'app'), process.execPath], {
+      run(process.execPath, ['scripts/smoke-packaged-server.mjs', path.join(resourcesDir, 'app'), path.join(resourcesDir, 'bin', triplet, platform === 'win32' ? 'node.exe' : 'node')], {
         env: { ...process.env, SOURCE_SHA: headSha },
       });
       return;
