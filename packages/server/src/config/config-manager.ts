@@ -35,12 +35,13 @@ import {
 import type { RadioProfile, DecodeWindowSettings, PresetFrequency, RepeaterShift, ToneSquelchMode, StationInfo, OpenWebRXStationConfig, PluginsConfig } from '@tx5dr/contracts';
 import { MODES } from '@tx5dr/contracts';
 import {
-  DEFAULT_NATIVE_DECODE_PREFERENCES, NATIVE_DIGITAL_MODES,
+  maximumNativeDecodePreferences, NATIVE_DIGITAL_MODES,
   NativeDecodePreferencesSchema,
   type NativeDecodePreferences, type NativeDigitalMode,
   type NativeDecodePreferencesState,
 } from '@tx5dr/contracts';
 import { getConfigFilePath } from '../utils/app-paths.js';
+import { migrateMaximumDecoderDefaults } from './maximumDecoderMigration.js';
 import { createLogger } from '../utils/logger.js';
 import { normalizeHamlibConfig, normalizeSerialConnectionConfig } from '../radio/hamlibConfigUtils.js';
 import {
@@ -89,6 +90,8 @@ function normalizeOperatorIdentityFields<T extends Partial<Pick<RadioOperatorCon
 
 // 应用配置接口
 export interface AppConfig {
+  /** Immutable migration identity: never tie this to the app version. */
+  nativeDecoderMaximumMigrationV1?: true;
   // Profile 系统（取代旧的顶层 radio/audio）
   profiles: InternalRadioProfile[];
   activeProfileId: string | null;
@@ -559,7 +562,8 @@ export class ConfigManager {
     const parsedConfig = await this.configStore.load() as any;
     parsedConfig.profiles = parseInternalProfiles(parsedConfig.profiles);
     const configData = `${JSON.stringify(parsedConfig, null, 2)}\n`;
-    let migrated = false;
+    let migrated = migrateMaximumDecoderDefaults(parsedConfig);
+    if (migrated) logger.info('Applied one-time maximum decoder defaults migration V1');
 
     // 检测并迁移旧版 radio 配置格式（扁平 → 嵌套对象）
     if (parsedConfig.radio && this.needsRadioFormatMigration(parsedConfig.radio)) {
@@ -1951,7 +1955,7 @@ export class ConfigManager {
     const stored = this.config.nativeDecodePreferences;
     const preferences = Object.fromEntries(NATIVE_DIGITAL_MODES.map(mode => {
       const result = NativeDecodePreferencesSchema.safeParse(stored?.preferences?.[mode]);
-      return [mode, result.success ? { ...result.data } : { ...DEFAULT_NATIVE_DECODE_PREFERENCES }];
+      return [mode, result.success ? { ...result.data } : maximumNativeDecodePreferences(mode)];
     })) as Record<NativeDigitalMode, NativeDecodePreferences>;
     return { revision: stored?.revision ?? 0, preferences };
   }

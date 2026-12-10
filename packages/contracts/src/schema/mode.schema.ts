@@ -173,7 +173,7 @@ export const DecodeWindowSettingsSchema = z.object({
   ft8: z.object({
     decodeDepth: z.number().int().min(1).max(3).optional(),
     tuning: FrameDecoderTuningSchema.optional(),
-    preset: z.enum(['maximum', 'balanced', 'lightweight', 'minimum', 'custom']).default('balanced'),
+    preset: z.enum(['maximum', 'balanced', 'lightweight', 'minimum', 'custom']).default('maximum'),
     customWindowTiming: z.array(z.number().int().min(-5000).max(1000)).optional(),
   }).optional(),
   ft4: z.object({
@@ -181,7 +181,7 @@ export const DecodeWindowSettingsSchema = z.object({
     tuning: FrameDecoderTuningSchema.omit({strategy:true}).extend({
       strategy: z.enum(['default','single','sic2','sic3']).optional(),
     }).optional(),
-    preset: z.enum(['maximum', 'balanced', 'lightweight', 'custom']).default('balanced'),
+    preset: z.enum(['maximum', 'balanced', 'lightweight', 'custom']).default('maximum'),
     customWindowTiming: z.array(z.number().int().min(-5000).max(1000)).optional(),
   }).optional(),
 });
@@ -191,10 +191,12 @@ export type DecodeWindowSettings = z.infer<typeof DecodeWindowSettingsSchema>;
 export const DEFAULT_DECODE_WINDOW_SETTINGS: DecodeWindowSettings = {
   decodeDepth: 3,
   ft8: {
-    preset: 'balanced',
+    preset: 'maximum', decodeDepth: 3,
+    tuning: { threads: 4, apMode: 'full', strategy: 'early' },
   },
   ft4: {
-    preset: 'balanced',
+    preset: 'maximum', decodeDepth: 3,
+    tuning: { threads: 4, apMode: 'full', strategy: 'sic3' },
   },
 };
 

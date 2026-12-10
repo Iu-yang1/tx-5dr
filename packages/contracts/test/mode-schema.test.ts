@@ -85,3 +85,8 @@ it('maximum windows cover the native FT8 checkpoints and full FT4 signal', () =>
   expect((15000 + FT8_WINDOW_PRESETS.maximum[0]) * 12).toBeGreaterThanOrEqual(141696);
   expect((15000 + FT8_WINDOW_PRESETS.maximum[1]) * 12).toBeGreaterThanOrEqual(162432);
 });
+
+it('defaults both frame modes to maximum search and full AP', () => {
+  expect(DEFAULT_DECODE_WINDOW_SETTINGS.ft8).toMatchObject({ preset:'maximum',decodeDepth:3,tuning:{threads:4,apMode:'full',strategy:'early'} });
+  expect(DEFAULT_DECODE_WINDOW_SETTINGS.ft4).toMatchObject({ preset:'maximum',decodeDepth:3,tuning:{threads:4,apMode:'full',strategy:'sic3'} });
+});

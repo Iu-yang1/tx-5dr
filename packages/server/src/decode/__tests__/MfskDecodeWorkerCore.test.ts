@@ -138,7 +138,7 @@ describe('isolated mfsk-native worker', () => {
     } as unknown as MfskNativeModule;
     const worker = new MfskDecodeWorkerCore(fake);
     await worker.decode(fakeRequest({decodeStage:41,decodeFinalWindow:false}));
-    await worker.decode(fakeRequest({decodeStage:50,decodeFinalWindow:true}));
+    await worker.decode(fakeRequest({decodeStage:50,decodeFinalWindow:true,pcm:new Float32Array(180000).buffer}));
     expect(prefixArgs).toEqual([true,true]);
   });
 

@@ -36,14 +36,14 @@ const presetOptions: Record<ClassicMode, ReadonlyArray<ClassicPreset>> = {
 export function decodeQuickDraft(mode: ClassicMode, settings: DecodeWindowSettings): ClassicDraft {
   const family = mode === 'FT8' ? settings.ft8 : settings.ft4;
   const tables = mode === 'FT8' ? FT8_WINDOW_PRESETS : FT4_WINDOW_PRESETS;
-  const preset = family?.preset ?? 'balanced';
+  const preset = family?.preset ?? 'maximum';
   const windows = preset === 'custom' && family?.customWindowTiming?.length
     ? family.customWindowTiming : tables[preset] ?? tables.balanced;
   return {
     depth: family?.decodeDepth ?? settings.decodeDepth ?? DEFAULT_DECODE_WINDOW_SETTINGS.decodeDepth ?? 3,
     preset,
     windows: [...windows],
-    tuning: { ...family?.tuning },
+    tuning: { ...(family ? family.tuning : (mode === 'FT8' ? DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.tuning : DEFAULT_DECODE_WINDOW_SETTINGS.ft4?.tuning)) },
   };
 }
 
@@ -99,7 +99,7 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
   const modified = draft && original && JSON.stringify(draft) !== JSON.stringify(original);
   const presets = mode === 'FT8' ? FT8_WINDOW_PRESETS : FT4_WINDOW_PRESETS;
   const effectiveWindows = draft?.preset === 'custom'
-    ? draft.windows : presets[draft?.preset ?? 'balanced'] ?? presets.balanced;
+    ? draft.windows : presets[draft?.preset ?? 'maximum'] ?? presets.maximum;
 
   const apply = async () => {
     if (!draft || !canEdit || pending) return;

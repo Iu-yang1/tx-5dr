@@ -61,6 +61,27 @@ export const DEFAULT_NATIVE_DECODE_PREFERENCES: NativeDecodePreferences = {
   txAudioHz: 1500, q65TxFirst: true, mskPeriodSeconds: 5, mskTxFirst: true,
 };
 
+/** Strongest supported default search per mode, independent of station/RF settings.
+ * Do not select a propagation model, change TX, or invent callsigns.
+ */
+export function maximumNativeDecodePreferences(
+  mode: NativeDigitalMode,
+  previous: NativeDecodePreferences = DEFAULT_NATIVE_DECODE_PREFERENCES,
+): NativeDecodePreferences {
+  const p: NativeDecodePreferences = { ...previous, depth: 3 };
+  switch (mode) {
+    case 'Q65':
+      return { ...p, averaging: true, q65TimeToleranceSec: null, q65SyncScore: null,
+        q65MaxCandidates: 64, q65Channel: {} };
+    case 'WSPR':
+      return { ...p, wsprTuning: { maxCyclesPerBit: 100000, maxCandidates: 1000, osdDepth: 5, passes: 3 } };
+    case 'MSK144':
+      return { ...p, mskAdaptiveEqualizer: true, mskShorthand: true };
+    case 'JTTY':
+      return { ...p, jttyTuning: { toleranceHz: 50, rawFirst: true, sequential: false, carry: true } };
+  }
+}
+
 export const NATIVE_DIGITAL_MODES = NativeDigitalModeSchema.options;
 export const NativeDecodePreferencesStateSchema = z.object({
   revision: z.number().int().nonnegative(),

@@ -1,4 +1,4 @@
-import { Q65ChannelTuningSchema, WsprDecoderTuningSchema, JttyDecoderTuningSchema, type Q65ChannelTuning, type WsprDecoderTuning, type JttyDecoderTuning, type DigitalCodecMode, type Q65Submode } from '@tx5dr/contracts';
+import { maximumNativeDecodePreferences, Q65ChannelTuningSchema, WsprDecoderTuningSchema, JttyDecoderTuningSchema, type Q65ChannelTuning, type WsprDecoderTuning, type JttyDecoderTuning, type DigitalCodecMode, type Q65Submode } from '@tx5dr/contracts';
 
 export type NativeDigitalMode = Exclude<DigitalCodecMode, 'FT8' | 'FT4'>;
 
@@ -97,11 +97,11 @@ export function normalizeNativeDecodePreferences(candidate: unknown): NativeDeco
 
 export function loadNativeDecodePreferences(mode: NativeDigitalMode): NativeDecodePreferences {
   try {
-    if (typeof localStorage === 'undefined') return { ...DEFAULT_NATIVE_DECODE_PREFERENCES };
+    if (typeof localStorage === 'undefined') return maximumNativeDecodePreferences(mode);
     const all = JSON.parse(localStorage.getItem(KEY) || '{}') as Record<string, unknown>;
-    return normalizeNativeDecodePreferences(all[mode]);
+    return all[mode] === undefined ? maximumNativeDecodePreferences(mode) : normalizeNativeDecodePreferences(all[mode]);
   } catch {
-    return { ...DEFAULT_NATIVE_DECODE_PREFERENCES };
+    return maximumNativeDecodePreferences(mode);
   }
 }
 
