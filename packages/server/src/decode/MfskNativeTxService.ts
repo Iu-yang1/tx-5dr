@@ -242,7 +242,7 @@ export function encodeMfskInChild(request:MfskTxRequest,signal?:AbortSignal):Pro
     if(signal?.aborted){onAbort();return;}
     signal?.addEventListener('abort',onAbort,{once:true});
     child.on('error',fail);
-    child.on('close',(code,exitSignal)=>{if(!complete)fail(new Error(`Native TX encoder closed before reply: ${code ?? exitSignal}`));});
+    child.on('exit',(code,exitSignal)=>{if(!complete)fail(new Error(`Native TX encoder exited before reply: ${code ?? exitSignal}`));});
     child.on('message',(payload:unknown)=>{
       if(complete)return;
       if(!payload||typeof payload!=='object')return fail(new Error('Invalid native TX IPC reply'));

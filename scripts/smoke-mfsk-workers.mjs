@@ -27,9 +27,11 @@ export async function verifyPackagedMfskWorkers(appRoot, nodeBin, env) {
     };
     const timer = setTimeout(() => finish(new Error(`MFSK ${kind} IPC timeout: ${stderr}`)), 30000);
     worker.once('error', finish);
-    worker.once('close', (code, signal) => {
+    // Explicit IPC disconnect can suppress ChildProcess 'close' on Node 22.
+    // The worker cannot exit successfully until acknowledgement, so 'exit' is authoritative.
+    worker.once('exit', (code, signal) => {
       if (kind === 'tx' && acknowledged && code === 0 && signal === null) finish();
-      else finish(new Error(`MFSK ${kind} closed before successful acknowledgement: ${code ?? signal} ${stderr}`));
+      else finish(new Error(`MFSK ${kind} exited before successful acknowledgement: ${code ?? signal} ${stderr}`));
     });
     worker.on('message', result => {
       try {
