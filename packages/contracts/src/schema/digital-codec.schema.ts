@@ -179,9 +179,9 @@ export type MfskCodecSimulationResponse = z.infer<typeof MfskCodecSimulationResp
 
 /** Separate live RX process. This API NEVER requests physical PTT. */
 export const MfskApContextSchema = z.object({
-  myCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9\/]{3,24}$/),
+  myCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9/]{3,24}$/),
   myGrid:z.string().trim().toUpperCase().regex(/^[A-R]{2}[0-9]{2}(?:[A-X]{2})?$/),
-  dxCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9\/]{3,24}$/),
+  dxCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9/]{3,24}$/),
   dxGrid:z.string().trim().toUpperCase().regex(/^[A-R]{2}[0-9]{2}(?:[A-X]{2})?$/).optional(),
   progress:z.union([z.literal(0),z.literal(1),z.literal(2),
     z.literal(3),z.literal(4),z.literal(5)]).default(0),
@@ -196,8 +196,8 @@ export const MfskLiveRxApContextUpdateSchema = z.object({
 /** RX-only and opt-in. An MSK40 shorthand hash is not enough to establish
  * the DX identity, so both calls must be known before enabling the search. */
 export const MfskMsk144RxOptionsSchema = z.object({
-  dxCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9\/]{3,12}$/),
-  myCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9\/]{3,12}$/).optional(),
+  dxCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9/]{3,12}$/),
+  myCall:z.string().trim().toUpperCase().regex(/^[A-Z0-9/]{3,12}$/).optional(),
   shorthand:z.boolean().default(false),
   adaptiveEqualizer:z.boolean().default(false),
 }).superRefine((value,ctx)=>{
@@ -299,7 +299,7 @@ export type MfskPhysicalTxRequest = z.infer<typeof MfskPhysicalTxRequestSchema>;
 export const MfskManualQsoSchema = z.object({
   mode:z.enum(['Q65','MSK144','JTTY']),
   operatorId:z.string().trim().min(1).max(128),
-  callsign:z.string().trim().toUpperCase().regex(/^[A-Z0-9\/]{3,24}$/),
+  callsign:z.string().trim().toUpperCase().regex(/^[A-Z0-9/]{3,24}$/),
   grid:z.string().trim().toUpperCase().regex(/^[A-R]{2}[0-9]{2}(?:[A-X]{2})?$/).optional(),
   frequencyHz:z.number().finite().min(1000).max(100_000_000_000),
   startTime:z.number().int().nonnegative(),
