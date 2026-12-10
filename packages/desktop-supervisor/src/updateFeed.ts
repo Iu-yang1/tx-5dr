@@ -193,6 +193,7 @@ export class DesktopUpdateFeed {
       getChannel: () => SystemUpdateChannel;
       saveChannel: (channel: SystemUpdateChannel) => void;
       isPackaged: boolean;
+      updaterKeyConfigured?: boolean;
       configDir?: string;
       baseUrl?: string;
       platform?: NodeJS.Platform;
@@ -243,7 +244,7 @@ export class DesktopUpdateFeed {
       autoUpdateSupported: false,
       autoUpdateTarget: null,
       autoUpdateInstallerFamily: null,
-      autoUpdateReason: options.isPackaged ? null : 'unpackaged_build',
+      autoUpdateReason: !options.isPackaged ? 'unpackaged_build' : !options.updaterKeyConfigured ? 'missing_updater_public_key' : null,
       downloadProgress: null,
       downloaded: false,
       pendingInstallIdentity: null,
@@ -386,7 +387,7 @@ export class DesktopUpdateFeed {
           arch: asset.arch,
           recommended: asset === primaryAsset,
           source: picked.source,
-          autoUpdateSupported: Boolean(meta?.supported),
+          autoUpdateSupported: Boolean(this.options.isPackaged && this.options.updaterKeyConfigured && meta?.supported && meta.signature),
           autoUpdateTarget: meta?.target ?? null,
           installerFamily: meta?.installerFamily ?? null,
         };
@@ -397,6 +398,7 @@ export class DesktopUpdateFeed {
 
       const autoSupported = Boolean(
         this.options.isPackaged
+        && this.options.updaterKeyConfigured
         && autoAsset
         && autoMeta?.supported
         && autoUpdateSignature,
@@ -448,6 +450,8 @@ export class DesktopUpdateFeed {
         autoUpdateInstallerFamily: autoMeta?.installerFamily ?? null,
         autoUpdateReason: !this.options.isPackaged
           ? 'unpackaged_build'
+          : !this.options.updaterKeyConfigured
+            ? 'missing_updater_public_key'
           : !autoAsset
             ? 'no_auto_update_asset'
             : !autoUpdateSignature

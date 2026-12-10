@@ -394,6 +394,12 @@ export async function startControlServer(
     if (method === 'POST' && pathname === '/updater/prepare-install') {
       const body = await readJsonBody(req);
       const payload = supervisor.updateFeed.resolveInstallPayload(body);
+      const expected = body.expectedPayload;
+      if (!expected || typeof expected !== 'object' || !['identity', 'url', 'sha256', 'signature', 'version'].every(
+        key => (expected as Record<string, unknown>)[key] === (payload as unknown as Record<string, unknown>)[key],
+      )) {
+        throw new Error('update_payload_changed');
+      }
       const { backupPath } = await supervisor.prepareForUpdateInstall();
       supervisor.updateFeed.recordPendingInstall(payload);
       sendJson(res, 200, { ok: true, backupPath, payload });

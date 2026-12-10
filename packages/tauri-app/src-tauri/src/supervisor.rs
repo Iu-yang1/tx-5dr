@@ -120,7 +120,7 @@ fn resolve_runtime_paths(resource_dir: Option<PathBuf>) -> (bool, PathBuf, PathB
 }
 
 impl SupervisorHandle {
-    pub fn spawn(resource_dir: Option<PathBuf>, locale: &str) -> Result<Self, String> {
+    pub fn spawn(resource_dir: Option<PathBuf>, locale: &str, updater_key_configured: bool) -> Result<Self, String> {
         let (is_packaged, resources_root, project_root, node_bin, entry_path) =
             resolve_runtime_paths(resource_dir);
 
@@ -144,6 +144,7 @@ impl SupervisorHandle {
             .env("TX5DR_PROJECT_ROOT", &project_root)
             .env("TX5DR_SUPERVISOR_PARENT_PID", std::process::id().to_string())
             .env("TX5DR_LOCALE", locale)
+            .env("TX5DR_TAURI_UPDATER_KEY_CONFIGURED", if updater_key_configured { "1" } else { "0" })
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());

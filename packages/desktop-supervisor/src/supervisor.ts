@@ -172,6 +172,7 @@ export class DesktopSupervisor {
   private embeddedStatus: 'idle' | 'starting' | 'ready' | 'failed' = 'idle';
   private embeddedStartPromise: Promise<void> | null = null;
   private shuttingDown = false;
+  private updatePreparing = false;
   private readonly memoryHistory = new MemorySnapshotHistory();
   private readonly memoryTimer: NodeJS.Timeout;
   private memorySampling = false;
@@ -211,6 +212,7 @@ export class DesktopSupervisor {
         }
       },
       isPackaged: options.isPackaged,
+      updaterKeyConfigured: process.env.TX5DR_TAURI_UPDATER_KEY_CONFIGURED === '1',
     });
 
     this.startupLogs.subscribe((payload) => {
@@ -413,6 +415,7 @@ export class DesktopSupervisor {
   async ensureEmbeddedStarted(): Promise<EmbeddedRuntimeInfo> {
     if (this.embeddedRecovery) await this.embeddedRecovery;
     if (this.shuttingDown) throw new Error('desktop_shutting_down');
+    if (this.updatePreparing) throw new Error('update_install_in_progress');
     if (this.embeddedStatus === 'ready') {
       return this.getEmbeddedInfo();
     }
@@ -957,6 +960,19 @@ export class DesktopSupervisor {
   }
 
   async prepareForUpdateInstall(): Promise<{ backupPath: string }> {
+    if (this.updatePreparing || this.shuttingDown) throw new Error('update_install_in_progress');
+    this.updatePreparing = true;
+    try {
+      if (this.embeddedStatus === 'starting') await this.embeddedStartPromise;
+      await this.embeddedRecovery;
+      return await this.prepareForUpdateInstallInternal();
+    } catch (error) {
+      this.updatePreparing = false;
+      throw error;
+    }
+  }
+
+  private async prepareForUpdateInstallInternal(): Promise<{ backupPath: string }> {
     if (this.serverProcess && !hasChildExited(this.serverProcess)) {
       const prepared = await this.prepareEmbeddedServerShutdown('desktop-update');
       if (!prepared) {
@@ -964,6 +980,9 @@ export class DesktopSupervisor {
       }
     }
     const results = await this.stopAllChildren();
+    this.embeddedStatus = 'idle';
+    this.embeddedStartPromise = null;
+    this.broadcastStationsState();
     if (results.some(r => r.forced)) {
       throw new Error('update_shutdown_forced');
     }

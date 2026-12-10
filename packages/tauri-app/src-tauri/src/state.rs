@@ -24,6 +24,7 @@ pub struct AppState {
     pub last_renderer_recovery: Mutex<Option<Instant>>,
     pub registered_shortcuts: Mutex<HashMap<String, String>>,
     pub downloaded_update_bytes: Mutex<Option<DownloadedUpdate>>,
+    pub update_operation: tokio::sync::Mutex<()>,
     pub _power: PowerAssertion,
 }
 
@@ -48,6 +49,7 @@ impl AppState {
             last_renderer_recovery: Mutex::new(None),
             registered_shortcuts: Mutex::new(HashMap::new()),
             downloaded_update_bytes: Mutex::new(None),
+            update_operation: tokio::sync::Mutex::new(()),
             _power: PowerAssertion::start(),
         }
     }

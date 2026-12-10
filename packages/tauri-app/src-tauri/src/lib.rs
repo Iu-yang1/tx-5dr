@@ -132,7 +132,7 @@ pub fn run() {
         .setup(move |app| {
             let resource_dir = app.path().resource_dir().ok();
             let supervisor = Arc::new(
-                SupervisorHandle::spawn(resource_dir, &locale)
+                SupervisorHandle::spawn(resource_dir, &locale, updater::has_verification_key(app.handle()))
                     .map_err(std::io::Error::other)?,
             );
 

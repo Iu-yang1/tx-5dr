@@ -75,6 +75,7 @@ describe('DesktopUpdateFeed', () => {
       getChannel: () => savedChannel,
       saveChannel: (ch) => { savedChannel = ch; },
       isPackaged: true,
+      updaterKeyConfigured: true,
       configDir: dir,
       baseUrl,
       platform: 'darwin',
@@ -95,6 +96,17 @@ describe('DesktopUpdateFeed', () => {
     const payload = feed.resolveInstallPayload({ identity: status.identity!, allowDowngrade: true });
     expect(payload.version).toBe('9.9.9');
     expect(payload.signature).toBe('dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWdu');
+
+    const unsignedHost = new DesktopUpdateFeed({
+      getChannel: () => savedChannel, saveChannel: () => {},
+      isPackaged: true, updaterKeyConfigured: false, configDir: dir,
+      baseUrl, platform: 'darwin', arch: 'arm64',
+    });
+    const manualOnly = await unsignedHost.checkForUpdates();
+    expect(manualOnly.downloadOptions).toHaveLength(1);
+    expect(manualOnly.autoUpdateSupported).toBe(false);
+    expect(manualOnly.autoUpdateReason).toBe('missing_updater_public_key');
+    expect(() => unsignedHost.resolveInstallPayload({ identity: manualOnly.identity!, allowDowngrade: true })).toThrow('update_not_checked');
   });
   it('does not offer Electron or another architecture as a Tauri update', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-update-runtime-'));

@@ -4,9 +4,20 @@ use tauri_plugin_updater::UpdaterExt;
 
 use crate::state::{AppState, DownloadedUpdate};
 
+pub fn has_verification_key(app: &AppHandle) -> bool {
+    app.config().plugins.0.get("updater")
+        .and_then(|value| value.get("pubkey"))
+        .and_then(Value::as_str)
+        .is_some_and(|key| !key.trim().is_empty())
+}
+
 /// Downloads the selected update artifact while broadcasting progress through the supervisor.
 pub async fn download_update(app: &AppHandle, request: Value) -> Result<Value, String> {
     let state = app.state::<AppState>();
+    let _operation = state.update_operation.lock().await;
+    if !has_verification_key(app) {
+        return Err("missing_updater_public_key".into());
+    }
     let payload = state
         .supervisor
         .post_json("/updater/resolve-install", request)
@@ -169,6 +180,10 @@ pub async fn download_update(app: &AppHandle, request: Value) -> Result<Value, S
 /// then installs the verified downloaded update and restarts the application.
 pub async fn install_and_restart(app: &AppHandle, request: Value) -> Result<Value, String> {
     let state = app.state::<AppState>();
+    let _operation = state.update_operation.lock().await;
+    if !has_verification_key(app) {
+        return Err("missing_updater_public_key".into());
+    }
     let cached = state
         .downloaded_update_bytes
         .lock()
@@ -184,30 +199,12 @@ pub async fn install_and_restart(app: &AppHandle, request: Value) -> Result<Valu
         return Err("update_identity_mismatch".to_string());
     }
 
-    let _ = state
-        .supervisor
-        .post_json("/updater/runtime-state", json!({ "phase": "installing" }))
-        .await;
-
-    // Step 1: Drain writes, stop embedded Node children, create backup, write pending marker.
-    let prepared = state
-        .supervisor
-        .post_json("/updater/prepare-install", request)
-        .await
-        .inspect_err(|err| {
-            let sup = state.supervisor.clone();
-            let msg = err.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = sup
-                    .post_json(
-                        "/updater/runtime-state",
-                        json!({ "phase": "error", "errorMessage": msg }),
-                    )
-                    .await;
-            });
-        })?;
-
-    let payload = prepared.get("payload").cloned().unwrap_or(cached.payload);
+    // Resolve and compare the downloaded artifact before draining the station.
+    let payload = state.supervisor.post_json("/updater/resolve-install", request.clone()).await?;
+    if payload != cached.payload {
+        return Err("update_payload_changed".into());
+    }
+    let bytes = cached.bytes.ok_or_else(|| "update_bytes_missing".to_string())?;
     let version = payload.get("version").and_then(Value::as_str).unwrap_or("0.0.0");
     let url_str = payload.get("url").and_then(Value::as_str).unwrap_or("");
     validate_download_url(url_str)?;
@@ -238,10 +235,25 @@ pub async fn install_and_restart(app: &AppHandle, request: Value) -> Result<Valu
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "update_unavailable_on_install".to_string())?;
 
-    let bytes = cached.bytes.ok_or_else(|| "update_bytes_missing".to_string())?;
+    let _ = state.supervisor.post_json("/updater/runtime-state", json!({ "phase": "installing" })).await;
+    let mut prepare_request = request;
+    prepare_request["expectedPayload"] = payload;
+    if let Err(error) = state.supervisor.post_json("/updater/prepare-install", prepare_request).await {
+        let _ = state.supervisor.post_json("/updater/runtime-state", json!({
+            "phase": "error", "errorMessage": error
+        })).await;
+        return Err(error);
+    }
+
+    // From this point the server has safely drained and the backup is complete.
+    // If installation fails, restart the existing application to recover the
+    // station; the pending marker reports the failed update on the next boot.
+    state.is_quitting.store(true, std::sync::atomic::Ordering::SeqCst);
     crate::shortcuts::unregister_all(app);
     state.supervisor.shutdown().await;
-    update.install(bytes).map_err(|e| e.to_string())?;
+    if let Err(error) = update.install(bytes) {
+        eprintln!("Native update installation failed: {error}");
+    }
     app.restart();
 }
 
@@ -275,9 +287,11 @@ async fn serve_ephemeral_manifest(manifest: Value) -> Result<String, String> {
     let body = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
 
     tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
+        if let Ok(Ok((mut stream, _))) = tokio::time::timeout(std::time::Duration::from_secs(15), listener.accept()).await {
             let mut req_buf = [0u8; 1024];
-            let _ = stream.read(&mut req_buf).await;
+            if tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut req_buf)).await.is_err() {
+                return;
+            }
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
