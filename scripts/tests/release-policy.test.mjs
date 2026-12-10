@@ -34,7 +34,7 @@ test('Tauri auto-update sidecar signature is embedded in app release manifest ac
     }
     const output = path.join(directory, 'manifest.json');
     execFileSync(process.execPath, ['scripts/generate-oss-manifest.mjs',
-      '--product', 'app', '--channel', 'release', '--tag', 'v1.0.3',
+      '--product', 'app', '--desktop-runtime', 'tauri', '--channel', 'release', '--tag', 'v1.0.3',
       '--version', '1.0.3', '--commit', 'a'.repeat(40), '--assets-dir', directory,
       '--published-at', '2026-12-07T08:00:00Z',
       '--base-url', 'https://dl.tx5dr.com', '--object-prefix', 'tx-5dr/app/builds/1.0.3',
@@ -119,7 +119,10 @@ test('nightly manifest and installer URLs preserve SemVer build metadata', async
       '--github-base-url', 'https://github.com', '--github-object-prefix', `boybook/tx-5dr/releases/download/build-${version}`,
       '--output', output]);
     const manifest = JSON.parse(await fs.readFile(output, 'utf8'));
-    assert.equal(manifest.latest_url_install_online, `${manifest.base_url}/install-online.sh`);
+    // The fork intentionally exposes a stable online installer URL; the
+    // versioned asset itself must retain the immutable build identity.
+    assert.equal(manifest.latest_url_install_online, 'https://dl.tx5dr.com/tx-5dr/server/latest/install-online.sh');
+    assert.equal(manifest.assets.find(asset => asset.name === 'install-online.sh')?.url, `${manifest.base_url}/install-online.sh`);
     for (const url of [manifest.base_url, manifest.assets[0].url, manifest.assets[0].url_github]) {
       assert.ok(url.includes('%2B'), url);
       assert.ok(!url.includes('+'), url);
@@ -127,7 +130,7 @@ test('nightly manifest and installer URLs preserve SemVer build metadata', async
     }
     const urls = execFileSync('bash', ['-c',
       'source linux/lib/common.sh; get_server_manifest_url; echo; get_server_github_manifest_url'], {
-      encoding: 'utf8', env: { ...process.env, TX5DR_DOWNLOAD_BASE_URL: 'https://dl.tx5dr.com', TX5DR_UPDATE_CHANNEL: 'nightly', TX5DR_UPDATE_VERSION: version },
+      encoding: 'utf8', env: { ...process.env, TX5DR_DOWNLOAD_BASE_URL: 'https://dl.tx5dr.com', TX5DR_GITHUB_REPO: 'boybook/tx-5dr', TX5DR_UPDATE_CHANNEL: 'nightly', TX5DR_UPDATE_VERSION: version },
     }).trim().split('\n');
     assert.equal(urls[0], `${manifest.base_url}/latest.json`);
     assert.equal(urls[1], `https://github.com/boybook/tx-5dr/releases/download/build-${encodeURIComponent(version)}/server-manifest.json`);
