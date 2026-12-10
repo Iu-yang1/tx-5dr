@@ -34,7 +34,7 @@ fn build_bridge_init_script(kind: SenderKind, is_plugin_page: bool) -> String {
         // for them (keyboard only). See zoom.rs.
         "zoomKeys": cfg!(target_os = "linux"),
     });
-    BRIDGE_SHIM_TEMPLATE.replace("__TX5DR_BRIDGE_BOOT__", &boot.to_string())
+    BRIDGE_SHIM_TEMPLATE.replace("null /* TX5DR_BRIDGE_BOOT */", &boot.to_string())
 }
 
 fn next_window_label(prefix: &str) -> String {

@@ -1,4 +1,4 @@
-import { spawn, execFileSync } from 'node:child_process';
+import { fork, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -13,8 +13,8 @@ export async function verifyPackagedMfskWorkers(appRoot, nodeBin, env) {
     { mode: 'JTTY', text: 'CQ K1ABC CQ' },
   ];
   const probe = (kind, command, verify) => new Promise((resolve, reject) => {
-    const worker = spawn(nodeBin, [path.join(dist, `mfsk-${kind}-worker.js`)], {
-      cwd: dist, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', windowsHide: true,
+    const worker = fork(path.join(dist, `mfsk-${kind}-worker.js`), [], {
+      execPath: nodeBin, execArgv: [], cwd: dist, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', windowsHide: true,
     });
     let stderr = ''; let settled = false;
     worker.stdout.resume(); worker.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });

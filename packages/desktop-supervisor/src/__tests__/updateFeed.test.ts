@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DesktopUpdateFeed } from '../updateFeed.js';
+import { BUILD_INFO } from '../generated/buildInfo.js';
 
 const servers: http.Server[] = [];
 const dirs: string[] = [];
@@ -41,12 +42,12 @@ describe('DesktopUpdateFeed', () => {
   it('checks manifest with canonical app target/distribution and validates install requests', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tx5dr-update-feed-'));
     dirs.push(dir);
-    let savedChannel: 'release' | 'nightly' = 'release';
+    let savedChannel: 'release' | 'nightly' = BUILD_INFO.channel === 'release' ? 'nightly' : 'release';
 
     const baseUrl = await startMockUpdateServer({
       schema_version: 1,
       product: 'app',
-      channel: 'release',
+      channel: savedChannel,
       tag: 'v9.9.9',
       version: '9.9.9',
       commit: 'a'.repeat(40),
@@ -125,7 +126,7 @@ describe('DesktopUpdateFeed', () => {
       const feed = new DesktopUpdateFeed({ getChannel: () => 'release', saveChannel: () => {},
         isPackaged: true, configDir: dir, baseUrl, platform: 'win32', arch: 'x64' });
       const status = await feed.checkForUpdates();
-      const compatible = manifest.desktop_runtime === 'tauri' && manifest.assets[0].arch === 'x64';
+      const compatible = 'desktop_runtime' in manifest && manifest.desktop_runtime === 'tauri' && manifest.assets[0].arch === 'x64';
       expect(status.downloadOptions).toHaveLength(compatible ? 1 : 0);
       expect(status.downloadUrl).toBe(compatible ? asset.url : null);
       expect(status.autoUpdateSupported).toBe(false);

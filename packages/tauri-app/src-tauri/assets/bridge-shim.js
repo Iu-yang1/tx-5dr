@@ -2,7 +2,7 @@
   if (window.__TX5DR_BRIDGE_INITIALIZED__) return;
   window.__TX5DR_BRIDGE_INITIALIZED__ = true;
 
-  const BOOT = __TX5DR_BRIDGE_BOOT__;
+  const BOOT = null /* TX5DR_BRIDGE_BOOT */;
   const SHELL_CAPS = ['appInfo', 'startupLogs', 'stations', 'stationManagement', 'externalLinks'];
   const isShellPage = (() => {
     try {
