@@ -258,3 +258,7 @@ normal resource plan, sidecar, radio bootstrap and TX coordinator. Profile
 handover must finish stopping the previous engine before switching; a failed
 stop retains the previous Profile. Audio peers are independent of radio type.
 See [Station testing](station-testing.md) for lifetime and physical permission.
+
+### Linux Tauri renderer termination
+
+The embedded main WebView listens for WebKitGTK process termination. At most one automatic recovery attempt per minute navigates to a newly authenticated URL of the existing ready station. It never starts or restarts the backend or replays transmit intent. The server remains responsible for releasing connection-owned PTT and keyers on WebSocket disconnect. If the backend is unavailable or recovery repeatedly fails, the existing explicit tray recovery remains available. Windows and macOS native renderer termination handling require separate implementation and platform verification.

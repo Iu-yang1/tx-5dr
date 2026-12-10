@@ -125,8 +125,29 @@ fn with_toolbar_traffic_lights<'a>(
 
 #[cfg(target_os = "linux")]
 fn enable_linux_media(window: &WebviewWindow) {
-    let _ = window.with_webview(|webview| {
+    let app = window.app_handle().clone();
+    let is_main = window.label() == "main";
+    let _ = window.with_webview(move |webview| {
         use webkit2gtk::{SettingsExt, WebViewExt};
+        if is_main {
+            // A renderer termination is not a backend failure. Re-authenticate
+            // against the existing station; never restart RF services here.
+            let last_recovery = std::cell::Cell::new(None::<std::time::Instant>);
+            webview.inner().connect_web_process_terminated(move |_, reason| {
+                let now = std::time::Instant::now();
+                if last_recovery.get().is_some_and(|last| now.duration_since(last).as_secs() < 60) {
+                    log::warn!("Repeated main WebView termination; use tray recovery: {reason:?}");
+                    return;
+                }
+                last_recovery.set(Some(now));
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = reload_ready_main_after_renderer_exit(&app).await {
+                        log::warn!("Main WebView recovery failed: {error}");
+                    }
+                });
+            });
+        }
         if let Some(settings) = webview.inner().settings() {
             settings.set_enable_webrtc(true);
             settings.set_enable_media_stream(true);
@@ -228,6 +249,24 @@ pub async fn navigate_main_to_embedded(app: &AppHandle, origin: String) -> Resul
         main_win.navigate(parsed).map_err(|e| format!("navigate_main_failed:{e}"))?;
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn reload_ready_main_after_renderer_exit(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
+        return Ok(());
+    }
+    let info = state.supervisor.get_json("/embedded/status").await?;
+    if info.get("status").and_then(Value::as_str) != Some("ready") {
+        return Err("embedded_station_not_ready".to_string());
+    }
+    let origin = info.get("webUrl").and_then(Value::as_str)
+        .ok_or_else(|| "station_origin_unavailable".to_string())?.to_string();
+    if state.is_quitting.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    navigate_main_to_embedded(app, origin).await
 }
 
 // Explicit user recovery: reuse a healthy radio server, only start it again

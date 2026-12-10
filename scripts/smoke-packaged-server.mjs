@@ -116,10 +116,8 @@ async function smokeServerWorkers(appRoot, nodeBin, env) {
       });
       child.once('error', (err) => finish(err));
       child.once('exit', (code, signal) => {
-        if (!settled && code !== 0) {
-          finish(new Error(`Packaged worker ${workerFile} crashed on boot (code=${code}, signal=${signal}):\n${stderr}`));
-        } else {
-          finish();
+        if (!settled) {
+          finish(new Error(`Packaged worker ${workerFile} exited before startup was verified (code=${code}, signal=${signal}):\n${stderr}`));
         }
       });
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { findPackagedResources } from './find-packaged-resources.mjs';
+import { findPackagedResources, extractDmgResources } from './find-packaged-resources.mjs';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAURI_DIR = path.join(PROJECT_ROOT, 'packages', 'tauri-app', 'src-tauri');
@@ -71,8 +71,7 @@ function verifyPackagedMacosRpaths(nodeModulesDir) {
 function locatePackagedResources(platform, extractionDir) {
   const bundleDir = path.join(TAURI_DIR, 'target', 'release', 'bundle');
   if (platform === 'darwin') {
-    const appPath = path.join(bundleDir, 'macos', 'TX-5DR.app');
-    return { appPath, resourcesDir: findPackagedResources(path.join(appPath, 'Contents', 'Resources')) };
+    return extractDmgResources(path.join(bundleDir, 'dmg'), extractionDir, run);
   }
   const installerDir = path.join(bundleDir, platform === 'win32' ? 'nsis' : 'deb');
   const suffix = platform === 'win32' ? '-setup.exe' : '.deb';
