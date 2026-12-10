@@ -29,7 +29,7 @@
     "syncThreshold": "Sync score threshold",
     "maxCandidates": "Maximum candidates per pass",
     "default": "Native default",
-    "nativeTuningHint": "These settings reach mfsk-core. At most 4 Rayon workers per decoder; lower thresholds and larger candidate sets can increase CPU use and false detections. Changes apply from the next receive slot."
+    "nativeTuningHint": "These settings are passed to mfsk-core. Explicit thread counts are 1–4; Auto uses the native policy. Lower thresholds or more candidates may increase false decodes and CPU usage. Changes take effect in the next receive slot."
   },
   "button": {
     "save": "Save",

@@ -24,6 +24,7 @@ function fakeNative(rows: MfskNativeRow[] = []) {
     decode() { calls.decoded += 1; return rows; }
     preloadCallsigns(callsigns: string[]) { calls.preloads.push([...callsigns]); }
     setParameters() {}
+    frameDiagnostics() { return {mode:'FT8',depth:3,threads:4,apMode:'off',strategy:'early',syncMin:1.3,maxCandidates:1000,osd:true}; }
     setParallelThreads(threads: number) { calls.threads.push(threads); }
     setFrameOptions(...args: unknown[]) { calls.frameOptions.push(args); }
     setApContext(...args: unknown[]) { calls.ap.push(args); }
@@ -42,6 +43,7 @@ describe('isolated mfsk-native worker', () => {
     const first = await worker.decode(fakeRequest());
     const second = await worker.decode(fakeRequest({ windowIdx: 1, decodeStage: 47 }));
     expect(first.frames).toHaveLength(1);
+    expect(worker.getFrameDiagnostics()).toMatchObject({mode:'FT8',depth:3,threads:4,osd:true});
     expect(second.frames).toHaveLength(0);
     expect(calls.mode).toEqual(['FT8']);
     expect(calls.decoded).toBe(2);

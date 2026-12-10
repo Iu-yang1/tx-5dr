@@ -96,7 +96,7 @@ describe('multi-mode native simulation runtime',()=>{
 
   it('passes real mode-specific channel and search settings to each native constructor',()=>{
     const {native,counters}=mockNative();const runtime=new MfskMultimodeRuntime(native);
-    runtime.begin({sessionId:'q1',mode:'Q65',q65Channel:{driftBins:5}});
+    runtime.begin({sessionId:'q1',mode:'Q65',q65Submode:'Q65-60B',q65Channel:{driftBins:5}});
     runtime.begin({sessionId:'w1',mode:'WSPR',wsprTuning:{maxCyclesPerBit:20000,maxCandidates:200,osdDepth:4,passes:3}});
     runtime.begin({sessionId:'m1',mode:'MSK144',depth:1});
     runtime.begin({sessionId:'j1',mode:'JTTY',jttyTuning:{toleranceHz:100,rawFirst:true,carry:true}});

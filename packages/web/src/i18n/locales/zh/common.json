@@ -29,7 +29,7 @@
     "syncThreshold": "同步相关门限",
     "maxCandidates": "每轮最大候选数",
     "default": "原生默认",
-    "nativeTuningHint": "这些设置直接传入 mfsk-core。线程数最多 4；降低门限或提高候选量可能增加误解码和 CPU 占用。更改从下一接收时隙开始生效。"
+    "nativeTuningHint": "这些设置直接传入 mfsk-core。显式线程数为 1–4，自动使用原生策略；降低门限或提高候选量可能增加误解码和 CPU 占用。更改从下一接收时隙开始生效。"
   },
   "button": {
     "save": "保存",

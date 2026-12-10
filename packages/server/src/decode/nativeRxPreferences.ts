@@ -22,10 +22,10 @@ export function nativeRxConfigFromPreferences(
     } : {}),
     ...(mode === 'WSPR' && prefs.wsprTuning ? { wsprTuning: prefs.wsprTuning } : {}),
     ...(mode === 'JTTY' && prefs.jttyTuning ? { jttyTuning: prefs.jttyTuning } : {}),
-    ...(mode === 'MSK144' && prefs.mskMyCall && prefs.mskDxCall ? {
+    ...(mode === 'MSK144' && prefs.mskDxCall ? {
       msk144Rx: {
         myCall: prefs.mskMyCall, dxCall: prefs.mskDxCall,
-        shorthand: prefs.mskShorthand && prefs.toleranceHz <= 250,
+        shorthand: Boolean(prefs.mskMyCall) && prefs.mskShorthand && prefs.toleranceHz <= 250,
         adaptiveEqualizer: prefs.mskAdaptiveEqualizer,
       },
     } : {}),

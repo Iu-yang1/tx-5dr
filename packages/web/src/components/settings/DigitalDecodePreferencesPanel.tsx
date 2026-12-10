@@ -16,22 +16,23 @@ interface NativeNumberInputProps {
   value: number;
   min: number;
   max: number;
+  step?: number;
   onCommit: (value: number) => void;
 }
 
-function NativeNumberInput({ label, value, min, max, onCommit }: NativeNumberInputProps) {
+function NativeNumberInput({ label, value, min, max, step = 1, onCommit }: NativeNumberInputProps) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => { setDraft(String(value)); }, [value]);
   const commit = () => {
     const number = Number(draft);
-    if (draft.trim() && Number.isInteger(number) && number >= min && number <= max) {
+    if (draft.trim() && Number.isFinite(number) && (step !== 1 || Number.isInteger(number)) && number >= min && number <= max) {
       onCommit(number);
     } else {
       setDraft(String(value));
     }
   };
   return <label className={labelClass}>{label}
-    <input className={inputClass} aria-label={label} type="number" step={1}
+    <input className={inputClass} aria-label={label} type="number" step={step}
       min={min} max={max} value={draft} onChange={event => setDraft(event.target.value)}
       onBlur={commit} onKeyDown={event => {
         if (event.key === 'Enter') event.currentTarget.blur();
@@ -209,7 +210,7 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
           <option value="gaussian">Gaussian</option><option value="lorentzian">Lorentzian</option>
         </select>
       </label>
-      {value.q65Channel?.fading && <NativeNumberInput label="B90 × Ts" min={0.01} max={100} value={value.q65Channel.fading.b90Ts}
+      {value.q65Channel?.fading && <NativeNumberInput label="B90 × Ts" min={0.01} max={100} step={0.01} value={value.q65Channel.fading.b90Ts}
         onCommit={n=>update({q65Channel:{...value.q65Channel,fading:{model:value.q65Channel!.fading!.model,b90Ts:n}}})}/>}
       <p className="text-xs text-default-500">{t('system.nativeDecode.q65ChannelHint')}</p>
     </section>}

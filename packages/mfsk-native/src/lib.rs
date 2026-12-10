@@ -831,6 +831,19 @@ mod tests {
     }
 
     #[test]
+    fn native_mode_specific_tuning_is_stored_in_core_extras() {
+        let q65 = SlottedSession::new("Q65-60B".into()).unwrap();
+        q65.set_q65_channel_options(Some(5), None, None).unwrap();
+        if let AnyExtras::Q65(e) = q65.inner.lock().unwrap().extras_mut() { assert_eq!(e.max_drift, 5); } else { panic!("Q65 extras unavailable"); }
+        let wspr = SlottedSession::new("WSPR".into()).unwrap();
+        wspr.set_wspr_options(Some(20000), Some(200), Some(4), Some(3)).unwrap();
+        if let AnyExtras::Wspr(e) = wspr.inner.lock().unwrap().extras_mut() { assert_eq!(e.max_cycles_per_bit, Some(20000)); assert_eq!(e.search.max_candidates, Some(200)); assert_eq!(e.passes, Some(3)); } else { panic!("WSPR extras unavailable"); }
+        assert!(Msk144Session::new(1500.0, 200.0, Some(1)).is_ok());
+        assert!(Msk144Session::new(1500.0, 200.0, Some(0)).is_err());
+        assert!(JttySession::new(1500.0, Some(100.0), Some(true), Some(false), Some(true)).is_ok());
+    }
+
+    #[test]
     fn buffers_are_rejected_when_non_finite() {
         assert!(from_pcm(&Buffer::from(f32::NAN.to_le_bytes().to_vec())).is_err());
     }
