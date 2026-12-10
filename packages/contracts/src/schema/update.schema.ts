@@ -62,6 +62,7 @@ export const ReleaseAssetSchema = z.object({
 // Absent schema_version identifies the explicitly supported legacy manifest.
 export const ReleaseManifestSchema = z.object({
   schema_version: z.literal(1).optional(),
+  desktop_runtime: z.enum(['electron', 'tauri']).optional(),
   product: z.enum(['app', 'server', 'docker', 'android-runtime', 'android-bridge']),
   channel: SystemUpdateChannelSchema,
   tag: z.string().min(1),

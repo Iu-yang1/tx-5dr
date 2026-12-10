@@ -159,3 +159,14 @@ Business source reconciliation includes clock calibration, native MFSK, operator
 The release-manifest producer supports `--desktop-runtime tauri` for a future Tauri publishing pipeline; unsigned candidates do not advertise an automatic update. The legacy Electron default remains unchanged. Do not use legacy release automation to publish Tauri artifacts.
 
 The five-platform candidate workflow downloads checksum-verified portable Node, builds native MFSK 0.17.0 and desktop bundles, inspects real installer resources, runs isolated packaged runtime smoke and regression tests, and uploads candidate artifacts only. Workflow code is staged, not executed. No complete Yarn install, Rust build, actual GUI, physical PTT/COM or five-platform package result is claimed. No CI run was started. Upstream ancestry is not yet recorded as a true merge commit; do not promote main or publish until the remaining recovery and acceptance gaps have been addressed.
+
+
+## 2026-12-10 — native lifecycle and candidate acceptance continuation
+
+The actual PR #81 still points to `integration/upstream-backports-20261209`; the Tauri candidate lives on `integration/tauri-v2-20261209`. Do not use the PR #81 checks as evidence for this branch.
+
+- `73c5ad7`: inspect a copied application from the mounted final DMG; reject workers that exit before readiness.
+- `1f19480`, `0840b15`: native main-renderer termination callbacks on Windows, Linux and macOS, sharing a throttled recovery path that reuses a healthy server. Whole WebView2 browser termination and secondary-window recovery are not covered by this implementation.
+- `8eb3a40`: Windows/Linux host-descendant WebView memory sampling, with explicit unavailable/private-memory states and macOS attribution marked unsupported.
+- `2b15d3d`: packaged six-mode live/TX/simulation probes and desktop runtime/architecture update selection. Unsigned Tauri packages can be offered as manual downloads, not native auto-update payloads. Production updater signing key and signed upgrade installation remain unverified.
+- Candidate workflow now includes N1MM/WinKeyer/SerialLoom regression and reusable aislop quality gate. No Actions run was dispatched. Local standalone packaging tests passed before the latest DMG cleanup refinement; the workspace, native codecs, Rust and GUI are not yet validated. Upstream merge ancestry remains pending semantic review; no main merge or release.

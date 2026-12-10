@@ -18,7 +18,9 @@ async function fixture(runtime, assets) {
       '--channel', 'release', '--tag', 'v1.0.2', '--version', '1.0.2', '--commit', 'fixture',
       '--published-at', '2026-12-10T00:00:00Z', '--base-url', 'https://example.invalid',
       '--object-prefix', 'app/fixture', '--assets-dir', assetDir, '--output', out]);
-    return JSON.parse(await readFile(out, 'utf8')).assets;
+    const manifest = JSON.parse(await readFile(out, 'utf8'));
+    assert.equal(manifest.desktop_runtime, runtime);
+    return manifest.assets;
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 test('legacy Electron metadata remains isolated', async () => {
