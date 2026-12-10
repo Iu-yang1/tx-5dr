@@ -105,7 +105,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Require committed lockfile equality
-        run: git diff --exit-code -- yarn.lock
+        run: |
+          git diff -- yarn.lock
+          git diff --exit-code -- yarn.lock
   staged-runtime:
     needs: lockfile-consistency
     runs-on: ubuntu-24.04
