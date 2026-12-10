@@ -116,7 +116,12 @@ describe('DiagnosticLogUploadService', () => {
         expect(temporaryEntries).toHaveLength(1);
         const files = await readdir(join(temporary, temporaryEntries[0]));
         expect(files).toHaveLength(1);
-        expect((await stat(join(temporary, temporaryEntries[0], files[0]))).mode & 0o777).toBe(0o600);
+        const tempFileStat = await stat(join(temporary, temporaryEntries[0], files[0]));
+        expect(tempFileStat.isFile()).toBe(true);
+        expect(tempFileStat.size).toBeGreaterThan(0);
+        // Windows uses inherited NTFS ACLs; Node stat.mode does not encode them.
+        // Keep the exact privacy assertion on POSIX without inventing an ACL check.
+        if (process.platform !== 'win32') expect(tempFileStat.mode & 0o777).toBe(0o600);
         const file = (options?.body as FormData).get('file') as Blob;
         uploadedLog = gunzipSync(Buffer.from(await file.arrayBuffer())).toString('utf8');
         return new Response(null, { status: 204 });
@@ -190,7 +195,9 @@ describe('DiagnosticLogUploadService', () => {
 
     expect(getCacheDir).toHaveBeenCalledOnce();
     const uploadRoot = join(cache, 'diagnostic-uploads');
-    expect((await stat(uploadRoot)).mode & 0o777).toBe(0o700);
+    const uploadRootStat = await stat(uploadRoot);
+    expect(uploadRootStat.isDirectory()).toBe(true);
+    if (process.platform !== 'win32') expect(uploadRootStat.mode & 0o777).toBe(0o700);
     expect(await readdir(uploadRoot)).toEqual([]);
   });
 

@@ -16,18 +16,37 @@ export async function verifyPackagedMfskWorkers(appRoot, nodeBin, env) {
     const worker = fork(path.join(dist, `mfsk-${kind}-worker.js`), [], {
       execPath: nodeBin, execArgv: [], cwd: dist, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', windowsHide: true,
     });
-    let stderr = ''; let settled = false;
+    let stderr = ''; let settled = false; let acknowledged = false;
+    let ackTimer;
     worker.stdout.resume(); worker.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
     const finish = error => {
-      if (settled) return; settled = true; clearTimeout(timer);
+      if (settled) return; settled = true; clearTimeout(timer); clearTimeout(ackTimer);
       if (worker.connected) worker.disconnect();
-      if (worker.exitCode === null) worker.kill();
+      if ((error || kind !== 'tx') && worker.exitCode === null) worker.kill();
       error ? reject(error) : resolve();
     };
     const timer = setTimeout(() => finish(new Error(`MFSK ${kind} IPC timeout: ${stderr}`)), 30000);
     worker.once('error', finish);
-    worker.once('exit', code => finish(new Error(`MFSK ${kind} exited before response: ${code} ${stderr}`)));
-    worker.on('message', result => { try { verify(result); finish(); } catch (err) { finish(err); } });
+    worker.once('close', (code, signal) => {
+      if (kind === 'tx' && acknowledged && code === 0 && signal === null) finish();
+      else finish(new Error(`MFSK ${kind} closed before successful acknowledgement: ${code ?? signal} ${stderr}`));
+    });
+    worker.on('message', result => {
+      try {
+        verify(result);
+        if (kind !== 'tx') { finish(); return; }
+        // Deliberately defer acknowledgement beyond the former 10 ms exit
+        // timer. The actual packaged worker must stay alive until we disconnect.
+        ackTimer = setTimeout(() => {
+          if (!worker.connected || worker.exitCode !== null) {
+            finish(new Error('Native TX worker exited before parent acknowledgement'));
+            return;
+          }
+          acknowledged = true;
+          worker.disconnect();
+        }, 75);
+      } catch (err) { finish(err); }
+    });
     worker.send(command, error => { if (error) finish(error); });
   });
   for (const fixture of fixtures) {
@@ -52,6 +71,7 @@ export async function verifyPackagedMfskWorkers(appRoot, nodeBin, env) {
       assert.equal(result.sampleRate, 12000);
       assert.equal(result.canonicalText, decoded.canonicalText);
       assert(Buffer.isBuffer(result.data) && result.data.length > 0 && result.data.length % 4 === 0);
+      if (input.mode === 'WSPR') assert.equal(result.data.length, 1_327_104 * 4, 'WSPR PCM was truncated');
     });
     process.stdout.write('Packaged MFSK ' + input.mode + ' live/TX/simulation verified (no physical radio).\n');
   }

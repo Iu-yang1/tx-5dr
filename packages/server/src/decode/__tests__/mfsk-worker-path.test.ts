@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
 import { resolveMfskWorkerEntry } from '../mfsk-worker-path.js';
 
 describe('MFSK worker layout', () => {
-  it('resolves both tsc and flat esbuild outputs', () => {
-    for (const dir of ['file:///app/packages/server/dist/decode/', 'file:///app/packages/server/dist/']) {
-      for (const kind of ['live','sim','tx'] as const) {
-        expect(resolveMfskWorkerEntry(kind, dir + 'chunk.js')).toBe(fileURLToPath(dir + `mfsk-${kind}-worker.js`));
+  it('resolves both tsc and flat esbuild outputs on the host filesystem', () => {
+    for (const relative of ['app/packages/server/dist/decode', 'app/packages/server/dist']) {
+      const directory = resolve(tmpdir(), relative);
+      const dir = pathToFileURL(directory + sep);
+      for (const kind of ['live', 'sim', 'tx'] as const) {
+        expect(resolveMfskWorkerEntry(kind, new URL('chunk.js', dir).href))
+          .toBe(resolve(directory, `mfsk-${kind}-worker.js`));
+        expect(fileURLToPath(new URL(`mfsk-${kind}-worker.js`, dir)))
+          .toBe(resolve(directory, `mfsk-${kind}-worker.js`));
       }
     }
   });
