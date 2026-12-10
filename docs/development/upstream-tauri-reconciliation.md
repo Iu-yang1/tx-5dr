@@ -195,3 +195,8 @@ Run 48452651054 and focused radio regression run 48452650907 at efb524b hit Yarn
 ## CI repair after 916fd5c
 
 All five immutable installs and packaging unit tests passed. Desktop build stopped at updateFeed.test.ts:128 TS2339, and focused regressions stopped at retired Electron preload with no tsconfig. Correct the manifest union narrowing, explicitly exercise channel switching for downgrade confirmation, and run focused regressions on Desktop Supervisor for the Tauri branch. Contest-only checks are excluded only for that branch. Aislop reported four errors; fix bridge bootstrap placeholder, use Node fork for the IPC worker and reconstruct globe card markup through a limited DOM vocabulary instead of raw HTML injection. Aislop warnings remain subject to review; no quality check disabled. Real platform compile and new regression results pending.
+
+
+## CI repair after 0c183a5
+
+Run 48456020273 passed lockfile and aislop; all five installers and both focused radio jobs stopped at the same 13 server TypeScript diagnostics. Set ES2022 library to match the Node 22 runtime (ErrorOptions.cause), normalize legacy Electron distribution at the telemetry/diagnostics gateway boundary while preserving the plugin compatibility enum, and restore the Intel macOS-only ONNX optional-import policy already implemented in the desktop supervisor. Update the diagnostic fixture and exercise compatibility, preflight and telemetry tests in CI. No contest feature work or broader failure suppression; native installer verification remains pending.

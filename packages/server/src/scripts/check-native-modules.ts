@@ -8,7 +8,7 @@ const loadNative=createRequire(import.meta.url);
  * Native module diagnostic script — runs as an isolated child process.
  *
  * Sequentially attempts to import each native module used by the server.
- * The parent process (electron-main) reads stdout line-by-line to determine
+ * The desktop supervisor reads stdout line-by-line to determine
  * which modules loaded and which failed or crashed the process.
  *
  * Protocol (one line per event, flushed immediately):
@@ -55,9 +55,13 @@ export async function runNativeModulePreflight({
       return result.module;
     }) : import(moduleName),
   writeLine = defaultWriteLine,
+  platform = process.platform,
+  arch = process.arch,
 }: {
   importer?: NativeModuleImporter;
   writeLine?: NativeModuleLineWriter;
+  platform?: NodeJS.Platform;
+  arch?: string;
 } = {}): Promise<boolean> {
   let blockingFailure = false;
 
@@ -67,7 +71,8 @@ export async function runNativeModulePreflight({
       await importer(mod);
       writeLine(`OK:${mod}`);
     } catch (err: unknown) {
-      if (!DEGRADABLE_NATIVE_MODULES.has(mod)) {
+      const optionalOnnx = mod === 'onnxruntime-node' && platform === 'darwin' && arch === 'x64';
+      if (!DEGRADABLE_NATIVE_MODULES.has(mod) && !optionalOnnx) {
         blockingFailure = true;
       }
       const msg = err instanceof Error ? err.message : String(err);

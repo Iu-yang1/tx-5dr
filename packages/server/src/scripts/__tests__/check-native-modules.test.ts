@@ -93,5 +93,13 @@ describe('native module preflight list', () => {
       arch: 'arm64',
     });
     expect(darwinArm64Ok).toBe(false);
+
+    const linuxX64Ok = await runNativeModulePreflight({
+      importer: failOnnx,
+      writeLine: () => {},
+      platform: 'linux',
+      arch: 'x64',
+    });
+    expect(linuxX64Ok).toBe(false);
   });
 });
