@@ -136,7 +136,8 @@ export class RadioBridge {
       const attempt = args[0] as number;
       const maxAttempts = args[1] as number;
       const delayMs = args[2] as number | undefined;
-      this.recoveryStop = this.handleRadioReconnecting(attempt, maxAttempts, delayMs).catch((error) => {
+      // Later reconnect notifications must not replace a still-pending PTT release.
+      this.recoveryStop = this.recoveryStop.then(() => this.handleRadioReconnecting(attempt, maxAttempts, delayMs)).catch((error) => {
         logger.error('Failed to handle radio reconnecting event:', error);
       });
     });
@@ -346,7 +347,12 @@ export class RadioBridge {
 
   private async resumeAutomationAfterReconnect(): Promise<void> {
     await this.restoreRunningStateIfNeeded();
-    if (this.deps.getEngineLifecycle().getIsRunning()) this.deps.operatorManager.confirmRadioRecovery?.();
+    const lifecycle = this.deps.getEngineLifecycle();
+    if (lifecycle.getIsRunning() || lifecycle.getEngineState() === 'starting') {
+      this.deps.operatorManager.confirmRadioRecovery?.();
+    } else {
+      this.deps.operatorManager.cancelRadioRecovery?.();
+    }
   }
 
   private resolveFrequencyInfo(

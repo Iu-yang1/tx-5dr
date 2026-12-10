@@ -303,7 +303,7 @@ export class RadioOperatorManager {
     resumeAt: number | null;
     profileId: string | null;
     mode: string;
-    intents: Map<string, { operator: RadioOperator; epoch: number; configuration: string }>;
+    intents: Map<string, { operator: RadioOperator; configuration: string }>;
   } | null = null;
 
   constructor(options: RadioOperatorManagerOptions) {
@@ -1130,7 +1130,6 @@ export class RadioOperatorManager {
    * 启动操作员发射
    */
   startOperator(operatorId: string): void {
-    this.radioRecovery?.intents.delete(operatorId);
     this.startOperatorInternal(operatorId, false);
     this.radioRecovery?.intents.delete(operatorId);
   }
@@ -2505,7 +2504,7 @@ export class RadioOperatorManager {
         // A system stop during recovery (for example the engine restore
         // cleanup) is not a user decision: keep the operator's intent.
         const epoch = this.intentCoordinator.abortOperator(operatorId, 'all operators stopped');
-        if (preserveRadioRecovery) this.captureRecoveryIntent(operatorId, operator, epoch);
+        if (preserveRadioRecovery) this.captureRecoveryIntent(operatorId, operator);
         this._pluginManager?.suspendQueueExecution?.(operatorId);
         this.releaseTargetReservation(operatorId, epoch);
         this.requestStrategyStop(operatorId, 'all operators stopped');
@@ -2528,9 +2527,6 @@ export class RadioOperatorManager {
       this.radioRecovery.resumeAt = null;
       this.stopAllOperators(true);
       this.discardUncommittedTransmissions(RADIO_RECOVERY_MAINTENANCE_REASON);
-      for (const [id, intent] of this.radioRecovery.intents) {
-        intent.epoch = this.intentCoordinator.getCurrentEpoch(id);
-      }
       return;
     }
     const transmitting = [...this.operators.values()].filter(operator => operator.isTransmitting);
@@ -2540,7 +2536,7 @@ export class RadioOperatorManager {
     this.radioRecovery = {
       resumeAt: null, profileId: config.getActiveProfileId(), mode: this.getCurrentMode().name,
       intents: new Map(transmitting.map(operator => [operator.config.id, {
-        operator, epoch: this.intentCoordinator.getCurrentEpoch(operator.config.id),
+        operator,
         configuration: this.getRecoveryConfiguration(operator),
       }])),
     };
@@ -2563,11 +2559,10 @@ export class RadioOperatorManager {
     return this.radioRecovery?.resumeAt === null ? RADIO_RECOVERY_MAINTENANCE_REASON : null;
   }
 
-  /** Retain operator intent at the epoch committed by the stop transaction. */
-  private captureRecoveryIntent(operatorId: string, operator: RadioOperator, epoch: number): void {
+  /** Keep the explicit automation intent separately from routine per-slot epochs. */
+  private captureRecoveryIntent(operatorId: string, operator: RadioOperator): void {
     this.radioRecovery?.intents.set(operatorId, {
       operator,
-      epoch,
       configuration: this.getRecoveryConfiguration(operator),
     });
   }
@@ -2593,7 +2588,7 @@ export class RadioOperatorManager {
     this.cancelRadioRecovery();
     if (config.getActiveProfileId() !== recovery.profileId || this.getCurrentMode().name !== recovery.mode) return;
     for (const [id, intent] of recovery.intents) {
-      if (this.operators.get(id) !== intent.operator || this.intentCoordinator.getCurrentEpoch(id) !== intent.epoch
+      if (this.operators.get(id) !== intent.operator || intent.operator.isTransmitting
         || this.getRecoveryConfiguration(intent.operator) !== intent.configuration) continue;
       try {
         // Arm at the new boundary; fresh strategy decisions remain with the Host.
@@ -2842,7 +2837,7 @@ export class RadioOperatorManager {
       // Restoring the engine after a radio recovery first completes a forced
       // stop; operators armed meanwhile resume with the saved intents.
       if (operator.isTransmitting) {
-        this.captureRecoveryIntent(operatorId, operator, this.intentCoordinator.getCurrentEpoch(operatorId));
+        this.captureRecoveryIntent(operatorId, operator);
       }
       operator.stop();
       this.clearSameTransmissionGuard(operatorId);
