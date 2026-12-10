@@ -204,7 +204,7 @@ jobs:
           yarn workspace @tx5dr/desktop-supervisor test
           yarn workspace @tx5dr/server exec vitest run --pool=forks --maxWorkers=2 src/decode/__tests__/mfsk-worker-path.test.ts src/decode/__tests__/MfskNativeAdapter.test.ts src/decode/__tests__/MfskMultimodeRuntime.test.ts src/decode/__tests__/MfskLiveRxService.test.ts src/decode/__tests__/MfskNativeTxService.test.ts src/plugin/__tests__/PluginManager.standard-qso.test.ts src/websocket/__tests__/WSServer.test.ts src/subsystems/__tests__/TransmissionPipeline.test.ts
       - name: Web plugin response and spectrum regression
-        run: yarn workspace @tx5dr/web exec vitest run src/services/radioService.spectrum.test.ts src/utils/pluginLocales.action.test.ts
+        run: yarn workspace @tx5dr/web exec vitest run src/services/radioService.spectrum.test.ts src/utils/pluginLocales.action.test.ts src/utils/renderGlobeCard.test.ts src/utils/liveDecodeCard.test.ts src/utils/receptionPointCard.test.ts src/components/logbook/LiveTargetCard.test.tsx
       - name: Preserve candidate artifacts (not a release)
         uses: actions/upload-artifact@v4
         with:

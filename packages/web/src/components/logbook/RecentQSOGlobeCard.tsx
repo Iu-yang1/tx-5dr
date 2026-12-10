@@ -45,6 +45,7 @@ import {
   type LiveStation,
 } from '../../utils/liveDecodes';
 import { buildLiveDecodeCardHtml, buildSimpleGlobeCardHtml } from '../../utils/liveDecodeCard';
+import { renderGlobeCard } from '../../utils/renderGlobeCard';
 import { useDisplayNotificationSettings } from '../../hooks/useDisplayNotificationSettings';
 import LiveTargetCard, { type LiveTargeting } from './LiveTargetCard';
 import {
@@ -485,6 +486,7 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
   const pinnedCallsign = pinned?.station.callsign ?? null;
   const pointerDownRef = useRef<{ x: number; y: number; at: number } | null>(null);
   const hoverSizeRef = useRef({ width: 0, height: 0 });
+  const hoverContentRef = useRef<{ body: HTMLDivElement; html: string } | null>(null);
   const [liveNow, setLiveNow] = useState(() => Date.now());
   // Scrolled into view in a visible tab: clocks and animations run only then.
   const [onScreen, setOnScreen] = useState(true);
@@ -1562,8 +1564,9 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
       }
       // The card is measured only when its content changes: reading its size
       // on every move would force a layout each time.
-      if (body.innerHTML !== html) {
-        body.innerHTML = html;
+      if (hoverContentRef.current?.body !== body || hoverContentRef.current.html !== html) {
+        renderGlobeCard(body, html);
+        hoverContentRef.current = { body, html };
         hoverSizeRef.current = { width: hover.offsetWidth, height: hover.offsetHeight };
       }
       const { width, height } = hoverSizeRef.current;

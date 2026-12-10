@@ -5,6 +5,7 @@ import { faCheck, faReply, faXmark } from '@fortawesome/free-solid-svg-icons';
 import type { LiveSelectTargetResult } from '@tx5dr/contracts';
 import { useTranslation } from 'react-i18next';
 import { buildLiveDecodeCardBodyHtml, LIVE_DECODE_CARD_FRAME_STYLE } from '../../utils/liveDecodeCard';
+import { renderGlobeCard } from '../../utils/renderGlobeCard';
 import { getOperatorNeeds, type LiveStation } from '../../utils/liveDecodes';
 import { HighlightType } from '../../utils/displayNotificationSettings';
 import { useDisplayNotificationSettings } from '../../hooks/useDisplayNotificationSettings';
@@ -169,7 +170,7 @@ const LiveTargetCard: React.FC<LiveTargetCardProps> = ({ station, home, anchor, 
           if (element) element.style.cssText = `${LIVE_DECODE_CARD_FRAME_STYLE};min-width:260px`;
         }}
       >
-        <div dangerouslySetInnerHTML={{ __html: buildLiveDecodeCardBodyHtml(station, home, t) }} />
+        <div ref={element => { if (element) renderGlobeCard(element, buildLiveDecodeCardBodyHtml(station, home, t)); }} />
         <div className="mt-2.5 border-t border-white/10 pt-2.5">
           {targeting && targeting.operators.length > 1 && (
             <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[rgba(148,163,184,0.95)]">

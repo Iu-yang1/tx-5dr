@@ -58,7 +58,9 @@ export function buildLiveDecodeCardBodyHtml(
   const { decode } = station;
   const level = getSnrLevel(decode.snr);
   const snrColor = level > 0 ? SNR_LEVEL_COLORS[level - 1] : GLOBE_CARD_MUTED;
-  const accent = station.color ?? 'rgba(226, 232, 240, 0.9)';
+  const color = station.color?.trim();
+  const accent = color && /^(?:#[0-9a-f]{3,8}|rgba?\([\d.,%\s]+\)|[a-z]+)$/i.test(color)
+    ? color : 'rgba(226, 232, 240, 0.9)';
   const chips = [
     station.highlight ? chip(t(NEED_LABEL_KEYS[station.highlight]), withAlpha(accent, 0.18), accent) : '',
     station.isCq

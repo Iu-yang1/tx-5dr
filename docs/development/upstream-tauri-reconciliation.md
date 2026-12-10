@@ -190,3 +190,8 @@ The operator has explicitly dropped CQWW CW from this migration. N1MM/WinKeyer/S
 ## First candidate CI result and lockfile repair
 
 Run 48452651054 and focused radio regression run 48452650907 at efb524b hit Yarn YN0028 at immutable dependency resolution. The exact resolution log removes three@npm:0.180.0. Candidate web already uses ^0.187.0; the upstream pin's single combined descriptor for >=0.179 <1 and ^0.187.0 shares the identical 0.187.0 checksum. Replace only those three stale lock entries with that upstream block, leaving the immutable gate enabled. Merge-tree audit completed and produced 82 textual/rename conflict messages (not 82 unported features), exit 1. The archive is available from the first run. No upstream merge ancestry is claimed yet.
+
+
+## CI repair after 916fd5c
+
+All five immutable installs and packaging unit tests passed. Desktop build stopped at updateFeed.test.ts:128 TS2339, and focused regressions stopped at retired Electron preload with no tsconfig. Correct the manifest union narrowing, explicitly exercise channel switching for downgrade confirmation, and run focused regressions on Desktop Supervisor for the Tauri branch. Contest-only checks are excluded only for that branch. Aislop reported four errors; fix bridge bootstrap placeholder, use Node fork for the IPC worker and reconstruct globe card markup through a limited DOM vocabulary instead of raw HTML injection. Aislop warnings remain subject to review; no quality check disabled. Real platform compile and new regression results pending.
