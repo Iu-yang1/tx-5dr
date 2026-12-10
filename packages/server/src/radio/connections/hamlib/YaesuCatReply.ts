@@ -7,7 +7,10 @@
  */
 export function parseSingleYaesuNumericReply(reply: Buffer, prefix: string): number | null {
   if (!/^EX[0-9]+$/.test(prefix)) return null;
-  const wire = reply.toString('ascii').replace(/\x00+$/g, '');
+  const ascii = reply.toString('ascii');
+  let end = ascii.length;
+  while (end > 0 && ascii.charCodeAt(end - 1) === 0) end--;
+  const wire = ascii.slice(0, end);
   if (!wire.endsWith(';')) return null;
 
   // A reply containing any other frame is not an unambiguous acknowledgement.

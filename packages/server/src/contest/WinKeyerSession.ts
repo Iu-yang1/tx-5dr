@@ -231,7 +231,7 @@ export class WinKeyerSession {
           finally { await this.transitionKey(false,valid); }
         }
         else {
-          const text=job.text.replace(/\u0000/g,'');
+          const text=job.text.replaceAll('\u0000','');
           if(!text.trim())continue;
           await this.backend.send(text,this.wpm,valid);
           if(valid()&&this.echo) this.reply(...Buffer.from(text.replace(/<([A-Z]+)>/g,'$1'),'ascii'));

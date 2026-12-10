@@ -89,7 +89,10 @@ export function encodeFtdx10ReceiverWrite(control: Ftdx10ReceiverControl, value:
 
 export function parseFtdx10ReceiverReply(control: Ftdx10ReceiverControl, data: Buffer): number | null {
   const register = FTDX10_RECEIVER_REGISTERS[control];
-  const reply = data.toString('ascii').replace(/\x00+$/g, '');
+  const ascii = data.toString('ascii');
+  let end = ascii.length;
+  while (end > 0 && ascii.charCodeAt(end - 1) === 0) end--;
+  const reply = ascii.slice(0, end);
   if (reply.length < 3 || !reply.endsWith(';') || !reply.startsWith(register.prefix)) return null;
   // No leading garbage, concatenated frames, duplicate ACKs, or partial payload.
   const payload = reply.slice(register.prefix.length, -1);

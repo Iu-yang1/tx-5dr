@@ -79,7 +79,7 @@ jobs:
       - run: yarn check:versions && yarn check:i18n
       - run: node scripts/build-mfsk-native.mjs
       - run: yarn build
-      - run: yarn lint
+      - run: yarn lint --continue=always
       - name: Test browser and shared workspaces
         run: yarn test --concurrency=1 --filter='!@tx5dr/server'
       - name: Test native server directly
