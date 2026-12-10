@@ -169,7 +169,12 @@ export class MfskDecodeWorkerCore {
     const earlyPrefix = mode === 'FT8' && request.decodeStage !== undefined
       && request.decodeStage !== 50
       && !request.decodeFinalWindow && !request.lateRetry;
-    const decoded = session.handle.decode(pcm, period, earlyPrefix);
+    // Complete a native prefix sequence through the same API when full audio
+    // exists; partial legacy windows still use the whole-frame entry point.
+    const staged = mode === 'FT8' && (tuning?.strategy === 'early'
+      || ((tuning?.strategy === undefined || tuning.strategy === 'default') && depth > 1));
+    const fullPrefix = staged && Boolean(request.decodeFinalWindow) && normalized.length >= 180000;
+    const decoded = session.handle.decode(pcm, period, earlyPrefix || fullPrefix);
     const nativeProcessingTimeMs = performance.now() - tNative;
     // Prefix checkpoints are provisional; only finalized decoded packets
     // publish hash learning effects to the supervising process.

@@ -400,8 +400,9 @@ impl SlottedSession {
         let qso_valid = !params.qso.his_call.is_empty();
         params.ap = match ap_mode.as_str() {
             "off" => ApMode::Off,
-            "cq-only" => if station_valid { ApMode::CqOnly } else { ApMode::Off },
-            "full" => if station_valid && qso_valid { ApMode::Full } else { ApMode::Off },
+            // AP type 1 is a CQ hypothesis independent of callsigns.
+            "cq-only" => ApMode::CqOnly,
+            "full" => if station_valid && qso_valid { ApMode::Full } else { ApMode::CqOnly },
             _ => params.ap,
         };
         match d.extras_mut() {
@@ -717,6 +718,18 @@ mod tests {
         drop(d);
         assert!(ft8.set_frame_options("off".into(),"invalid".into(),None,None).is_err());
         assert!(ft8.set_frame_options("full".into(),"early".into(),Some(0.1),None).is_err());
+    }
+
+    #[test]
+    fn cq_only_needs_no_target_and_full_without_target_keeps_cq() {
+        for mode in ["FT8", "FT4"] {
+            let decoder = SlottedSession::new(mode.into()).unwrap();
+            decoder.set_ap_context(String::new(), String::new(), String::new(), String::new(), 0, false).unwrap();
+            for policy in ["cq-only", "full"] {
+                decoder.set_frame_options(policy.into(), "default".into(), None, None).unwrap();
+                assert_eq!(decoder.inner.lock().unwrap().params().ap, ApMode::CqOnly);
+            }
+        }
     }
 
     #[test]

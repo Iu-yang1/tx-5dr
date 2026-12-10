@@ -963,7 +963,9 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
   }
 
   private applyApDecodeSuppression(request: DecodeRequest, nowMs: number): DecodeRequest {
-    if (!request.apContext) {
+    // Deep and explicit AP settings take precedence over the old adaptive throttle.
+    if (!request.apContext || request.decodeDepth === 3
+      || request.decoderTuning?.apMode === 'full' || request.decoderTuning?.apMode === 'cq-only') {
       return request;
     }
 
@@ -987,7 +989,9 @@ export class WSJTXDecodeProcessPool extends EventEmitter {
   }
 
   private maybeSuppressApDecode(request: DecodeRequest, workerElapsedMs: number, completedAtMs: number): void {
-    if (request.apContext || workerElapsedMs <= SLOW_NON_AP_DECODE_THRESHOLD_MS) {
+    if (request.apContext || request.decodeDepth === 3
+      || (request.decoderTuning?.apMode && request.decoderTuning.apMode !== 'default')
+      || workerElapsedMs <= SLOW_NON_AP_DECODE_THRESHOLD_MS) {
       return;
     }
 

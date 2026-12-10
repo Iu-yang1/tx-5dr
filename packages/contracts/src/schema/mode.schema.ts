@@ -132,7 +132,7 @@ export const DecodeWindowPreset = {
  * WSJT-X 标准三轮：T+11.8s(-3200) / T+13.5s(-1500) / T+14.7s(-300)
  */
 export const FT8_WINDOW_PRESETS: Record<string, number[]> = {
-  maximum: [-3200, -1500, -800, -300, -150],  // 5 轮
+  maximum: [-3180, -1450, 0],                  // Native A/B/full period (11.82/13.55/15 s)
   balanced: [-3200, -1500, -300],               // 3 轮：WSJT-X 标准时序
   lightweight: [-3200, -300],                    // 2 轮：首尾两轮
   minimum: [-300],                               // 1 轮：信号结束后最终解码
@@ -145,7 +145,7 @@ export const FT8_WINDOW_PRESETS: Record<string, number[]> = {
  * 双 pass 设计对齐 WSJT-X/JTDX：早 pass 让下一周期 encodeStart 前能用上结果
  */
 export const FT4_WINDOW_PRESETS: Record<string, number[]> = {
-  maximum: [-2000, -1000, 0],   // 3 轮：T+5.5s / T+6.5s / T+7.5s
+  maximum: [-900, 0],          // Complete nominal signal plus 100 ms, then full slot
   balanced: [-1500, 0],          // 2 轮：T+6.0s（早 pass）+ T+7.5s（末 pass）
   lightweight: [0],              // 1 轮：仅末端
 };
