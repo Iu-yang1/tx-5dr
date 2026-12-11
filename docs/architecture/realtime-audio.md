@@ -426,3 +426,7 @@ consumption from network/Android submission. They do not pace output. Synthetic
 peer replies enter normal capture or the audio-owned baseband contribution
 point; they never write the RX ring directly. Native monitoring does not label
 synthetic baseband as physical input. See [Station testing](station-testing.md).
+
+### Renumbered CoreAudio endpoints
+
+On macOS the saved RtAudio numeric ID is a hint, not a stable physical identity. Stream opening uses fresh enumeration and the unique configured name where available; missing or ambiguous named devices must not silently open the OS default. An explicit ID-only selection that no longer exists is also unavailable. The existing audio sidecar retry re-enumerates on the next attempt. CoreAudio UID support requires a native enumeration API and is not introduced by this name-based compatibility path.
