@@ -296,3 +296,7 @@ The macOS host now queries each WKWebView's live content-process PID on its nati
 ### Native updater transaction
 
 The host advertises native automatic update only when its compiled configuration includes a verification public key, and the selected architecture/runtime artifact carries a signature. A manual installer remains available without a key. The selected artifact is re-resolved and compared before station drain, then checked again in the authenticated prepare RPC. Native update operations are serialized. After a successful safe drain the supervisor marks its embedded runtime idle, and an installation failure requests application restart so a dead supervisor is not left behind. Production signing and upgrade testing require the matching signing key; candidate builds may remain unsigned.
+
+### Radio connection startup budget
+
+The full CAT connection attempt includes PTT release, operating-state restoration and capability bootstrap. Initial connect and explicit reconnect use a 120-second default budget (override with `TX5DR_CONNECT_TIMEOUT_MS` in milliseconds); the separate power-wake readiness path retains its own budget. On timeout the attempt's state actor is stopped before the serialized radio session is drained and closed, so a late completion cannot publish a connected station after failed engine startup. A subsequent explicit connection attempt can start a new session.

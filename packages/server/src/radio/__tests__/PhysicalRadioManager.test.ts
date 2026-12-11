@@ -1543,7 +1543,7 @@ describe('PhysicalRadioManager', () => {
     }
   });
 
-  it('completes conservative post-connect bootstrap before emitting connected', async () => {
+  it.each([0, 62_200])('completes conservative post-connect bootstrap before emitting connected (probe delay %i ms)', async (probeDelay) => {
     const order: string[] = [];
     const testManager = asTestManager(manager);
     const connection: TestRadioConnection = {
@@ -1591,6 +1591,7 @@ describe('PhysicalRadioManager', () => {
     vi.spyOn(testManager.configManager, 'getLastVoiceFrequency').mockReturnValue(null);
     vi.spyOn(testManager.capabilityManager, 'onConnected').mockImplementation(async () => {
       order.push('capability');
+      if (probeDelay) await new Promise<void>(resolve => setTimeout(resolve, probeDelay));
     });
     vi.spyOn(testManager, 'startFrequencyMonitoring').mockImplementation(() => {
       order.push('monitor');
@@ -1604,10 +1605,19 @@ describe('PhysicalRadioManager', () => {
       order.push(`frequency:${frequency}`);
     });
 
-    await manager.applyConfig({
-      type: 'network',
-      network: { host: '127.0.0.1', port: 4532 },
-    } as HamlibConfig);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubEnv('TX5DR_CONNECT_TIMEOUT_MS', '');
+    try {
+      const pending = manager.applyConfig({
+        type: 'network',
+        network: { host: '127.0.0.1', port: 4532 },
+      } as HamlibConfig);
+      await vi.advanceTimersByTimeAsync(probeDelay + 1_000);
+      await pending;
+    } finally {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
 
     expect(order).toEqual([
       'connect',

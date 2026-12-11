@@ -64,6 +64,22 @@ import { isCapabilityTemporarilyDisabled } from './capabilities/definitions.js';
 import { formatFrequencyMHz } from '../utils/frequencyMHz.js';
 
 const logger = createLogger('PhysicalRadioManager');
+const DEFAULT_CONNECTION_TIMEOUT_MS = 120_000;
+
+function connectionTimeoutMs(): number {
+  const raw = process.env.TX5DR_CONNECT_TIMEOUT_MS;
+  if (!raw) return DEFAULT_CONNECTION_TIMEOUT_MS;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647
+    ? value : DEFAULT_CONNECTION_TIMEOUT_MS;
+}
+
+class ConnectionWaitTimeoutError extends Error {
+  constructor() {
+    super('waiting for connection timed out');
+  }
+}
+
 const NORMAL_FREQUENCY_POLL_MS = 2000;
 const FAST_FREQUENCY_POLL_MS = 500;
 const FAST_FREQUENCY_POLL_WINDOW_MS = 5000;
@@ -625,7 +641,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
 
     // 等待连接成功或失败（状态机会自动处理重连）
     try {
-      await this.waitForConnected(30000); // 30秒超时
+      await this.waitForConnectionAttempt();
       logger.info('Connection established');
     } catch (error) {
       // 首次连接失败，不自动重连，由用户手动重试
@@ -902,7 +918,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     this.radioActor.send({ type: 'CONNECT', config: this.currentConfig });
 
     // 等待连接成功
-    await this.waitForConnected(30000);
+    await this.waitForConnectionAttempt();
   }
 
 
@@ -3370,7 +3386,26 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
   /**
    * 等待状态机进入连接状态
    */
-  private async waitForConnected(timeout: number = 30000): Promise<void> {
+  private async waitForConnectionAttempt(): Promise<void> {
+    const actor = this.radioActor;
+    try {
+      await this.waitForConnected(connectionTimeoutMs());
+    } catch (error) {
+      if (error instanceof ConnectionWaitTimeoutError && actor && this.radioActor === actor) {
+        // Stop publishing state immediately; the in-flight CAT operation must
+        // drain through the same session mutation queue before closing its rig.
+        actor.stop();
+        await this.runSessionMutation('connection timeout cleanup', async () => {
+          if (this.radioActor === actor) {
+            await this.internalDisconnect('connection timeout');
+          }
+        });
+      }
+      throw error;
+    }
+  }
+
+  private async waitForConnected(timeout: number = connectionTimeoutMs()): Promise<void> {
     if (!this.radioActor) {
       throw new Error('state machine not initialized');
     }
@@ -3378,7 +3413,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         subscription?.unsubscribe();
-        reject(new Error('waiting for connection timed out'));
+        reject(new ConnectionWaitTimeoutError());
       }, timeout);
 
       // 注意：此方法在 CONNECT 事件发送之后调用，此时状态已经是 CONNECTING 或更后面。
