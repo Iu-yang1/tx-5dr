@@ -476,6 +476,7 @@ export class DesktopSupervisor {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (this.shuttingDown) return;
       logger.error('Embedded server failed to start', { message });
       await this.cleanupFailedEmbeddedStartup();
       this.setStartupError(
@@ -486,11 +487,13 @@ export class DesktopSupervisor {
     }
 
     // 4. Start embedded web proxy gateway
+    if (this.shuttingDown) return;
     try {
       await this.ensureDesktopHttpsCert();
       await this.startWebGateway();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (this.shuttingDown) return;
       logger.error('Web gateway failed to start', { message });
       await this.cleanupFailedEmbeddedStartup();
       this.setStartupError(message.includes('child_start_failed') ? 'child_start_failed' : 'web_timeout', message);
@@ -500,6 +503,7 @@ export class DesktopSupervisor {
     // 5. Verify web gateway responds
     const webUrl = this.getWebUrl();
     const ok = await waitForUrl(webUrl, 15_000, 200);
+    if (this.shuttingDown) return;
     if (!ok) {
       await this.cleanupFailedEmbeddedStartup();
       this.setStartupError('web_timeout', `Web gateway did not answer at ${webUrl}`);
@@ -628,6 +632,7 @@ export class DesktopSupervisor {
         avoidPorts,
         logger,
       });
+      if (this.shuttingDown) throw new Error('desktop_shutting_down');
       const startedAt = Date.now();
       const serverEntry = this.getServerEntryPath();
       const env = this.buildChildEnv({
@@ -717,6 +722,7 @@ export class DesktopSupervisor {
       HTTPS_REDIRECT_EXTERNAL_HTTP: httpsCfg.redirectExternalHttp ? '1' : '0',
       TX5DR_CLIENT_TOOLS_READY_FILE: this.getClientToolsReadyPath(),
       TX5DR_CLIENT_TOOLS_LOG_FILE: this.getClientToolsLogPath(),
+      TX5DR_CLIENT_TOOLS_PARENT_PID: String(process.pid),
       TX5DR_WEB_LISTEN_HOST: listenHost,
     };
 
@@ -736,6 +742,7 @@ export class DesktopSupervisor {
   }
 
   private async startWebGateway(): Promise<void> {
+    if (this.shuttingDown) throw new Error('desktop_shutting_down');
     const readyFile = this.getClientToolsReadyPath();
     fs.mkdirSync(path.dirname(readyFile), { recursive: true });
     fs.rmSync(readyFile, { force: true });
@@ -755,6 +762,7 @@ export class DesktopSupervisor {
 
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
+      if (this.shuttingDown) throw new Error('desktop_shutting_down');
       if (hasChildExited(child)) {
         throw new Error(`Web gateway exited unexpectedly (code=${child.exitCode}, signal=${child.signalCode})`);
       }
@@ -806,6 +814,7 @@ export class DesktopSupervisor {
   }
 
   async restartWebGateway(): Promise<void> {
+    if (this.shuttingDown) throw new Error('desktop_shutting_down');
     if (this.webProcess) {
       await this.killProcess(this.webProcess, 'client-tools', { softTimeoutMs: 1000, forceTimeoutMs: 400 });
       this.webProcess = null;
@@ -1506,6 +1515,7 @@ export class DesktopSupervisor {
           logFile: path.join(getAppLogsDir(), `remote-gateway-${stationId}.log`),
         },
         spawn: (gatewayEnv) => {
+          if (this.shuttingDown) throw new Error('desktop_shutting_down');
           const child = spawn(this.getNodeBinary(), [this.getRemoteGatewayEntryPath()], {
             cwd: path.dirname(this.getRemoteGatewayEntryPath()),
             env: this.buildChildEnv(gatewayEnv),

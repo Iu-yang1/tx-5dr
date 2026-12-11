@@ -68,3 +68,7 @@ certificate fingerprint before any request byte is sent. A mismatch fails the
 request (`UPSTREAM_CERT_MISMATCH`) rather than falling back to an unverified
 connection. `packages/client-tools/src/__tests__/remote-gateway.test.js` covers
 these rules with real local sockets and certificates.
+
+### Embedded gateway shutdown and log retention
+
+Once desktop shutdown begins, the supervisor fences new server and gateway spawns, including continuations of asynchronous startup and restart. The embedded client-tools gateway also watches its owning supervisor PID. Its console bridge disables broken stdio streams without re-entering exception logging; fatal handlers write directly to the file and terminate. `client-tools.log` retains at most three 10 MiB files (active plus two rotations).
