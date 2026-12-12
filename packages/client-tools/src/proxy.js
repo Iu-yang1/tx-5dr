@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildSafeForwardedHeaders, trustedForwardedContext } from './proxyForwarding.js';
 import { isLoopbackHostname, parseHostHeader, requestPathname } from './gateway-utils.js';
+import { createFileLogWriter, installProxyConsoleLogger } from './proxyLogging.js';
 
 const DEFAULT_HTTP_PORT = 8076;
 const DEFAULT_HTTPS_PORT = 8443;
@@ -74,61 +75,8 @@ function readPublicUrls(port) {
   }
 }
 
-const originalConsole = {
-  log: console.log.bind(console),
-  info: console.info.bind(console),
-  warn: console.warn.bind(console),
-  error: console.error.bind(console),
-  debug: console.debug.bind(console),
-};
-
-function formatLogArgs(args) {
-  return args.map((arg) => {
-    if (arg instanceof Error) {
-      return arg.stack || arg.message;
-    }
-    if (typeof arg === 'object' && arg !== null) {
-      try { return JSON.stringify(arg); } catch { return String(arg); }
-    }
-    return String(arg);
-  }).join(' ');
-}
-
-function writeFileLog(level, args) {
-  if (!LOG_FILE) return;
-  try {
-    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
-    const line = `[${new Date().toISOString()}] [${level.padEnd(5)}] ${formatLogArgs(args)}\n`;
-    fs.appendFileSync(LOG_FILE, line, 'utf-8');
-  } catch {
-    // Avoid recursive logging if the log file cannot be written.
-  }
-}
-
-function installFileLogger() {
-  console.log = (...args) => {
-    originalConsole.log(...args);
-    writeFileLog('INFO', args);
-  };
-  console.info = (...args) => {
-    originalConsole.info(...args);
-    writeFileLog('INFO', args);
-  };
-  console.warn = (...args) => {
-    originalConsole.warn(...args);
-    writeFileLog('WARN', args);
-  };
-  console.error = (...args) => {
-    originalConsole.error(...args);
-    writeFileLog('ERROR', args);
-  };
-  console.debug = (...args) => {
-    originalConsole.debug(...args);
-    writeFileLog('DEBUG', args);
-  };
-}
-
-installFileLogger();
+const writeFileLog = createFileLogWriter(LOG_FILE);
+installProxyConsoleLogger(writeFileLog, console, process.stdout, process.stderr);
 
 const MIME = new Map(Object.entries({
   '.html': 'text/html; charset=utf-8',
@@ -701,15 +649,35 @@ function shutdown() {
     closeServerFast(httpServer, httpSockets),
     httpsServer && httpsSockets ? closeServerFast(httpsServer, httpsSockets) : Promise.resolve(),
   ];
-  Promise.allSettled(closers).finally(() => process.exit(0));
+  Promise.allSettled(closers).finally(() => process.exit(process.exitCode ?? 0));
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 process.on('uncaughtException', (err) => {
-  console.error('[client-tools] uncaught exception:', err);
+  writeFileLog('ERROR', ['[client-tools] uncaught exception:', err]);
+  process.exitCode = 1;
+  shutdown();
 });
 
 process.on('unhandledRejection', (reason) => {
-  console.error('[client-tools] unhandled rejection:', reason);
+  writeFileLog('ERROR', ['[client-tools] unhandled rejection:', reason]);
+  process.exitCode = 1;
+  shutdown();
 });
+
+// Standalone gateways have no parent PID contract. Desktop-owned gateways
+// must exit even if their supervisor is terminated without running cleanup.
+const parentPid = Number(process.env.TX5DR_CLIENT_TOOLS_PARENT_PID || '0');
+if (Number.isInteger(parentPid) && parentPid > 1) {
+  const watchdog = setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch (error) {
+      if (error?.code !== 'ESRCH') return;
+      clearInterval(watchdog);
+      shutdown();
+    }
+  }, 1500);
+  watchdog.unref();
+}
