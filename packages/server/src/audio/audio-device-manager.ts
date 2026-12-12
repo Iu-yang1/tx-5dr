@@ -530,11 +530,22 @@ export class AudioDeviceManager {
       if (byHardwareId) return byHardwareId;
     }
 
-    if (configuredDeviceId) {
-      const byId = devices.find((device) => device.id === configuredDeviceId);
-      if (byId && (!configuredDeviceName || byId.name === configuredDeviceName)) {
-        return byId;
-      }
+    // A cached numeric ID is not an identity. Prefer the live unique named
+    // endpoint after re-enumeration, rather than projecting a stale registry row.
+    const byId = configuredDeviceId
+      ? devices.find((device) => device.id === configuredDeviceId)
+      : undefined;
+    if (byId && byId.availability !== 'cached'
+      && (!configuredDeviceName || byId.name === configuredDeviceName)) {
+      return byId;
+    }
+    if (configuredDeviceName && !configuredHardwareId) {
+      const liveMatches = this.findDevicesByName(devices, configuredDeviceName)
+        .filter(device => device.availability !== 'cached');
+      if (liveMatches.length === 1) return liveMatches[0];
+    }
+    if (byId && (!configuredDeviceName || byId.name === configuredDeviceName)) {
+      return byId;
     }
 
     if (!configuredDeviceName) {
@@ -795,6 +806,25 @@ export class AudioDeviceManager {
       );
     }
 
+    // CoreAudio AudioDeviceID is only a session-local hint. Resolve the saved
+    // name against this actual stream instance's fresh enumeration first.
+    if (process.platform === 'darwin' && deviceName) {
+      const candidates = this.findDevicesByName(directionalLiveDevices, deviceName);
+      const candidate = candidates.length === 1 ? candidates[0] : undefined;
+      const actualDeviceId = candidate ? this.parseNumericDeviceId(candidate.id) : null;
+      if (candidate && actualDeviceId !== null) {
+        if (requestedDeviceId && requestedDeviceId !== candidate.id) {
+          logger.info('Rebound renumbered CoreAudio device by unique name', {
+            direction, deviceName, previousId: requestedDeviceId, resolvedId: candidate.id,
+          });
+        }
+        return { actualDeviceId, persistedDeviceId: candidate.id, deviceName: candidate.name };
+      }
+      // The number may now belong to a different physical endpoint; neither
+      // a duplicate name nor a missing device can justify a default route.
+      throw this.createUnavailableConfiguredDeviceError(direction, deviceName);
+    }
+
     if (requestedNumericId !== null) {
       const requestedLiveDevice = directionalLiveDevices.find((device) => this.parseNumericDeviceId(device.id) === requestedNumericId);
       if (
@@ -849,6 +879,12 @@ export class AudioDeviceManager {
         ?? (requestedDeviceId ? this.findRegisteredDeviceById(direction, requestedDeviceId) : null)
         ?? this.findRegisteredDeviceByName(direction, deviceName);
       throw this.createUnavailableConfiguredDeviceError(direction, deviceName, registeredDevice?.availability);
+    }
+
+    // An explicit ID-only legacy selection that no longer exists is missing,
+    // not a request for the OS default (which could route TX to speakers).
+    if (requestedDeviceId) {
+      throw this.createUnavailableConfiguredDeviceError(direction, requestedDeviceId);
     }
 
     const defaultDevice = this.findDefaultDevice(directionalLiveDevices);

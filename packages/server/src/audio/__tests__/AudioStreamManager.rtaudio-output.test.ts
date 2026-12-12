@@ -620,6 +620,32 @@ describe('AudioStreamManager RtAudio output diagnostics', () => {
     expect(lastWrite.readFloatLE(lastWrite.length - 4)).toBeCloseTo(0);
   });
 
+  it('rebinds a renumbered configured device instead of the default endpoint', async () => {
+    const devices = AudioDeviceManager.getInstance();
+    const rtAudio = new MockRtAudio(0) as unknown as Parameters<typeof devices.resolveOutputDeviceForStream>[1];
+    await devices.resolveOutputDeviceForStream('USB Audio', rtAudio, 'output-11');
+    mockRtAudioState.devices = [
+      { ...mockRtAudioState.devices[0], name: 'Built-in Speakers', id: 11 },
+      { ...mockRtAudioState.devices[0], id: 156, isDefaultInput: false, isDefaultOutput: false },
+    ];
+    await expect(devices.resolveInputDeviceForStream('USB Audio', rtAudio, 'input-131'))
+      .resolves.toMatchObject({ actualDeviceId: 156, persistedDeviceId: 'input-156' });
+    await expect(devices.resolveOutputDeviceForStream('USB Audio', rtAudio, 'output-11'))
+      .resolves.toMatchObject({ actualDeviceId: 156, persistedDeviceId: 'output-156' });
+    await expect(devices.resolveAudioSettings({
+      outputDeviceName: 'USB Audio', outputDeviceId: 'output-11',
+    }, 'serial')).resolves.toMatchObject({ output: {
+      effectiveDevice: { id: 'output-156' },
+    } });
+  });
+
+  it('never opens the default output for an explicit missing legacy ID', async () => {
+    const devices = AudioDeviceManager.getInstance();
+    const rtAudio = new MockRtAudio(0) as unknown as Parameters<typeof devices.resolveOutputDeviceForStream>[1];
+    await expect(devices.resolveOutputDeviceForStream(undefined, rtAudio, 'output-131'))
+      .rejects.toThrow('output-131');
+  });
+
   it('opens the default RtAudio output as Float32 mono', async () => {
     const manager = new AudioStreamManager();
     await manager.startOutput();
