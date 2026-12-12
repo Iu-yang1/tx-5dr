@@ -1,6 +1,6 @@
 {
   "channel": "nightly",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "pluginApiVersion": "2.8.0",
   "commit": "development",
   "commitShort": "development",

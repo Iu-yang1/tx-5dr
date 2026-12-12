@@ -1,6 +1,6 @@
 {
   "name": "@tx5dr/builtin-plugins",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "type": "module",
   "private": true,
   "main": "dist/index.js",
