@@ -1,0 +1,41 @@
+name: Dispatch TX-5DR v1.0.11 once
+on:
+  push:
+    branches: [release/dispatch-v1.0.11]
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: tx5dr-dispatch-v1.0.11
+  cancel-in-progress: false
+jobs:
+  verify-and-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 9d71da671065f3581a8d3a1aa44472cdb2e9a838
+      VERIFY_RUN: '48959918686'
+      RELEASE_TAG: v1.0.11
+    steps:
+      - name: Verify exact main source before creating immutable release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "Iu-yang1/tx-5dr"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" --jq .head_sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" --jq .event)" = push
+          gh run watch "$VERIFY_RUN" --repo "$GITHUB_REPOSITORY" --interval 30 --exit-status
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" --jq .conclusion)" = success
+          # The source verification job must actually run; a skipped verification is not success.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN/jobs" --jq '[.jobs[] | select(.name == "verify" and .conclusion == "success")] | length')" = 1
+      - name: Create immutable formal tag and dispatch canonical release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$SOURCE_SHA" --jq .content | base64 -d | jq -r .version)" = "${RELEASE_TAG#v}"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$SOURCE_SHA" --jq .ref
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG" -f "ref=refs/tags/$RELEASE_TAG" -F publish=true
+          echo "Created $RELEASE_TAG at $SOURCE_SHA and dispatched formal release."
