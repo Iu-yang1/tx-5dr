@@ -1,20 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import {
-  Card,
-  CardBody,
-  CardHeader,
-  Input,
-  Button,
-  Textarea,
-  Select,
-  SelectItem,
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from '@heroui/react';
+import { Card, Button, Select, ListBox, Popover, TextField, TextArea, Label } from '@heroui/react';
+import { LabeledInput } from '../common/ForkFormFields';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faBook, faChevronRight } from '@fortawesome/free-solid-svg-icons';
-import { addToast } from '@heroui/toast';
+import { addToast } from '../../utils/toast';
 import { useRadioModeState, useConnection, useOperators, useCurrentOperatorId } from '../../store/radioStore';
 import { useTranslation } from 'react-i18next';
 import { createLogger } from '../../utils/logger';
@@ -342,8 +331,8 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
     : 'CW';
 
   return (
-    <Card className="w-full" shadow="sm">
-      <CardHeader
+    <Card className="w-full">
+      <Card.Header
         className="flex justify-between items-center cursor-pointer select-none pb-3"
         onClick={() => setCollapsed(prev => !prev)}
       >
@@ -362,7 +351,7 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
           <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
             <Button
               size="sm"
-              variant="flat"
+              variant="secondary"
               onPress={() => {
                 if (!currentOperatorId || !myCallsign) return;
                 openLogbookWindow({
@@ -374,37 +363,32 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
               className="h-7 min-h-7 min-w-0 w-8 px-0 sm:w-auto sm:px-2"
               title={t('radio:operator.viewLog')}
               aria-label={t('radio:operator.viewLog')}
-              startContent={<FontAwesomeIcon icon={faBook} />}
             >
-              <span className="hidden sm:inline">{t('radio:operator.log')}</span>
+              <FontAwesomeIcon icon={faBook} /><span className="hidden sm:inline">{t('radio:operator.log')}</span>
             </Button>
             <Select
               size="sm"
-              variant="flat"
               aria-label={t('radio:cw.qso.operator')}
-              selectedKeys={currentOperatorId ? [currentOperatorId] : []}
-              onSelectionChange={(keys) => {
-                const selected = Array.from(keys)[0] as string;
-                if (selected) setCurrentOperatorId(selected);
-              }}
+              value={currentOperatorId || null}
+              onChange={key => { if (key !== null) setCurrentOperatorId(String(key)); }}
               className="w-32"
-              classNames={{ trigger: 'h-7 min-h-7 px-2', value: 'font-mono text-xs' }}
             >
-              {operators.map((op) => (
-                <SelectItem key={op.id} textValue={op.context.myCall || op.id}>
+              <Select.Trigger className="h-7 min-h-7 px-2"><Select.Value className="font-mono text-xs" /><Select.Indicator /></Select.Trigger>
+              <Select.Popover><ListBox>{operators.map((op) => (
+                <ListBox.Item key={op.id} id={op.id} textValue={op.context.myCall || op.id}>
                   {op.context.myCall || op.id}
-                </SelectItem>
-              ))}
+                <ListBox.ItemIndicator /></ListBox.Item>
+              ))}</ListBox></Select.Popover>
             </Select>
           </div>
         )}
-      </CardHeader>
+      </Card.Header>
       <div
         className="grid transition-[grid-template-rows] duration-200 ease-in-out"
         style={{ gridTemplateRows: isCollapsed ? '0fr' : '1fr' }}
       >
         <div className="overflow-hidden">
-      <CardBody className="pt-1 gap-2">
+      <Card.Content className="pt-1 gap-2">
         {/* No operator warning */}
         {!hasOperator && (
           <div className="text-xs text-warning bg-warning-50 dark:bg-warning-50/10 rounded-md px-2 py-1.5">
@@ -421,75 +405,66 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
         )}
 
         {/* Callsign */}
-        <Input
+        <LabeledInput
           label={t('radio:cw.qso.callsign')}
           placeholder={t('radio:cw.qso.callsignPlaceholder')}
           value={formData.callsign}
           onValueChange={(v) => updateField('callsign', v.toUpperCase())}
-          variant="flat"
+          
           size="lg"
-          classNames={{ input: 'font-mono font-bold text-xl uppercase' }}
+          inputClassName={'font-mono font-bold text-xl uppercase'}
         />
 
-        {contestEntry ? <div className="flex gap-2"><Input size="sm" label="RST" value="599" isReadOnly /><Input size="sm" label={t('radio:cw.contest.receivedZone')} value={contest.receivedZone} onValueChange={value=>updateCWContestProfile({receivedZone:value.replace(/\D/g,'').slice(0,2)})}/></div> : <>
+        {contestEntry ? <div className="flex gap-2"><LabeledInput size="sm" label="RST" value="599" isReadOnly /><LabeledInput size="sm" label={t('radio:cw.contest.receivedZone')} value={contest.receivedZone} onValueChange={value=>updateCWContestProfile({receivedZone:value.replace(/\D/g,'').slice(0,2)})}/></div> : <>
         {/* RST row */}
         <div className="flex gap-2">
-          <Input
+          <LabeledInput
             label={t('radio:cw.qso.rstSent')}
             value={formData.rstSent}
             onValueChange={(v) => updateField('rstSent', v.slice(0, 3).toUpperCase())}
-            variant="flat"
+            
             size="sm"
             className="w-1/2"
-            classNames={{ input: 'font-mono' }}
+            inputClassName={'font-mono'}
             maxLength={3}
           />
-          <Input
+          <LabeledInput
             label={t('radio:cw.qso.rstReceived')}
             value={formData.rstReceived}
             onValueChange={(v) => updateField('rstReceived', v.slice(0, 3).toUpperCase())}
-            variant="flat"
+            
             size="sm"
             className="w-1/2"
             maxLength={3}
-            classNames={{ input: 'font-mono' }}
+            inputClassName={'font-mono'}
           />
         </div>
 
         {/* QTH + Grid */}
         <div className="flex gap-2">
-          <Input
+          <LabeledInput
             label={t('radio:cw.qso.qth')}
             placeholder={t('radio:cw.qso.qthPlaceholder')}
             value={formData.qth}
             onValueChange={(v) => updateField('qth', v)}
-            variant="flat"
+            
             size="sm"
             className="w-1/2"
           />
-          <Input
+          <LabeledInput
             label={t('radio:cw.qso.grid')}
             placeholder={t('radio:cw.qso.gridPlaceholder')}
             value={formData.grid}
             onValueChange={(v) => updateField('grid', v.toUpperCase())}
-            variant="flat"
+            
             size="sm"
             className="w-1/2"
-            classNames={{ input: 'font-mono uppercase' }}
+            inputClassName={'font-mono uppercase'}
           />
         </div>
 
         {/* Notes */}
-        <Textarea
-          label={t('radio:cw.qso.comment')}
-          placeholder={t('radio:cw.qso.commentPlaceholder')}
-          value={formData.comment}
-          onValueChange={(v) => updateField('comment', v)}
-          variant="flat"
-          size="sm"
-          minRows={1}
-          maxRows={3}
-        />
+        <TextField value={formData.comment} onChange={v => updateField('comment', v)}><Label>{t('radio:cw.qso.comment')}</Label><TextArea rows={3} placeholder={t('radio:cw.qso.commentPlaceholder')} /></TextField>
 
         </>}
         {/* Time display */}
@@ -507,9 +482,9 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
         {/* Action buttons */}
         <div className="flex gap-2 pt-1">
           <Button
-            color="primary"
+            variant="primary"
             onPress={handleLogQSO}
-            isLoading={isSubmitting}
+            isPending={isSubmitting}
             isDisabled={!formData.callsign.trim() || !hasOperator}
             className="flex-1"
             size="sm"
@@ -517,7 +492,7 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
             {isEditing ? t('radio:cw.qso.save') : contestEntry ? 'N1MM LOG' : t('radio:cw.qso.logQSO')}
           </Button>
           <Button
-            variant="flat"
+            variant="secondary"
             onPress={handleClear}
             isDisabled={isSubmitting || isDeleting}
             size="sm"
@@ -528,26 +503,24 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
             <Popover
               isOpen={deletePopoverOpen}
               onOpenChange={setDeletePopoverOpen}
-              placement="top-end"
             >
-              <PopoverTrigger>
+              
                 <Button
-                  variant="flat"
-                  color="danger"
+                  variant="danger-soft"
                   isDisabled={isSubmitting || isDeleting}
                   size="sm"
                 >
                   {t('radio:cw.qso.delete')}
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent className="p-3 gap-2 w-56">
+              
+              <Popover.Content placement="top end"><Popover.Dialog className="p-3 gap-2 w-56" aria-label={t('radio:cw.qso.deleteConfirm')}>
                 <p className="text-sm font-medium">{t('radio:cw.qso.deleteConfirm')}</p>
                 <p className="text-xs text-default-500">{t('radio:cw.qso.deleteConfirmDesc')}</p>
                 <div className="flex gap-2 w-full pt-1">
                   <Button
                     size="sm"
-                    color="danger"
-                    isLoading={isDeleting}
+                    variant="danger"
+                    isPending={isDeleting}
                     onPress={handleDelete}
                     className="flex-1"
                   >
@@ -555,18 +528,18 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
                   </Button>
                   <Button
                     size="sm"
-                    variant="flat"
+                    variant="secondary"
                     onPress={() => setDeletePopoverOpen(false)}
                     isDisabled={isDeleting}
                   >
                     {t('radio:cw.qso.cancel')}
                   </Button>
                 </div>
-              </PopoverContent>
+              </Popover.Dialog></Popover.Content>
             </Popover>
           )}
         </div>
-      </CardBody>
+      </Card.Content>
         </div>
       </div>
     </Card>
