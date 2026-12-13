@@ -619,8 +619,8 @@ export const DecodeSettings: React.FC = () => {
         </SettingsAdvancedDisclosure>
       </SettingsSection>
 
-      <SettingsSection title="Q65 / MSK144 / WSPR / JTTY">
-        <DigitalDecodePreferencesPanel unifiedSave />
+      <SettingsSection title="Q65 / MSK144 / WSPR / JTTY" description={t('system.nativeDecode.description')}>
+        <SettingsBlock><DigitalDecodePreferencesPanel compact unifiedSave /></SettingsBlock>
       </SettingsSection>
       <SettingsSection title={t('system.transmitProtectionTitle')}>
         <SettingsBlock>

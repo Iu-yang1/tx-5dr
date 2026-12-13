@@ -11,14 +11,14 @@ export function JttyTxBuffer() {
   const [text, setText] = useState('');
   const busy = txBusy || txPhase === 'processing' || txPhase === 'transmitting';
   const transmit = () => { void send(text); };
-  return <div className="rounded-lg border border-default-200 bg-content2/50 p-2 space-y-2">
-    <div className="flex items-center justify-between gap-2">
+  return <div className="space-y-2 rounded-xl border border-separator bg-surface-secondary p-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs font-semibold">{t('jtty.workbench.txBuffer')}</span>
-      <span role="status" className="text-xs text-default-500" data-testid="jtty-tx-phase">
+      <span role="status" className="text-xs text-muted" data-testid="jtty-tx-phase">
         {t('jtty.workbench.phase.' + txPhase)}
       </span>
       <LabeledInput size="sm" type="number" min={100} max={5500} step={1}
-        className="w-28" aria-label={t('jtty.workbench.af')} endContent="Hz"
+        className="max-w-32" aria-label={t('jtty.workbench.af')} endContent="Hz"
         value={afHz} onValueChange={setAfHz} />
     </div>
     <textarea value={text} onChange={event => setText(event.target.value)}
@@ -28,12 +28,12 @@ export function JttyTxBuffer() {
       onKeyDown={event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
-          if (!busy) transmit();
+          if (canTransmit && !busy && text.trim()) transmit();
         }
       }}
-      className="w-full resize-y rounded-md border border-default-300 bg-content1 p-2 font-mono text-sm" />
+      className="w-full resize-y rounded-lg border border-border bg-surface p-2 font-mono text-sm focus-visible:outline-2 focus-visible:outline-accent" />
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-[11px] text-default-500">{text.length}/64</span>
+      <span className="text-[11px] text-muted">{text.length}/64</span>
       <div className="flex gap-2">
         <Button size="sm" variant="primary" isDisabled={!canTransmit || busy || !text.trim()}
           onPress={transmit}>{t('jtty.workbench.send')}</Button>

@@ -23,13 +23,13 @@ interface LabeledInputProps {
   'aria-label'?: string;
   inputClassName?: string;
 }
-export function LabeledInput({ label, value, onValueChange, isDisabled, isReadOnly, type = 'text', min, max, step, placeholder, className, description, isInvalid, errorMessage, maxLength, onBlur, endContent, 'aria-label': ariaLabel, inputClassName }: LabeledInputProps) {
+export function LabeledInput({ label, value, onValueChange, isDisabled, isReadOnly, size = 'md', type = 'text', min, max, step, placeholder, className, description, isInvalid, errorMessage, maxLength, onBlur, endContent, 'aria-label': ariaLabel, inputClassName }: LabeledInputProps) {
   return <label className={`flex min-w-0 flex-1 flex-col gap-1 text-xs ${className ?? ''}`}>
     {label && <span>{label}</span>}
-    <span className="flex items-center gap-1"><input className={`w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm disabled:opacity-50 ${inputClassName ?? ""}`} type={type}
+    <span className="flex items-center gap-1"><input className={`min-w-0 w-full rounded-lg border border-border bg-surface text-sm focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 ${size === 'sm' ? 'px-2 py-1.5' : size === 'lg' ? 'px-3 py-3' : 'px-3 py-2'} ${inputClassName ?? ""}`} type={type}
       value={value} onChange={event => onValueChange?.(event.target.value)} disabled={isDisabled}
       readOnly={isReadOnly} min={min} max={max} step={step} placeholder={placeholder} aria-invalid={isInvalid} aria-label={ariaLabel} maxLength={maxLength} onBlur={onBlur} />{endContent}</span>
-    {description && <span className="text-default-500">{description}</span>}
+    {description && <span className="text-muted">{description}</span>}
     {errorMessage && <span className="text-danger">{errorMessage}</span>}
   </label>;
 }

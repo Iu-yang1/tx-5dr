@@ -42,10 +42,10 @@ export const N1MMInterfaceSettings=forwardRef<N1MMInterfaceSettingsRef,{onUnsave
     }finally{setBusy(false);}
   };
   return <SettingsPage title={t('n1mm.title')} description={t('n1mm.description')} actions={<Button size="sm" variant="secondary" isDisabled={busy||dirty} onPress={()=>void refresh()}>{t('rigctld.refreshButton')}</Button>}>
-    {error&&<p className="text-sm text-danger">{error}</p>}
+    {error&&<p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{error}</p>}
     {(['cat','winkey','udp'] as const).map(key=>{
       const running=status?.[key]?.listening;
-      return <SettingsSection key={key} title={t('n1mm.'+key)} actions={<StatusChip size="sm" variant="secondary" color={running?'success':'default'}>{t(running?'rigctld.statusRunning':'rigctld.statusStopped')}</StatusChip>}>
+      return <SettingsSection key={key} title={t('n1mm.'+key)} actions={<StatusChip size="sm" variant="secondary" color={status?.[key]?.error?'danger':running?'success':'default'}>{t(running?'rigctld.statusRunning':'rigctld.statusStopped')}</StatusChip>}>
         <SettingsRow label={t('n1mm.enable')} control={<ToggleField size="sm" aria-label={t('n1mm.'+key)} isDisabled={busy||!status} isSelected={form[key].enabled} onValueChange={enabled=>update(key,{enabled})}/>}/>
         <SettingsBlock><div className="grid gap-3 md:grid-cols-2">
           <LabeledInput label={t('rigctld.bindAddressLabel')} value={form[key].host} isDisabled={busy||!status} onValueChange={host=>update(key,{host})}/>
@@ -57,8 +57,8 @@ export const N1MMInterfaceSettings=forwardRef<N1MMInterfaceSettingsRef,{onUnsave
     })}
     <SettingsSection title={t('n1mm.radio')}><SettingsRow label={t('n1mm.fastPoll')} control={<ToggleField size="sm" isSelected={form.fastPoll} onValueChange={fastPoll=>setForm(f=>({...f,fastPoll}))}/>}/></SettingsSection>
     <SettingsSection title={t('n1mm.virtualSerial')} description={t('n1mm.providerHint')} actions={<Button size="sm" variant="secondary" isDisabled={busy} onPress={()=>void serialAction()}>{t('n1mm.detect')}</Button>}>
-      <SettingsBlock><a className="text-primary text-sm underline" href="https://github.com/RahulP5/SerialLoom/releases/tag/v0.4.0" target="_blank" rel="noreferrer">{t('n1mm.install')}</a>
-        {serial&&<p className="text-xs text-default-500">{t(serial.available?'n1mm.ready':serial.supported?'n1mm.unavailable':'n1mm.windowsOnly')}</p>}
+      <SettingsBlock><a className="text-accent text-sm underline underline-offset-2" href="https://github.com/RahulP5/SerialLoom/releases/tag/v0.4.0" target="_blank" rel="noreferrer">{t('n1mm.install')}</a>
+        {serial&&<p className="text-xs text-muted">{t(serial.available?'n1mm.ready':serial.supported?'n1mm.unavailable':'n1mm.windowsOnly')}</p>}
         {serial?.error&&<p className="text-xs text-warning">{serial.error}</p>}</SettingsBlock>
       {(['cat','winkey'] as const).map(channel=>{
         const connection=serial?.connections.find(c=>c.channel===channel);
