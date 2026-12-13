@@ -13,11 +13,19 @@
 - 标准频率表和服务端默认预设均已包含 1296174000 Hz FT8 USB。
 - zh/en/ja radio locale 合并，双方同时修改的值暂保留当前分支。
 
-## 尚未达到 CI 启动条件
+## 本轮专项收敛
 
-- 尚有旧 HeroUI API 的专有组件与测试（CWQSOLogCard、PluginSettingField、AudioDeviceSettings、旧设置页及其引用等）。需要逐项确认迁移或安全移除不再使用的旧入口；不能靠整体覆盖丢弃 fork 功能。
-- 共享打包尚需完成 Dockerfile、supervisor/Tauri 生命周期兼容核对，以及 fixture 和各平台完整依赖闭包核对。
-- TX fault/PTT、虚拟频率历史、Morse/TX meter、AGC/空闲内存以及公告页面还缺最终源代码回归审计与动态验收。不能根据源码存在认定已通过。
-- FT8RS 与 MFSK 的时隙切换、双阶段/三阶段结果归并、重试及回收测试已有代码，尚未执行；需实际 native 加载、接收基准、TX 路径隔离和其他四模式回归。
-- 本地环境无法解析 github.com，不能克隆仓库运行本地构建。依赖锁文件通过辅助 workflow 49067526284 成功生成；辅助分支意外触发的 focused workflow 49067526267 在安装阶段失败（当时尚未导入生成锁文件），不是最终验收。集成提交使用 [skip ci]。
-- 不创建 release/tag，不合并 main。按用户要求全部 P0-P2 源码收敛后再启动统一 CI（包含 aislop 审查）。
+- CWQSOLogCard、PluginSettingField、AudioDeviceSettings 迁移到 HeroUI v3，保留 fork 字段及操作语义。
+- 经源码引用审计删除 SystemSettings 和 SelectedPluginOperatorSettingsPanel，保留仍供 DiagnosticsSettings 使用的 HelpImproveSettings；清理旧 toast 导入。
+- Docker 与 Tauri/Linux/Android 使用共享 staging；保留独立 MFSK worker 和 FT8RS 加载检查，Supervisor 对可选 FT8RS 加载失败允许 MFSK 降级运行。
+- RadioBridge 串行化断线及恢复，并统一解码历史清空边界；未确认 PTT 释放时保持不确定状态。CW tune 清理已经外部释放的过期租约。
+- 调度测试覆盖 FT8RS 两档和时隙内接收后端固定，MFSK 发射路径不变。
+- 第一轮类型检查发现桌面更新器及 Web 迁移残留；后续提交 6307df8、6dbec87、8be9bfd 根据实际日志修正。保留 fork 更新源和签名要求，合入系统版本与安装包类型匹配。
+
+## 专项验证证据
+
+- 49069307937：源码引用与脚本语法审计通过。
+- 49069598231：Yarn immutable 安装（含原生构建脚本的独立 job 亦通过）、contracts/core 构建、14 项 FT8RS 契约、10 项调度和 11 项打包 fixture 均通过。Web 类型检查与 desktop-supervisor 构建失败；该轮 Radio/Supervisor 动态回归因此跳过。
+- 第二轮审计分支 audit/upstream-typecheck-20261213-r2 已创建，基线为 8be9bfd，新增 updateFeed 回归；尚无最终结果。
+- 本地无法解析 github.com；未执行本地完整构建、实机 PTT/RF、跨平台产物验证或 aislop 审查。
+- 保留 Draft PR #91；不发布、不合并 main。完整 CI 与发布验收须依据实际成功结果，不以源码修改替代。
