@@ -44,8 +44,9 @@ export function decodeQuickDraft(mode: ClassicMode, settings: DecodeWindowSettin
   const preset = family?.preset ?? 'maximum';
   const windows = preset === 'custom' && family?.customWindowTiming?.length
     ? family.customWindowTiming : tables[preset] ?? tables.balanced;
+  const depth = family?.decodeDepth ?? settings.decodeDepth ?? DEFAULT_DECODE_WINDOW_SETTINGS.decodeDepth ?? 3;
   return {
-    depth: family?.decodeDepth ?? settings.decodeDepth ?? DEFAULT_DECODE_WINDOW_SETTINGS.decodeDepth ?? 3,
+    depth: depth === 1 || depth === 2 ? depth : 3,
     preset,
     ...(mode === 'FT8' ? { ft8Decoder: structuredClone(settings.ft8Decoder ?? { backend: 'mfsk-native' as const }) } : {}),
     windows: [...windows],

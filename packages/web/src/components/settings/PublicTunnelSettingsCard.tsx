@@ -119,7 +119,7 @@ export function PublicTunnelSettingsCard({
   };
 
   const browse = async () => {
-    const chosen = await window.electronAPI?.fs?.selectFile({
+    const chosen = await window.electronAPI?.fs?.selectFile?.({
       title: 'Choose frpc executable',
     });
     if (chosen) updateField('frpcPath', chosen);

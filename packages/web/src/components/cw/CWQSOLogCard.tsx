@@ -361,13 +361,11 @@ export const CWQSOLogCard: React.FC<CWQSOLogCardProps> = ({
               }}
               isDisabled={!currentOperatorId || !myCallsign}
               className="h-7 min-h-7 min-w-0 w-8 px-0 sm:w-auto sm:px-2"
-              title={t('radio:operator.viewLog')}
               aria-label={t('radio:operator.viewLog')}
             >
               <FontAwesomeIcon icon={faBook} /><span className="hidden sm:inline">{t('radio:operator.log')}</span>
             </Button>
             <Select
-              size="sm"
               aria-label={t('radio:cw.qso.operator')}
               value={currentOperatorId || null}
               onChange={key => { if (key !== null) setCurrentOperatorId(String(key)); }}

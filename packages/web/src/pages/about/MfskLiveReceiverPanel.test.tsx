@@ -18,10 +18,10 @@ const mock = vi.hoisted(() => ({
       received: 0, droppedAudioChunks: 0, rejectedSlots: 0,
       workerFaults: 0,
     },
-    events: [],
+    events: [] as Array<{kind:string;sessionId:string;mode:string;timestampMs:number;frequencyHz:number;snrDb:number;text:string}>,
   })),
   txStatus: vi.fn(async () => ({ rfEnabled: true, busy: false, remainingMs: 90000 })),
-  autoStatus: vi.fn(async () => ({ enabled:false,running:true,mode:null,operatorId:null,
+  autoStatus: vi.fn(async () => ({ enabled:false,running:true,mode:null as string | null,operatorId:null as string | null,
     pending:false,lastScheduledStartMs:null,lastPhysicalTxConfirmed:null,lastError:null })),
   autoStart: vi.fn(async () => ({ enabled:true })),
   autoStop: vi.fn(async () => ({ enabled:false })),
@@ -40,8 +40,7 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock('@heroui/react', () => ({
-  Card: ({ children }: {children: React.ReactNode}) => <div>{children}</div>,
-  CardBody: ({ children }: {children: React.ReactNode}) => <div>{children}</div>,
+  Card: Object.assign(({ children }: {children: React.ReactNode}) => <div>{children}</div>, { Content: ({ children }: {children: React.ReactNode}) => <div>{children}</div> }),
   Button: ({ children, onPress, isDisabled }: {
     children: React.ReactNode; onPress?: () => void; isDisabled?: boolean;
   }) => <button disabled={isDisabled} onClick={onPress}>{children}</button>,

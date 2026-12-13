@@ -90,7 +90,7 @@ export interface DesktopUpdateStatus extends UpdateSelection {
   metadataSource: DesktopUpdateSource | null;
   downloadSource: DesktopUpdateSource | null;
   errorMessage: string | null;
-  target: 'app' | 'electron-app';
+  target: 'app';
   distribution: 'app' | 'electron';
   identity: string | null;
   websiteUrl: string;

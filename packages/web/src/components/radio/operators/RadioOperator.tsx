@@ -1204,7 +1204,7 @@ export const RadioOperator: React.FC<RadioOperatorProps> = React.memo(({
           />
         )}
         {nativeTimedMode && <NativeOperatorProgress mode={nativeTimedMode}
-          enabled={radio.isDecoding} onAir={operatorStatus.isInActivePTT} />}
+          enabled={radio.isDecoding} onAir={Boolean(operatorStatus.isInActivePTT)} />}
         <div className="relative flex items-center justify-between h-full">
           {/* The operator's colour on the live map; only shown with several operators. */}
           {operatorColor && (

@@ -11,6 +11,7 @@ import { DECODE_PREFERENCES_CHANGED_EVENT, loadNativeDecodePreferences, saveNati
 import { useTranslation } from 'react-i18next';
 import { useCan } from '../../store/authStore';
 import { api } from '@tx5dr/core';
+import { createClientId } from '../../utils/clientId';
 import { useCurrentOperatorId, useRadioModeState, useOperators } from '../../store/radioStore';
 import { Q65SubmodeSchema, type DigitalCodecMode, type DigitalRxEvent,
   type MfskLiveRxStatus, type Q65Submode, type WsprDecodedSpot } from '@tx5dr/contracts';
@@ -20,6 +21,7 @@ export function MfskLiveReceiverPanel({
   initialMode, surface = 'receiver',
 }: {initialMode?:DigitalCodecMode;surface?:'receiver'|'operator'} = {}) {
   const { t } = useTranslation('about');
+  const [apClientId] = useState(createClientId);
   const { currentOperatorId, setCurrentOperatorId } = useCurrentOperatorId();
   const { operators } = useOperators();
   const radioMode = useRadioModeState();
@@ -210,7 +212,7 @@ export function MfskLiveReceiverPanel({
       progress:apProgress,
     }:null;
     setApApplying(true);setApNotice(null);
-    void api.updateMfskLiveRxApContext(ctx)
+    void api.updateMfskLiveRxApContext(ctx, apClientId)
       .then(()=>setApNotice(t('codec.apUpdated')))
       .catch(()=>setApNotice(t('codec.apUpdateFailed')))
       .finally(()=>setApApplying(false));
@@ -261,8 +263,7 @@ export function MfskLiveReceiverPanel({
           if(receiver.ready&&receiver.mode===mode &&
             (mode!=='Q65'||receiver.q65Submode===submode))return receiver;
           return api.startMfskLiveRx({
-          mode,...(mode==='Q65'?{
-            q65Submode:submode,averaging,emeDelay,
+          mode, averaging: mode==='Q65' && averaging, emeDelay: mode==='Q65' && emeDelay, ...(mode==='Q65'?{q65Submode:submode,
             q65Search: (() => {
               const prefs = loadNativeDecodePreferences('Q65');
               return {
@@ -454,7 +455,6 @@ export function MfskLiveReceiverPanel({
           {status?.ready?t('codec.liveReady'):status?.running?t('codec.liveStarting'):t('codec.liveStopped')}
         </span>
         <Button size="sm" variant="tertiary" className="ml-auto min-w-8 px-2"
-          title={rxMoreOpen?t('codec.lessSettings'):t('codec.moreSettings')}
           aria-label={t('codec.moreSettings')} aria-expanded={rxMoreOpen}
           onPress={()=>setRxMoreOpen(value=>!value)}>⋯</Button>
       </div>
@@ -580,7 +580,6 @@ export function MfskLiveReceiverPanel({
           isDisabled={txPending}/>} 
         {(mode==='Q65'||mode==='MSK144') && <div className="flex justify-end">
           <Button size="sm" variant="tertiary" className="min-w-8 px-2"
-            title={txMoreOpen?t('codec.lessSettings'):t('codec.moreSettings')}
             aria-label={t('codec.moreSettings')} aria-expanded={txMoreOpen}
             onPress={()=>setTxMoreOpen(value=>!value)}>⋯</Button>
         </div>}
@@ -645,7 +644,6 @@ export function MfskLiveReceiverPanel({
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium">{t('codec.logTitle')}</p>
           <Button size="sm" variant="tertiary" className="min-w-8 px-2"
-            title={logOpen?t('codec.logCollapse'):t('codec.logExpand')}
             aria-label={t('codec.logExpand')} aria-expanded={logOpen}
             onPress={()=>setLogOpen(value=>!value)}>⋯</Button>
         </div>
