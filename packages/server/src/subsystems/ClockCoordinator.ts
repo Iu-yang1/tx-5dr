@@ -133,13 +133,16 @@ export class ClockCoordinator {
 
     // ─── DecodeQueue 事件 ──────────────────────────
 
-    this.lm.listen(decodeQueue, 'decodeComplete', (result: Parameters<typeof slotPackManager.processDecodeResult>[0]) => {
+    const receive = (result: Parameters<typeof slotPackManager.processDecodeResult>[0], delivery: 'progress' | 'streamed' | 'batch') => {
       const frequencyContext = this.deps.getFrequencyContext?.();
       if (frequencyContext) {
         slotPackManager.setFrequencyContext(frequencyContext);
       }
-      slotPackManager.processDecodeResult(result);
-    });
+      if (delivery === 'batch') slotPackManager.processDecodeResult(result);
+      else slotPackManager.processDecodeResult(result, delivery);
+    };
+    this.lm.listen(decodeQueue, 'decodeProgress', (result) => receive(result, 'progress'));
+    this.lm.listen(decodeQueue, 'decodeComplete', (result, streamed) => receive(result, streamed ? 'streamed' : 'batch'));
 
     this.lm.listen(decodeQueue, 'decodeError', (error: Error, request: { slotId: string; windowIdx: number }) => {
       logger.error(`decode error: slot=${request.slotId} window=${request.windowIdx}: ${error.message}`);
@@ -178,6 +181,14 @@ export class ClockCoordinator {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       engineEmitter.emit('slotPackUpdated', slotPack as any);
+    });
+
+    // A cleared history is published as an empty replacement through the
+    // reset protocol, so every client drops its copy at the same moment the
+    // server does. Clients never infer a clear from other events.
+    this.lm.listen(slotPackManager, 'slotPacksCleared', () => {
+      engineEmitter.emit('slotPacksReset', { phase: 'start' });
+      engineEmitter.emit('slotPacksReset', { phase: 'complete' });
     });
 
     // 晚到解码重决策订阅 decode-only 事件，避免被 addTransmissionFrame 的 TX echo

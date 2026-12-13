@@ -458,6 +458,7 @@ export class SpectrumStreamController {
     level: null,
   };
   private pendingBatch: SpectrumRenderBatch | null = null;
+  private renderingPaused = false;
   private rafId: number | null = null;
   private replaceRafId: number | null = null;
   private pendingReplaceAxisTransition: 'animate' | 'immediate' = 'animate';
@@ -526,6 +527,16 @@ export class SpectrumStreamController {
   };
 
   getStatusSnapshot = (): SpectrumStreamStatus => this.statusSnapshot;
+
+  setRenderingPaused(paused: boolean): void {
+    if (this.renderingPaused === paused) return;
+    this.renderingPaused = paused;
+    if (paused) {
+      this.cancelRenderWork();
+    } else if (this.context.selectedKind) {
+      this.scheduleReplaceBatch('immediate');
+    }
+  }
 
   setFrameIntervalMs(intervalMs: number | null): void {
     this.configuredFrameIntervalMs = typeof intervalMs === 'number' && Number.isFinite(intervalMs) && intervalMs > 0
@@ -727,19 +738,20 @@ export class SpectrumStreamController {
     this.notifyFrameListeners();
   }
 
-  private clearBufferedFrames(): void {
+  private cancelRenderWork(): void {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
     this.cancelScheduledReplaceBatch();
 
-    for (const kind of SPECTRUM_KINDS) {
-      this.histories[kind].length = 0;
-      this.pendingByKind[kind].length = 0;
-    }
-
+    for (const kind of SPECTRUM_KINDS) this.pendingByKind[kind].length = 0;
     this.pendingBatch = null;
+  }
+
+  private clearBufferedFrames(): void {
+    this.cancelRenderWork();
+    for (const kind of SPECTRUM_KINDS) this.histories[kind].length = 0;
     this.latestRenderSnapshotKey = null;
     this.latestRenderSnapshot = null;
     this.lastRenderTime = 0;
@@ -880,6 +892,7 @@ export class SpectrumStreamController {
   }
 
   private scheduleReplaceBatch(axisTransition: 'animate' | 'immediate' = 'animate'): void {
+    if (this.renderingPaused) return;
     this.pendingBatch = null;
     if (axisTransition === 'immediate') {
       this.pendingReplaceAxisTransition = 'immediate';
@@ -892,6 +905,9 @@ export class SpectrumStreamController {
       this.replaceRafId = null;
       const nextTransition = this.pendingReplaceAxisTransition;
       this.pendingReplaceAxisTransition = 'animate';
+      // History includes any frames received while the replacement was pending.
+      const kind = this.context.selectedKind;
+      if (kind) this.pendingByKind[kind].length = 0;
       this.pendingBatch = this.buildReplaceBatch(nextTransition);
       this.notifyFrameListeners();
     });
@@ -993,6 +1009,7 @@ export class SpectrumStreamController {
     }
 
     this.cancelScheduledReplaceBatch();
+    if (this.renderingPaused) return;
     this.pendingBatch = this.buildReplaceBatch();
     this.notifyFrameListeners();
   }
@@ -1057,7 +1074,7 @@ export class SpectrumStreamController {
       ? this.applyRadioSdrViewRange(this.resolveRadioSdrViewRange(), { notify: false })
       : false;
 
-    if (frame.kind === this.context.selectedKind) {
+    if (frame.kind === this.context.selectedKind && !this.renderingPaused) {
       if (radioSdrViewRangeChanged || radioSdrLevelChanged) {
         this.pendingByKind[frame.kind].length = 0;
         this.scheduleReplaceBatch();
@@ -1086,6 +1103,7 @@ export class SpectrumStreamController {
 
   private processQueue = (now: number): void => {
     this.rafId = null;
+    if (this.renderingPaused || this.replaceRafId !== null) return;
     const selectedKind = this.context.selectedKind;
     if (!selectedKind) {
       return;
@@ -1103,6 +1121,15 @@ export class SpectrumStreamController {
     const idleFreezeThreshold = Math.max(IDLE_FREEZE_MIN_MS, this.arrivalIntervalEma * 2.5);
     const oldestQueuedAt = pendingQueue[0]?.queuedAt ?? now;
     const backlogAge = now - oldestQueuedAt;
+    // A WebView can suspend RAF without a visibility event. Once the backlog
+    // exceeds a catch-up batch, go straight to the current axis and latest row.
+    if (pendingQueue.length > MAX_BATCH_SIZE || (pendingQueue.length > 1 && backlogAge > Math.max(1000, frameDuration * MAX_BATCH_SIZE))) {
+      pendingQueue.length = 0;
+      this.lastRenderTime = now;
+      this.pendingBatch = this.buildReplaceBatch('immediate');
+      this.notifyFrameListeners();
+      return;
+    }
     const shouldCatchUp = pendingQueue.length > 1 && (backlogAge > frameDuration * 1.25 || pendingQueue.length >= 4);
 
     if (!shouldCatchUp && now - this.lastRenderTime < frameDuration) {

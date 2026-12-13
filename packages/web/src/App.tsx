@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { lazy, useState } from 'react';
 import './App.css';
 import { LeftLayout } from './layout/LeftLayout';
 import { RightLayout } from './layout/RightLayout';
@@ -7,12 +7,13 @@ import { ImageRadioProvider } from './hooks/useImageRadio';
 import { SplitLayout } from './components/common/SplitLayout';
 import { MainRightPluginPane } from './components/plugins/MainRightPluginPane';
 import { useVisiblePluginPanelsForSlot } from './components/plugins/pluginPanelSlots';
-import { RadioProvider, useRadioModeState, usePTTState, useProfiles, useConnection, useCurrentOperatorId } from './store/radioStore';
+import { RadioProvider, useRadioModeState, useProfiles, useConnection, useCurrentOperatorId, usePTTState } from './store/radioStore';
 import { AuthProvider, useAuth, useHasMinRole } from './store/authStore';
 import { UserRole } from '@tx5dr/contracts';
 import { useTheme } from './hooks/useTheme';
 import { ProfileSetupOverlay } from './components/radio/profile/ProfileSetupOverlay';
 import { ViewerWelcomeOverlay } from './components/app/ViewerWelcomeOverlay';
+import { AnnouncementsProvider } from './components/announcements/AnnouncementsProvider';
 import { ServerDisconnectedOverlay } from './components/app/ServerDisconnectedOverlay';
 import { AppErrorBoundary } from './components/app/AppErrorBoundary';
 import { ServerStatusPage } from './pages/ServerStatusPage';
@@ -23,6 +24,7 @@ import { ClientNotificationBridge } from './components/app/ClientNotificationBri
 import { ClientNotificationProvider } from './notifications/ClientNotificationProvider';
 import { useViewportHeightCssVar } from './hooks/useViewportHeight';
 import { GlobalShortcutBridge } from './components/app/GlobalShortcutBridge';
+import { PttStatusFrame } from './components/app/PttStatusFrame';
 import { UpdateNotificationProvider } from './components/app/UpdateNotificationProvider';
 import { BootstrapStatusChip } from './components/app/BootstrapStatusChip';
 import { ObservabilityConsentBanner } from './components/app/ObservabilityConsentBanner';
@@ -47,13 +49,15 @@ const ImageRightLayout = lazy(() => import('./layout/ImageRightLayout').then(mod
 function AppContent() {
   const { t } = useTranslation('image');
   const { engineMode, currentMode } = useRadioModeState();
-  const { pttStatus } = usePTTState();
   const { profiles, profilesLoaded, hasConfiguredProfiles } = useProfiles();
   const { state: connectionState } = useConnection();
+  const { pttStatus, tuneToneStatus, voicePttLock, txFault } = usePTTState();
   const { currentOperatorId } = useCurrentOperatorId();
   const isAdmin = useHasMinRole(UserRole.ADMIN);
   const activeOperatorId = currentOperatorId || null;
   const mainRightPanels = useVisiblePluginPanelsForSlot(activeOperatorId, 'main-right');
+  // Announcements wait until the visitor has closed the welcome dialog.
+  const [viewerWelcomeDismissed, setViewerWelcomeDismissed] = useState(false);
   // 容量拒绝始终使用稳定的状态页，避免已连接过的客户端退回到通用断线蒙层。
   // 首次业务握手完成前也不渲染主界面，避免组件抢先发受保护命令。
   if (shouldShowServerStatusPage(connectionState)) {
@@ -78,20 +82,17 @@ function AppContent() {
   const isRttyMode = engineMode === 'rtty';
   const isJttyMode = engineMode === 'digital' && currentMode?.name === 'JTTY';
   const isImageMode = engineMode === 'image';
+  // An important announcement covers the screen until acknowledged, so it waits while the
+  // station transmits: the PTT and stop controls must stay in reach.
+  const isTransmitting = pttStatus.isTransmitting || tuneToneStatus.active || Boolean(voicePttLock?.locked) || txFault.active;
+  const announcementsBlocked = !profilesLoaded || showSetupOverlay || (showViewerWelcome && !viewerWelcomeDismissed)
+    || isTransmitting;
 
   return (
+    <AnnouncementsProvider isPopupBlocked={announcementsBlocked}>
     <div className="App app-viewport-height relative flex w-full flex-col overflow-hidden">
-      {/* PTT发射状态全局红色内描边 */}
-      {pttStatus.isTransmitting && (
-        <div
-          className="fixed inset-0 pointer-events-none z-[9999]"
-          style={{
-            border: '6px solid #ef4444',
-            borderRadius: '12.5px',
-            boxShadow: 'inset 0 0 20px rgba(239, 68, 68, 0.3)'
-          }}
-        />
-      )}
+      {/* PTT发射状态全局内描边（含 PTT 释放未确认提示） */}
+      <PttStatusFrame />
 
       {/* Always mounted (so the layout is not remounted on mode switches); subscribes only in RTTY mode. */}
       <RttyProvider enabled={isRttyMode}>
@@ -136,11 +137,12 @@ function AppContent() {
 
       {/* 首次使用引导（Admin）/ 观看者欢迎蒙层 */}
       <ProfileSetupOverlay isOpen={showSetupOverlay} />
-      <ViewerWelcomeOverlay isOpen={showViewerWelcome} />
+      <ViewerWelcomeOverlay isOpen={showViewerWelcome} onDismiss={() => setViewerWelcomeDismissed(true)} />
 
       {/* OpenWebRX SDR Profile 手动选择弹窗 */}
       <OpenWebRXProfileSelectModal />
     </div>
+    </AnnouncementsProvider>
   );
 }
 

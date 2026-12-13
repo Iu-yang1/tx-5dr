@@ -221,6 +221,56 @@ describe('RadioBridge', () => {
     }));
   });
 
+  it('reports a transmission interruption at the first fault and only once per outage', async () => {
+    const radioManager = createRadioManagerStub();
+    const engineEmitter = new EventEmitter();
+    const interruptions: unknown[] = [];
+    engineEmitter.on('radioDisconnectedDuringTransmission', (data) => interruptions.push(data));
+    // The release cannot be confirmed: the lease stays non-idle after force stop.
+    const forceStopPTT = vi.fn(async () => {});
+    const reportRadioConnectionLost = vi.fn();
+    const stopAllOperators = vi.fn();
+    const bridge = new RadioBridge({
+      engineEmitter: engineEmitter as any,
+      radioManager: radioManager as any,
+      frequencyManager: { findMatchingPreset: vi.fn() } as any,
+      slotPackManager: { clearInMemory: vi.fn() } as any,
+      operatorManager: { stopAllOperators, cancelRadioRecovery: vi.fn() } as any,
+      txFaultMonitor: { reportRadioConnectionLost },
+      getTransmissionPipeline: () => ({ getIsPTTActive: () => true, forceStopPTT } as any),
+      physicalTxCoordinator: { retryUnknownStop: vi.fn(), getSnapshot: () => ({ phase: 'unknown' }) } as any,
+      getEngineLifecycle: () => ({
+        getIsRunning: vi.fn(() => true),
+        getEngineState: vi.fn(() => 'running'),
+        start: vi.fn(),
+        sendRadioDisconnected: vi.fn(),
+      } as any),
+      getEngineMode: () => 'digital',
+    });
+    radioManager.isConnected.mockReturnValue(false);
+    const consumeIntentionalDisconnect = vi.fn(() => ({ active: false }));
+    Object.assign(radioManager, { consumeIntentionalDisconnect });
+    bridge.setupListeners();
+
+    radioManager.emit('reconnecting', 1, 0, 2000);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(forceStopPTT).toHaveBeenCalledTimes(1);
+    expect(interruptions).toEqual([expect.objectContaining({ pttReleaseConfirmed: false })]);
+    // The fault is reported before recovery intents are saved, so it can cancel them.
+    expect(reportRadioConnectionLost.mock.invocationCallOrder[0])
+      .toBeLessThan(stopAllOperators.mock.invocationCallOrder[0]);
+
+    // The outage later ends in DISCONNECTED with the lease still unresolved.
+    radioManager.emit('disconnected', 'reconnect stopped');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(consumeIntentionalDisconnect).toHaveBeenCalled();
+    // Only the passive loss counts; the disconnected event may also come from a requested disconnect.
+    expect(reportRadioConnectionLost).toHaveBeenCalledTimes(1);
+    expect(forceStopPTT).toHaveBeenCalledTimes(2);
+    expect(interruptions).toHaveLength(1);
+    bridge.teardownListeners();
+  });
+
   it('retries an unknown physical TX release after the radio session reconnects', async () => {
     const radioManager = createRadioManagerStub();
     const retryUnknownStop = vi.fn().mockResolvedValue({
@@ -590,5 +640,46 @@ describe('RadioBridge', () => {
       frequency: 14_080_000,
       revision: 2,
     }));
+  });
+
+  it('clears decode history only when the published logical frequency or mode moves', async () => {
+    const radioManager = createRadioManagerStub();
+    const engineEmitter = new EventEmitter();
+    const frequencyChanged = vi.fn();
+    engineEmitter.on('frequencyChanged', frequencyChanged);
+    vi.spyOn(ConfigManager.getInstance(), 'updateLastSelectedFrequency').mockResolvedValue();
+    const clearInMemory = vi.fn();
+    let modeName = 'FT8';
+    const bridge = new RadioBridge({
+      engineEmitter: engineEmitter as any,
+      radioManager: radioManager as any,
+      frequencyManager: { getPresets: vi.fn().mockReturnValue([]) } as any,
+      slotPackManager: { clearInMemory } as any,
+      operatorManager: { stopAllOperators: vi.fn() } as any,
+      getTransmissionPipeline: () => ({ getIsPTTActive: vi.fn().mockReturnValue(false) } as any),
+      getEngineLifecycle: () => ({ getIsRunning: vi.fn().mockReturnValue(false) } as any),
+      getEngineMode: () => 'digital',
+      getCurrentModeName: () => modeName,
+    });
+    bridge.setupListeners();
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Baseline, then republished snapshots and mismatch echoes of the same
+    // frequency: the operating state did not move, so history is kept.
+    radioManager.emit('radioFrequencyChanged', 14_074_000, { revision: 1, confirmation: 'confirmed', source: 'bootstrap' });
+    radioManager.emit('radioFrequencyChanged', 14_074_000, { revision: 2, confirmation: 'confirmed', source: 'program' });
+    radioManager.emit('radioFrequencyChanged', 14_074_000, { revision: 3, confirmation: 'mismatch', source: 'program' });
+    await settle();
+    expect(frequencyChanged).toHaveBeenCalledTimes(3);
+    expect(clearInMemory).not.toHaveBeenCalled();
+
+    radioManager.emit('radioFrequencyChanged', 7_074_000, { revision: 4, confirmation: 'confirmed', source: 'radio' });
+    await settle();
+    expect(clearInMemory).toHaveBeenCalledTimes(1);
+
+    modeName = 'FT4';
+    radioManager.emit('radioFrequencyChanged', 7_074_000, { revision: 5, confirmation: 'confirmed', source: 'program' });
+    await settle();
+    expect(clearInMemory).toHaveBeenCalledTimes(2);
   });
 });
