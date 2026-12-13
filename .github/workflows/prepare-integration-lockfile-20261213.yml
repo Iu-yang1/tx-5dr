@@ -1,0 +1,40 @@
+name: Prepare upstream integration lockfile
+on:
+  push:
+    branches: [integration/lockfile-20261213]
+    paths: ['.github/workflows/prepare-integration-lockfile-20261213.yml']
+permissions:
+  contents: write
+jobs:
+  lockfile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: integration/lockfile-20261213
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Regenerate dependency lock only (no builds or tests)
+        env:
+          YARN_ENABLE_IMMUTABLE_INSTALLS: 'false'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'd2b1a35a18211c93312f52d914fc86825dfc7d9b'
+          corepack enable
+          yarn --version
+          yarn install --mode=update-lockfile
+          git add -- yarn.lock
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git diff --cached --quiet; then
+            git commit -m 'build: regenerate integration dependency lock [skip ci]'
+            git push origin HEAD:refs/heads/integration/lockfile-20261213
+          fi
+          git rev-parse HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integration-yarn-lock
+          path: yarn.lock
