@@ -263,7 +263,7 @@ export function MfskLiveReceiverPanel({
           if(receiver.ready&&receiver.mode===mode &&
             (mode!=='Q65'||receiver.q65Submode===submode))return receiver;
           return api.startMfskLiveRx({
-          mode, averaging: mode==='Q65' && averaging, emeDelay: mode==='Q65' && emeDelay, ...(mode==='Q65'?{q65Submode:submode,
+          mode, averaging: mode==='Q65' && Boolean(averaging), emeDelay: mode==='Q65' && Boolean(emeDelay), ...(mode==='Q65'?{q65Submode:submode,
             q65Search: (() => {
               const prefs = loadNativeDecodePreferences('Q65');
               return {
