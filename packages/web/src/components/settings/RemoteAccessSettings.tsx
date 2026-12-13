@@ -28,6 +28,7 @@ import { applyRemoteAccessPreset, normalizeRemoteAccessOrigins, validateRemoteAc
 import { SettingsAdvancedDisclosure } from './SettingsAdvancedDisclosure';
 import { SettingsBlock, SettingsPage, SettingsRow, SettingsSection } from './SettingsLayout';
 import { useSettingsDraft } from './settingsDraft';
+import { PublicTunnelSettingsCard } from './PublicTunnelSettingsCard';
 import {
   areStringArraysEqual,
   isElectronRuntime,
@@ -692,6 +693,11 @@ export const RemoteAccessSettings: React.FC<RemoteAccessSettingsProps> = ({ init
           </SettingsAdvancedDisclosure>
         </SettingsSection>
       )}
+      <PublicTunnelSettingsCard
+        selectedRemoteAccessPreset={remoteAccessSettings?.preset ?? null}
+        savedRemoteAccessPreset={originalRemoteAccessSettings?.preset ?? null}
+        remoteAccessHasUnsavedChanges={!remoteAccessSettingsEqual(remoteAccessSettings, originalRemoteAccessSettings)}
+      />
     </SettingsPage>
   );
 };
