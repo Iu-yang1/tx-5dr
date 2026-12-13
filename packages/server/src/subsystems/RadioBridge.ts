@@ -377,9 +377,9 @@ export class RadioBridge {
 
   /** Record the operating state the decode history belongs to; true when it changed. */
   private moveDecodeHistoryKey(frequencyInfo: { frequency: number; mode: string }): boolean {
-    const previous = this.decodeHistoryKey;
+    const previous = this.decodeHistoryKey ?? this.deps.slotPackManager.getFrequencyContext?.();
     this.decodeHistoryKey = { frequency: frequencyInfo.frequency, mode: frequencyInfo.mode };
-    return previous !== null
+    return previous != null
       && (previous.frequency !== frequencyInfo.frequency || previous.mode !== frequencyInfo.mode);
   }
 

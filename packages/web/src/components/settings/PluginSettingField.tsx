@@ -642,8 +642,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                           </Button>
                         </div>
                         <div className={objectFields.some(field => field.fullWidth) ? 'grid grid-cols-1 gap-2 sm:[grid-template-columns:minmax(0,3fr)_minmax(9rem,1fr)]' : RESPONSIVE_FIELD_GRID_CLASS}>
-                          {objectFields.map((field) => renderObjectField(row, field, (fieldKey, nextValue) =>
-                            updateRow(index, fieldKey, nextValue), String(index)))}
+                          {objectFields.map(field => <div key={field.key} className={field.fullWidth ? 'col-span-full min-w-0' : 'min-w-0'}>
+                            {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
+                          </div>)}
                         </div>
                       </div>
                     ))}
@@ -694,8 +695,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                   {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-foreground')}
                 </div>
                 <div className="grid gap-2">
-                  {objectFields.map((field) => renderObjectField(row, field, (fieldKey, nextValue) =>
-                    updateObjectForKey(keyDescriptor.key, { ...row, [fieldKey]: nextValue }), keyDescriptor.key))}
+                  {objectFields.map(field => <div key={field.key} className="min-w-0">
+                    {renderObjectField(row, field, (fieldKey, nextValue) => updateObjectForKey(keyDescriptor.key, { ...row, [fieldKey]: nextValue }), keyDescriptor.key)}
+                  </div>)}
                 </div>
               </div>
             );
@@ -748,8 +750,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                   </Button>
                 </div>
                 <div className={objectFields.some(field => field.fullWidth) ? 'grid grid-cols-1 gap-2 sm:[grid-template-columns:minmax(0,3fr)_minmax(9rem,1fr)]' : RESPONSIVE_FIELD_GRID_CLASS}>
-                  {objectFields.map((field) => renderObjectField(row, field, (fieldKey, nextValue) =>
-                    updateRow(index, fieldKey, nextValue), String(index)))}
+                  {objectFields.map(field => <div key={field.key} className={field.fullWidth ? 'col-span-full min-w-0' : 'min-w-0'}>
+                            {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
+                          </div>)}
                 </div>
               </div>
             ))}

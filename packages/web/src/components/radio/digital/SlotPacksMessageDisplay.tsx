@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { addToast } from '@heroui/toast';
+import { addToast } from '../../../utils/toast';
 import { FramesTable, FrameGroup, FrameDisplayMessage } from './FramesTable';
 import { resolveFrameCallsign } from './frameCallsign';
 import { createSlotPackFrameProjector } from './slotPackFrameProjection';

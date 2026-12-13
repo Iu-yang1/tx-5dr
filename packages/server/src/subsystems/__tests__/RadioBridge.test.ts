@@ -654,7 +654,7 @@ describe('RadioBridge', () => {
       engineEmitter: engineEmitter as any,
       radioManager: radioManager as any,
       frequencyManager: { getPresets: vi.fn().mockReturnValue([]) } as any,
-      slotPackManager: { clearInMemory } as any,
+      slotPackManager: { clearInMemory, getFrequencyContext: () => ({ frequency: 14_074_000, mode: 'FT8' }) } as any,
       operatorManager: { stopAllOperators: vi.fn() } as any,
       getTransmissionPipeline: () => ({ getIsPTTActive: vi.fn().mockReturnValue(false) } as any),
       getEngineLifecycle: () => ({ getIsRunning: vi.fn().mockReturnValue(false) } as any),
@@ -674,11 +674,12 @@ describe('RadioBridge', () => {
     expect(clearInMemory).not.toHaveBeenCalled();
 
     radioManager.emit('radioFrequencyChanged', 7_074_000, { revision: 4, confirmation: 'confirmed', source: 'radio' });
+    radioManager.emit('radioFrequencyChanged', 7_074_000, { revision: 5, confirmation: 'mismatch', source: 'program' });
     await settle();
     expect(clearInMemory).toHaveBeenCalledTimes(1);
 
     modeName = 'FT4';
-    radioManager.emit('radioFrequencyChanged', 7_074_000, { revision: 5, confirmation: 'confirmed', source: 'program' });
+    radioManager.emit('radioFrequencyChanged', 7_074_000, { revision: 6, confirmation: 'confirmed', source: 'program' });
     await settle();
     expect(clearInMemory).toHaveBeenCalledTimes(2);
   });

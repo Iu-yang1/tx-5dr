@@ -926,11 +926,8 @@ export async function radioRoutes(fastify: FastifyInstance) {
     if (radioConnected && applyResult.frequencyConfirmed !== false) await persistFrequency();
 
     if (isFrequencyChanged || applyResult.frequencyConfirmed === false) {
-      try {
-        engine.getSlotPackManager().clearInMemory();
-      } catch (e) {
-        logger.warn('Frequency switched: failed to clear SlotPack cache (continuing broadcast):', e);
-      }
+      // RadioBridge owns the logical-frequency history boundary. A duplicate
+      // publication or physical readback mismatch must not erase history.
       radioManager.publishOperatingStateSnapshot(frequency, {
         confirmation: applyResult.frequencyConfirmed === false ? 'mismatch' : 'confirmed',
         ...(applyResult.observedFrequency !== undefined ? { observedFrequency: applyResult.observedFrequency } : {}),

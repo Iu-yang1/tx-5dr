@@ -2596,7 +2596,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       await configManager.updateLastSelectedFrequency(nextFrequency);
     }
 
-    this.slotPackManager.clearInMemory();
+    // RadioBridge clears history once when the published logical state moves.
     this.emitProgramFrequencyState({
       frequency: preset.frequency,
       mode: preset.mode,

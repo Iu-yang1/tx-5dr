@@ -19,6 +19,9 @@ function makeMinimalAppTree(baseDir) {
 
   write('package.json', JSON.stringify({ name: 'tx5dr', private: true }));
   write('packages/mfsk-native/mfsk-native.node', 'fixture');
+  for (const worker of ['mfsk-live-worker.js', 'mfsk-sim-worker.js', 'mfsk-tx-worker.js']) {
+    write(`packages/server/dist/${worker}`, 'export {};');
+  }
   write('packages/server/package.json', JSON.stringify({ name: '@tx5dr/server', type: 'module' }));
   write('packages/server/dist/index.js', "import 'node:fs';\nimport 'present-pkg';\nexport const ok = true;\n");
   write('packages/server/dist/generated/buildInfo.json', JSON.stringify({ version: '1.0.3' }));
