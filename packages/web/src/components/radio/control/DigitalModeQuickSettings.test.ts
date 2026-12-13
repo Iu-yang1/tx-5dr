@@ -58,3 +58,24 @@ describe('classic decoder quick settings', () => {
     expect(next.decodeDepth).toBe(3);
   });
 });
+
+describe('FT8 receiver selection', () => {
+  it('persists ft8rs selection without changing FT4 or MFSK tuning', () => {
+    const defaults = structuredClone(DEFAULT_DECODE_WINDOW_SETTINGS);
+    const draft = decodeQuickDraft('FT8', defaults);
+    const saved = buildQuickDecodeSettings('FT8', defaults, {
+      ...draft, ft8Decoder: { backend: 'ft8rs', profile: 'hybrid' },
+    });
+    expect(saved.ft8Decoder).toEqual({ backend: 'ft8rs', profile: 'hybrid' });
+    expect(saved.ft8?.tuning).toEqual(defaults.ft8?.tuning);
+    expect(saved.ft4).toEqual(defaults.ft4);
+    expect(buildQuickDecodeSettings('FT4', saved, decodeQuickDraft('FT4', saved)).ft8Decoder)
+      .toEqual(saved.ft8Decoder);
+  });
+  it('rejects an empty DX profile target', () => {
+    const draft = decodeQuickDraft('FT8', DEFAULT_DECODE_WINDOW_SETTINGS);
+    expect(() => buildQuickDecodeSettings('FT8', DEFAULT_DECODE_WINDOW_SETTINGS, {
+      ...draft, ft8Decoder: { backend: 'ft8rs', profile: 'dx', dxCall: '' },
+    })).toThrow();
+  });
+});

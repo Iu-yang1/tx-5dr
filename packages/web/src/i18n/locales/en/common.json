@@ -29,7 +29,11 @@
     "syncThreshold": "Sync score threshold",
     "maxCandidates": "Maximum candidates per pass",
     "default": "Native default",
-    "nativeTuningHint": "These settings are passed to mfsk-core. Explicit thread counts are 1–4; Auto uses the native policy. Lower thresholds or more candidates may increase false decodes and CPU usage. Changes take effect in the next receive slot."
+    "nativeTuningHint": "These settings are passed to mfsk-core. Explicit thread counts are 1–4; Auto uses the native policy. Lower thresholds or more candidates may increase false decodes and CPU usage. Changes take effect in the next receive slot.",
+    "ft8Receiver": "FT8 receive engine",
+    "ft8Profile": "ft8rs profile",
+    "ft8DxCall": "DX callsign",
+    "ft8ReceiverHint": "RX engine changes at the next slot. TX and message validation always use MFSK Core. MFSK-specific RX settings are retained when using ft8rs."
   },
   "button": {
     "save": "Save",

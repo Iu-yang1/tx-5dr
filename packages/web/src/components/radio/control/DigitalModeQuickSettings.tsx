@@ -8,6 +8,8 @@ import {
   FT8_WINDOW_PRESETS,
   type DecodeWindowSettings,
   type FrameDecoderTuning,
+  type Ft8Decoder,
+  Ft8DecoderSchema,
 } from '@tx5dr/contracts';
 import { useCan } from '../../../store/authStore';
 import {
@@ -16,6 +18,7 @@ import {
 } from '../digital/digitalDecodePreferences';
 import { DigitalDecodePreferencesPanel } from '../../settings/DigitalDecodePreferencesPanel';
 import { createLogger } from '../../../utils/logger';
+import { Ft8ReceiverSettings } from '../../settings/Ft8ReceiverSettings';
 
 const logger = createLogger('DigitalModeQuickSettings');
 export const DIGITAL_QUICK_MODES = ['FT8', 'FT4', 'Q65', 'WSPR', 'MSK144', 'JTTY'] as const;
@@ -25,6 +28,7 @@ type ClassicPreset = 'maximum' | 'balanced' | 'lightweight' | 'minimum' | 'custo
 type ClassicDraft = {
   depth: 1 | 2 | 3; preset: ClassicPreset; windows: number[];
   tuning: FrameDecoderTuning;
+  ft8Decoder?: Ft8Decoder;
 };
 
 const inputClass = 'w-full rounded-md border border-default-300 bg-content1 px-2 py-1.5 text-xs';
@@ -42,6 +46,7 @@ export function decodeQuickDraft(mode: ClassicMode, settings: DecodeWindowSettin
   return {
     depth: family?.decodeDepth ?? settings.decodeDepth ?? DEFAULT_DECODE_WINDOW_SETTINGS.decodeDepth ?? 3,
     preset,
+    ...(mode === 'FT8' ? { ft8Decoder: structuredClone(settings.ft8Decoder ?? { backend: 'mfsk-native' as const }) } : {}),
     windows: [...windows],
     tuning: { ...(family ? family.tuning : (mode === 'FT8' ? DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.tuning : DEFAULT_DECODE_WINDOW_SETTINGS.ft4?.tuning)) },
   };
@@ -55,6 +60,7 @@ export function buildQuickDecodeSettings(
   if (mode === 'FT8') {
     return {
       ...latest,
+      ft8Decoder: Ft8DecoderSchema.parse(draft.ft8Decoder ?? latest.ft8Decoder ?? { backend: 'mfsk-native' }),
       ft8: { ...latest.ft8, decodeDepth: draft.depth, tuning: { ...draft.tuning },
         preset: draft.preset, ...(customWindowTiming ? { customWindowTiming } : {}) },
     };
@@ -144,6 +150,11 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
   </p>;
 
   return <div className="space-y-3">
+    {mode === 'FT8' && <Ft8ReceiverSettings
+      value={draft.ft8Decoder ?? { backend: 'mfsk-native' }}
+      disabled={!canEdit || pending}
+      onChange={ft8Decoder => { setSaved(false); setDraft(v => v && ({ ...v, ft8Decoder })); }}
+    />}
     <label className="flex flex-col gap-1 text-xs text-default-600">
       {t('digitalQuick.sharedDepth')}
       <select className={inputClass} aria-label={t('digitalQuick.sharedDepth')}
@@ -172,7 +183,7 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
         </option>)}
       </select>
     </label>
-    <div className="border-t border-divider pt-3 space-y-2">
+    {(mode === 'FT4' || draft.ft8Decoder?.backend !== 'ft8rs') && <div className="border-t border-divider pt-3 space-y-2">
       <h5 className="text-xs font-semibold">{t('digitalQuick.advancedTitle')}</h5>
       <label className="flex flex-col gap-1 text-xs text-default-600">
         {t('digitalQuick.parallelThreads')}
@@ -234,7 +245,7 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
         </label>
       </div>
       <p className="text-xs text-default-500">{t('digitalQuick.nativeTuningHint')}</p>
-    </div>
+    </div>}
     {draft.preset === 'custom' && <div className="space-y-1">
       <p className="text-xs text-default-500">{t('digitalQuick.windowOffsets')}</p>
       {draft.windows.map((offset, i) => <div key={i} className="flex gap-2">

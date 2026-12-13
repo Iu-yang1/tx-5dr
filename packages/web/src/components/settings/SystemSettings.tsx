@@ -17,6 +17,7 @@ import { Reorder, useDragControls } from 'framer-motion';
 import { api, ApiError } from '@tx5dr/core';
 import type {
   DecodeWindowSettings,
+  Ft8Decoder,
   PSKReporterConfig,
   PSKReporterReceptionConfig,
   PSKReporterStatus,
@@ -39,12 +40,14 @@ import { useWSEvent } from '../../hooks/useWSEvent';
 import { RemoteAccessSettingsCard } from './RemoteAccessSettingsCard';
 import { PublicTunnelSettingsCard } from './PublicTunnelSettingsCard';
 import { DigitalDecodePreferencesPanel } from './DigitalDecodePreferencesPanel';
+import { Ft8ReceiverSettings } from './Ft8ReceiverSettings';
 import { hasDesktopCapability } from '../../utils/desktopBridge';
 import { openStationManager } from '../../utils/desktopStations';
 import { applyRemoteAccessPreset, normalizeRemoteAccessOrigins, validateRemoteAccessDraft } from './remoteAccessDraft';
 import { SettingsBlock, SettingsPage, SettingsRow, SettingsSection } from './SettingsLayout';
 
 interface DecodeWindowState {
+  ft8Decoder: Ft8Decoder;
   decodeDepth: number;
   ft8Preset: string;
   ft8CustomWindows: number[];
@@ -181,6 +184,7 @@ function NtpServerReorderItem({
 }
 
 const DEFAULT_DECODE_WINDOW_STATE: DecodeWindowState = {
+  ft8Decoder: { backend: 'mfsk-native' },
   decodeDepth: DEFAULT_DECODE_WINDOW_SETTINGS.decodeDepth ?? 3,
   ft8Preset: DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.preset ?? 'balanced',
   ft8CustomWindows: [...FT8_WINDOW_PRESETS[DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.preset ?? 'balanced']],
@@ -213,6 +217,7 @@ function buildDecodeWindowState(settings?: DecodeWindowSettings): DecodeWindowSt
   const ft4Preset = resolvedSettings.ft4?.preset ?? DEFAULT_DECODE_WINDOW_STATE.ft4Preset;
 
   return {
+    ft8Decoder: structuredClone(resolvedSettings.ft8Decoder ?? DEFAULT_DECODE_WINDOW_STATE.ft8Decoder),
     decodeDepth: resolvedSettings.decodeDepth ?? DEFAULT_DECODE_WINDOW_STATE.decodeDepth,
     ft8Preset,
     ft8CustomWindows: resolvedSettings.ft8?.customWindowTiming ?? [...(FT8_WINDOW_PRESETS[ft8Preset] ?? DEFAULT_DECODE_WINDOW_STATE.ft8CustomWindows)],
@@ -963,6 +968,7 @@ export const SystemSettings = forwardRef<
   // 检查解码窗口设置是否有变化
   const hasDecodeWindowChanges = () => {
     return (
+      JSON.stringify(decodeWindowState.ft8Decoder) !== JSON.stringify(originalDecodeWindowState.ft8Decoder) ||
       decodeWindowState.ft8Preset !== originalDecodeWindowState.ft8Preset ||
       decodeWindowState.decodeDepth !== originalDecodeWindowState.decodeDepth ||
       decodeWindowState.ft4Preset !== originalDecodeWindowState.ft4Preset ||
@@ -1200,6 +1206,7 @@ export const SystemSettings = forwardRef<
         const current = latest.data.settings as DecodeWindowSettings;
         const dwSettings: Record<string, unknown> = {
           ...current,
+          ...(JSON.stringify(decodeWindowState.ft8Decoder) !== JSON.stringify(originalDecodeWindowState.ft8Decoder) ? { ft8Decoder: decodeWindowState.ft8Decoder } : {}),
           decodeDepth: decodeWindowState.decodeDepth,
           ft8: {
             ...current.ft8,
@@ -2362,6 +2369,10 @@ export const SystemSettings = forwardRef<
             </div>
           </SettingsBlock>
 
+          <SettingsBlock>
+            <Ft8ReceiverSettings value={decodeWindowState.ft8Decoder} disabled={isSaving}
+              onChange={ft8Decoder => setDecodeWindowState(prev => ({ ...prev, ft8Decoder }))} />
+          </SettingsBlock>
           {/* FT8 解码策略 */}
           <SettingsBlock>
             <div className="space-y-2">

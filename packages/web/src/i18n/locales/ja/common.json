@@ -29,7 +29,11 @@
     "syncThreshold": "同期スコア閾値",
     "maxCandidates": "パスごとの候補数上限",
     "default": "ネイティブの既定値",
-    "nativeTuningHint": "設定は mfsk-core に直接渡されます。明示スレッド数は 1～4、自動はネイティブ方針です。閾値低下や候補増加は誤復号と CPU 使用率を増やす場合があります。次の受信スロットから有効になります。"
+    "nativeTuningHint": "設定は mfsk-core に直接渡されます。明示スレッド数は 1～4、自動はネイティブ方針です。閾値低下や候補増加は誤復号と CPU 使用率を増やす場合があります。次の受信スロットから有効になります。",
+    "ft8Receiver": "FT8 受信エンジン",
+    "ft8Profile": "ft8rs プロファイル",
+    "ft8DxCall": "DX コールサイン",
+    "ft8ReceiverHint": "受信エンジンは次のスロットから切り替わります。送信とメッセージ検証には常に MFSK Core を使用します。ft8rs の使用中も MFSK 専用設定を保持します。"
   },
   "button": {
     "save": "保存",

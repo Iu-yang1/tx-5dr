@@ -29,7 +29,11 @@
     "syncThreshold": "同步相关门限",
     "maxCandidates": "每轮最大候选数",
     "default": "原生默认",
-    "nativeTuningHint": "这些设置直接传入 mfsk-core。显式线程数为 1–4，自动使用原生策略；降低门限或提高候选量可能增加误解码和 CPU 占用。更改从下一接收时隙开始生效。"
+    "nativeTuningHint": "这些设置直接传入 mfsk-core。显式线程数为 1–4，自动使用原生策略；降低门限或提高候选量可能增加误解码和 CPU 占用。更改从下一接收时隙开始生效。",
+    "ft8Receiver": "FT8 接收内核",
+    "ft8Profile": "ft8rs 解码配置",
+    "ft8DxCall": "DX 呼号",
+    "ft8ReceiverHint": "接收内核从下一时隙生效，发射及消息校验始终使用 MFSK Core。使用 ft8rs 时保留 MFSK 专用接收参数。"
   },
   "button": {
     "save": "保存",
