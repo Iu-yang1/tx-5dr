@@ -62,6 +62,7 @@ import { ConfigManager } from '../config/config-manager.js';
 import { buildFrequencyOperatingStateRequest } from './frequencyRadioMode.js';
 import { isCapabilityTemporarilyDisabled } from './capabilities/definitions.js';
 import { formatFrequencyMHz } from '../utils/frequencyMHz.js';
+import { TxDialOffsetState } from './TxDialOffsetState.js';
 
 const logger = createLogger('PhysicalRadioManager');
 const DEFAULT_CONNECTION_TIMEOUT_MS = 120_000;
@@ -479,12 +480,11 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
    * 平移期间不更新 lastKnownFrequency，保证前端 dial 显示/TX 标记/广播保持用户视角；
    * 同时作为频率监测的跳过条件，杜绝平移窗口被轮询拉回。
    */
-  private txDialOffsetActive = false;
-  private txDialRestoreFrequency: number | null = null;
-  // Invalidate CAT observations started before/during an ephemeral TX dial shift.
+  private readonly txDialOffset = new TxDialOffsetState(
+    FREQUENCY_WRITE_SETTLE_MS, FREQUENCY_MATCH_TOLERANCE_HZ,
+  );
+  // Invalidate reads that straddle an entire shift even after the echo settle window.
   private txDialOffsetRevision = 0;
-  // 本次发射已提交的 dial 平移量（Hz）。一旦提交即锁定，tone 期间拒绝中途改写。
-  private txDialCurrentOffsetHz = 0;
 
   /**
    * 当前连接会话的核心能力状态缓存。
@@ -1213,7 +1213,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       if (!confirmation.confirmed) {
         this.lastFrequencyConfirmation = 'mismatch';
         this.pendingFrequencyTarget = freq;
-        if (!this.txDialOffsetActive) {
+        if (!this.txDialOffset.isEngaged()) {
           this.emitRadioFrequencyChanged(freq, {
             confirmation: 'mismatch',
             ...(confirmation.observedFrequency !== undefined ? { observedFrequency: confirmation.observedFrequency } : {}),
@@ -1226,7 +1226,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       }
       this.completeFrequencyWrite(write, confirmation.observedFrequency ?? freq);
       this.queuePostFrequencyCapabilityRefresh('setFrequency');
-      if (!this.txDialOffsetActive) {
+      if (!this.txDialOffset.isEngaged()) {
         this.emitRadioFrequencyChanged(freq, {
           confirmation: 'confirmed',
           observedFrequency: confirmation.observedFrequency ?? freq,
@@ -1316,10 +1316,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     }
     const target = rxDial + offsetHz;
     // 先置守卫，使频率监测在 PTT 真正激活前的窗口也跳过
-    this.txDialRestoreFrequency = rxDial;
-    this.txDialCurrentOffsetHz = offsetHz;
-    this.txDialOffsetActive = true;
+    this.txDialOffset.engage(rxDial, offsetHz);
     this.txDialOffsetRevision++;
+    this.frequencyWriteEpoch++;
     try {
       await this.connection.setFrequency(target);
       logger.debug('TX dial offset applied', {
@@ -1343,10 +1342,10 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
    * 后续 retry 可以重新提交同一个恢复目标。
    */
   async clearTxDialOffset(): Promise<void> {
-    if (!this.txDialOffsetActive) {
+    if (!this.txDialOffset.isEngaged()) {
       return;
     }
-    const restore = this.txDialRestoreFrequency;
+    const restore = this.txDialOffset.getRxDialHz();
     if (restore === null || restore <= 0) {
       // An active offset with no recovery target is an unknown hardware
       // frequency state, not a successful restoration.
@@ -1358,9 +1357,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       if (!ok) {
         throw new Error(`Failed to restore RX dial after TX dial offset: ${restore} Hz`);
       } else {
-        this.txDialOffsetActive = false;
-        this.txDialRestoreFrequency = null;
-        this.txDialCurrentOffsetHz = 0;
+        this.txDialOffset.release();
         this.txDialOffsetRevision++;
         logger.debug('TX dial offset cleared, RX dial restored', { rxDialHz: restore });
       }
@@ -1612,17 +1609,18 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
   async getFrequency(): Promise<number> {
     // The physical dial is deliberately offset only during Fake It TX. All
     // public frequency reads must continue to expose the logical RX dial.
-    if (this.txDialOffsetActive) return this.lastKnownFrequency ?? 0;
+    if (this.txDialOffset.isEngaged()) return this.txDialOffset.getRxDialHz() ?? this.lastKnownFrequency ?? 0;
     const observedOffsetRevision = this.txDialOffsetRevision;
     const previous = this.lastObservedFrequency;
     // Readback used by the operating-state coordinator is authoritative for
     // that mutation; do not let a concurrent public read create a second
     // observation event or move the confirmed cache while the mutation gate
     // is active.
-    const frequency = await this.readFrequency({ updateKnownFrequency: !this.activeFrequencyOperation });
+    const reading = await this.readFrequency({ updateKnownFrequency: !this.activeFrequencyOperation });
+    const frequency = reading.frequency;
     // A read launched before Fake It TX can complete after CAT has shifted the
     // dial. Suppress its result even if the temporary shift already ended.
-    if (this.txDialOffsetActive || this.txDialOffsetRevision !== observedOffsetRevision) {
+    if (reading.ignored || this.txDialOffset.isEngaged() || this.txDialOffsetRevision !== observedOffsetRevision) {
       return this.lastKnownFrequency ?? 0;
     }
     const pendingTarget = this.pendingFrequencyTarget;
@@ -1658,15 +1656,15 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     return frequency;
   }
 
-  private async readFrequency(options: { updateKnownFrequency: boolean }): Promise<number> {
+  private async readFrequency(options: { updateKnownFrequency: boolean }): Promise<{ frequency: number; ignored: boolean }> {
     if (!this.connection) {
       logger.error('Radio not connected, cannot get frequency');
-      return 0;
+      return { frequency: 0, ignored: false };
     }
 
     if (this.isCoreCapabilityUnsupported('readFrequency')) {
       logger.debug('Skipping getFrequency because read frequency is marked unsupported');
-      return 0;
+      return { frequency: 0, ignored: false };
     }
 
     try {
@@ -1674,8 +1672,11 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       const observedOffsetRevision = this.txDialOffsetRevision;
       const frequency = await this.connection.getFrequency();
       this.markCoreCapabilitySupported('readFrequency');
-      const stableRxObservation = !this.txDialOffsetActive
+      const stableRxObservation = !this.txDialOffset.isEngaged()
         && this.txDialOffsetRevision === observedOffsetRevision;
+      if (!stableRxObservation || this.shouldIgnoreFrequencyObservation(frequency, observedWriteEpoch, 'readFrequency')) {
+        return { frequency, ignored: true };
+      }
       if (stableRxObservation && !this.activeFrequencyOperation && frequency > 0) {
         this.lastObservedFrequency = frequency;
       }
@@ -1684,20 +1685,19 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         && options.updateKnownFrequency
         && frequency > 0
         && (this.pendingFrequencyTarget === null || this.isSameFrequency(frequency, this.pendingFrequencyTarget))
-        && !this.shouldIgnoreFrequencyObservation(frequency, observedWriteEpoch, 'readFrequency')
       ) {
         this.updateKnownFrequency(frequency);
       }
-      return frequency;
+      return { frequency, ignored: false };
     } catch (error) {
       if (isExplicitOptionalRadioCapabilityError(error)) {
         this.markCoreCapabilityUnsupported('readFrequency', error);
         logger.warn(`Frequency read is unavailable for this radio: ${(error as Error).message}`);
-        return 0;
+        return { frequency: 0, ignored: false };
       }
       logger.error(`Failed to get frequency: ${(error as Error).message}`);
       this.handleConnectionError(error as Error);
-      return 0;
+      return { frequency: 0, ignored: false };
     }
   }
 
@@ -2775,6 +2775,8 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
 
     this.preconnectedSessionToAdopt = null;
     this.stopFrequencyMonitoring();
+    this.txDialOffset.reset();
+    this.txDialOffsetRevision++;
     this.capabilityManager.onDisconnected();
     this.cachedTunerCapabilities = null;
     this.resetCoreCapabilities();
@@ -2807,6 +2809,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     // The CAT session that carried the TX shift is gone; a new session
     // restores the saved RX frequency during bootstrap.
     this.txDialOffset.reset();
+    this.txDialOffsetRevision++;
 
     if (this.radioActor) {
       this.radioActor.stop();
@@ -2923,9 +2926,6 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
           }
           return;
         }
-      }
-      if (this.shouldIgnoreFrequencyObservation(frequency, this.frequencyWriteEpoch, 'connection-event')) {
-        return;
       }
       logger.debug(`Frequency changed: ${formatFrequencyMHz(frequency)} MHz`);
       this.updateKnownFrequency(frequency);
@@ -3656,10 +3656,10 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       const previousKnownFrequency = this.lastKnownFrequency;
       const previousObservedFrequency = this.lastObservedFrequency;
       const pendingTarget = this.pendingFrequencyTarget;
-      const observedWriteEpoch = this.frequencyWriteEpoch;
       const observedOffsetRevision = this.txDialOffsetRevision;
-      const currentFrequency = await this.readFrequency({ updateKnownFrequency: false });
-      if (this.txDialOffsetActive || this.txDialOffsetRevision !== observedOffsetRevision) {
+      const reading = await this.readFrequency({ updateKnownFrequency: false });
+      const currentFrequency = reading.frequency;
+      if (this.txDialOffset.isEngaged() || this.txDialOffsetRevision !== observedOffsetRevision) {
         // An old poll may have observed the temporary TX dial after it started.
         return;
       }

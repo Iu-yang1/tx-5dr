@@ -3,7 +3,12 @@ import { EventEmitter } from 'eventemitter3';
 import { TuneToneController } from '../TuneToneController.js';
 import type { RadioTunePort } from '../TuneCarriers.js';
 import { PhysicalTxCoordinator } from '../../transmission/PhysicalTxCoordinator.js';
-import type { IRadioConnectionEvents } from '../connections/IRadioConnection.js';
+import { RadioConnectionType, type IRadioConnectionEvents } from '../connections/IRadioConnection.js';
+import { CWKeyerManager, type CWTuneKey } from '../../cw/CWKeyerManager.js';
+import { ConfigManager } from '../../config/config-manager.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PlayAudioOptions } from '../../audio/AudioStreamManager.js';
 import type { TuneToneStatus } from '@tx5dr/contracts';
 

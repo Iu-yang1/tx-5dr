@@ -61,7 +61,7 @@ export class TuneToneController {
   constructor(private readonly deps: TuneToneControllerDeps) {}
 
   getStatus(error?: string, errorStage?: TuneToneErrorStage): TuneToneStatus {
-    const carrier = this.active ? this.carrier : null;
+    const carrier = this.active || this.leaseId ? this.carrier : null;
     const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
     const releasePending = !this.active && snapshot.source === 'tune-tone' && snapshot.phase === 'unknown';
     return {
@@ -199,7 +199,9 @@ export class TuneToneController {
     }
     const snapshot = coordinator.getSnapshot();
     if (snapshot.leaseId === leaseId && snapshot.phase === 'unknown') {
-      return 'PTT release unconfirmed';
+      if (this.carrier?.method === 'cw-key') return 'CW key release unconfirmed';
+      if (this.carrier?.method === 'cw-morse') return 'CW Morse stop unconfirmed';
+      return releaseError ?? 'PTT release unconfirmed';
     }
     if (this.leaseId === leaseId) this.leaseId = null;
     return releaseError;
