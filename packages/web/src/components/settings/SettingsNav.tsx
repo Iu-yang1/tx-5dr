@@ -47,6 +47,7 @@ export const SETTINGS_PAGE_ICONS: Record<SettingsTab, IconDefinition> = {
   tokens: faKey,
   realtime_audio: faHeadphones,
   rigctld: faLink,
+  n1mm: faLink,
   openwebrx: faSatelliteDish,
   decode: faSignal,
   time_sync: faClock,

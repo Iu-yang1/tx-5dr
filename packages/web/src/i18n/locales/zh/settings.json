@@ -1359,7 +1359,8 @@
       "decode": "编解码",
       "time_sync": "时间校准",
       "diagnostics": "诊断与反馈",
-      "about": "关于"
+      "about": "关于",
+      "n1mm": "N1MM / 竞赛接口"
     },
     "keywords": {
       "radio_profile": "电台 配置 Profile 串口 网络 ICOM WLAN TCI 声卡 音频 输入 输出 设备 连接",

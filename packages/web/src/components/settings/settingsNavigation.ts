@@ -22,6 +22,7 @@ export type SettingsTab =
   | 'remote_access'
   | 'tokens'
   | 'realtime_audio'
+  | 'n1mm'
   | 'rigctld'
   | 'openwebrx'
   | 'decode'
@@ -111,6 +112,7 @@ export const SETTINGS_GROUPS: SettingsGroupDefinition[] = [
   {
     id: 'integrations',
     pages: [
+      { id: 'n1mm', usesFooterSave: true, visible: (p) => p.isAdmin },
       { id: 'rigctld', usesFooterSave: true, visible: (p) => p.canRigctld },
       { id: 'openwebrx', usesFooterSave: false, visible: (p) => p.isAdmin },
     ],

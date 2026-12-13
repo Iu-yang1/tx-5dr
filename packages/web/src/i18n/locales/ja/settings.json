@@ -1359,7 +1359,8 @@
       "decode": "エンコードとデコード",
       "time_sync": "時刻同期",
       "diagnostics": "診断とフィードバック",
-      "about": "このアプリについて"
+      "about": "このアプリについて",
+      "n1mm": "N1MM / コンテスト接続"
     },
     "keywords": {
       "radio_profile": "無線機 プロファイル シリアル ネットワーク ICOM WLAN TCI サウンドカード オーディオ 入力 出力 デバイス 接続 radio",

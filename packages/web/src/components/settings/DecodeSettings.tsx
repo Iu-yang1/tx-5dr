@@ -21,6 +21,7 @@ import { openExternal } from '../../utils/openExternal';
 import { SettingsAdvancedDisclosure } from './SettingsAdvancedDisclosure';
 import { SettingsBlock, SettingsPage, SettingsRow, SettingsSection } from './SettingsLayout';
 import { useSettingsDraft } from './settingsDraft';
+import { DigitalDecodePreferencesPanel } from './DigitalDecodePreferencesPanel';
 import { Ft8ReceiverSettings } from './Ft8ReceiverSettings';
 import {
   SETTINGS_SUBDESC_CLASS,
@@ -618,6 +619,9 @@ export const DecodeSettings: React.FC = () => {
         </SettingsAdvancedDisclosure>
       </SettingsSection>
 
+      <SettingsSection title="Q65 / MSK144 / WSPR / JTTY">
+        <DigitalDecodePreferencesPanel unifiedSave />
+      </SettingsSection>
       <SettingsSection title={t('system.transmitProtectionTitle')}>
         <SettingsBlock>
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">

@@ -1359,7 +1359,8 @@
       "decode": "Encoding & decoding",
       "time_sync": "Time synchronization",
       "diagnostics": "Diagnostics & feedback",
-      "about": "About"
+      "about": "About",
+      "n1mm": "N1MM / Contest interfaces"
     },
     "keywords": {
       "radio_profile": "radio profile serial network ICOM WLAN TCI sound card audio input output device connection rig",

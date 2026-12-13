@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Q65SubmodeSchema } from '@tx5dr/contracts';
 import { api } from '@tx5dr/core';
+import { useSettingsDraft } from './settingsDraft';
 import { useCan } from '../../store/authStore';
 import { useTranslation } from 'react-i18next';
 import {
@@ -43,9 +44,10 @@ function NativeNumberInput({ label, value, min, max, step = 1, onCommit }: Nativ
 interface DigitalDecodePreferencesPanelProps {
   fixedMode?: NativeDigitalMode;
   compact?: boolean;
+  unifiedSave?: boolean;
 }
 
-export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: DigitalDecodePreferencesPanelProps = {}) {
+export function DigitalDecodePreferencesPanel({ fixedMode, compact = false, unifiedSave = false }: DigitalDecodePreferencesPanelProps = {}) {
   const { t } = useTranslation('common');
   const [selectedMode, setMode] = useState<NativeDigitalMode>('Q65');
   const mode = fixedMode ?? selectedMode;
@@ -94,29 +96,40 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
     setValues(current => ({ ...current, [mode]: { ...current[mode], ...partial } }));
   };
 
-  const save = async () => {
-    if (revision === null || !canEdit || !modified || busy) return;
+  const dirtyModes = original ? NATIVE_DIGITAL_MODES.filter(name => JSON.stringify(values[name]) !== JSON.stringify(original[name])) : [];
+  const save = async (all = false) => {
+    const modes = all ? dirtyModes : modified ? [mode] : [];
+    if (!modes.length) return;
+    if (revision === null || !canEdit || busy) throw new Error(t('system.nativeDecode.saveFailed'));
     setBusy(true);
     setError(null);
     setSaved(false);
     try {
-      const updated = await api.updateNativeDecodePreferences({
-        mode, expectedRevision: revision, preferences: value,
-      });
-      const current = updated.preferences as Record<NativeDigitalMode, NativeDecodePreferences>;
-      setRevision(updated.revision);
-      setOriginal(current);
-      setValues(draft => ({ ...draft, [mode]: current[mode] }));
-      saveNativeDecodePreferences(mode, current[mode]);
+      let expectedRevision = revision;
+      for (const name of modes) {
+        const updated = await api.updateNativeDecodePreferences({
+          mode: name, expectedRevision, preferences: values[name],
+        });
+        const current = updated.preferences as Record<NativeDigitalMode, NativeDecodePreferences>;
+        expectedRevision = updated.revision;
+        setRevision(expectedRevision);
+        setOriginal(current);
+        setValues(draft => ({ ...draft, [name]: current[name] }));
+        saveNativeDecodePreferences(name, current[name]);
+      }
       setSaved(true);
-    } catch {
-      // A concurrent writer or failed RX restart must not be shown as saved.
-      // The user explicitly reloads the server version before retrying.
+    } catch (cause) {
       setError(t('system.nativeDecode.saveFailed'));
+      if (all) throw cause;
     } finally {
       setBusy(false);
     }
   };
+  useSettingsDraft({
+    isDirty: unifiedSave && dirtyModes.length > 0,
+    save: () => save(true),
+    discard: () => { if (original) setValues(original); setError(null); setSaved(false); },
+  });
 
   const numberInput = (
     label: string, field: 'frequencyHz' | 'toleranceHz' | 'txAudioHz', min: number, max: number,
@@ -301,9 +314,9 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
         disabled={busy || loading} onClick={() => void reload()}>
         {t('button.refresh')}
       </button>
-      <button type="button" className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+      {!unifiedSave && <button type="button" className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
         disabled={!canEdit || busy || loading || revision === null || !modified}
-        onClick={() => void save()}>{t('button.save')}</button>
+        onClick={() => void save()}>{t('button.save')}</button>}
     </div>
     {loading && <p className="text-xs text-default-500" role="status">{t('status.loading')}</p>}
     {!canEdit && <p className="text-xs text-warning" role="status">{t('digitalQuick.readOnly')}</p>}
