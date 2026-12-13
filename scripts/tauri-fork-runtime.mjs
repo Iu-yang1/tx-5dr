@@ -45,6 +45,19 @@ export function verifyPackagedMfsk(appRoot, nodeBin, env = process.env) {
   return execFileSync(nodeBin, ['-e', script, addon], { env, encoding: 'utf8', timeout: 30000 });
 }
 
+/** Verify the optional receiver is actually loadable on the packaged target,
+ * rather than merely present in the npm manifest. */
+export function verifyPackagedFt8rs(appRoot, nodeBin, env = process.env) {
+  const script = "const {createRequire}=require('node:module');"
+    + "const requireApp=createRequire(process.argv[1]);"
+    + "const {DecoderPool}=requireApp('@boybook/ft8rs-node');"
+    + "const pool=new DecoderPool({threads:1});pool.close();"
+    + "console.log('Packaged FT8RS receiver verified');";
+  return execFileSync(nodeBin, ['-e', script, path.resolve(appRoot, 'package.json')], {
+    cwd: appRoot, env, encoding: 'utf8', timeout: 30000,
+  });
+}
+
 /** esbuild must not follow the development-only codec imports into a product
  * bundle. Keep the named API so the explicit legacy branch fails clearly, but
  * never include the WSJT-X binary or its comparison implementation. */

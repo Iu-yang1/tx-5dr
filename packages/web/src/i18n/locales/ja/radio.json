@@ -353,8 +353,20 @@
       "radioNotConnected": "無線機が接続されていません。",
       "transmitterBusy": "送信中です。送信が終わってからチューニングしてください。",
       "pttReleaseUnconfirmed": "PTT の解除を確認できませんでした。停止を再試行し、無線機が送信を続けていないか確認してください。",
-      "playbackInterrupted": "チューニング用トーンの再生が中断されました。"
-    }
+      "playbackInterrupted": "チューニング用トーンの再生が中断されました。",
+      "cwPortRequired": "無線機のプロファイルで CW キーイングポートを設定してください。CAT の文字送信では電鍵を押し続けられません。",
+      "cwReleaseUnconfirmed": "CW 電鍵の解除を確認できませんでした。停止を再試行し、無線機が送信を続けていないか確認してください。",
+      "cwMorseUnavailable": "CW 疑似チューニングを利用できません。Hamlib の接続と CW キーイング設定を確認してください。",
+      "cwMorseStopUnconfirmed": "CW メッセージの停止を確認できませんでした。停止を再試行し、無線機が送信を続けていないか確認してください。"
+    },
+    "cwTitle": "CW キャリアチューニング",
+    "cwDescription": "CW 電鍵を最長 15 秒間押し続けます。周波数が空いていることと、アンテナが接続されていることを確認してください。",
+    "startCW": "CW チューニングを開始",
+    "stopCW": "CW チューニングを停止 {{seconds}}s",
+    "cwMorseTitle": "CW 疑似チューニング（Hamlib）",
+    "cwMorseWarning": "CW キーイングポートが未設定のため、Hamlib で最長 15 秒間 T を繰り返し送信します。文字間でキャリアが途切れ、電力や SWR の表示が変動する場合があります。周波数が空いていることと、アンテナが接続されていることを確認してください。",
+    "startCWMorse": "疑似チューニングを開始",
+    "stopCWMorse": "疑似チューニングを停止 {{seconds}}s"
   },
   "power": {
     "on": {
@@ -442,8 +454,12 @@
       "checkCableConnected": "CAT ケーブルの接続が確実であることを確認します。",
       "verifyBaudRate": "無線機メニューの CAT/CI-V ボーレートがこのプロファイルの設定と一致していることを確認してください",
       "verifyRadioModel": "選択した無線機モデルが接続中の無線機と一致していることを確認してください",
-      "enableCatControl": "必要な機種では、無線機メニューで CAT/CI-V 制御を有効にしてください"
-    }
+      "enableCatControl": "必要な機種では、無線機メニューで CAT/CI-V 制御を有効にしてください",
+      "checkRadioStillTransmitting": "無線機がまだ送信していないかすぐに確認し、必要なら無線機側で PTT を解除するか電源を切ってください",
+      "checkRfFeedback": "送信中の切断は多くの場合、給電線外皮のコモンモード電流による回り込みが USB に入ったものです。まず低出力で確認し、アンテナ側にコモンモードチョーク、USB ケーブルの両端にフェライトコアを入れ、USB ケーブルを給電線から離してください"
+    },
+    "pttActivationFailed": "送信（PTT）を開始できません。",
+    "pttReleaseFailed": "無線機が送信を停止したことを確認できません（PTT の解除に失敗）。無線機との接続が切れている可能性があります。"
   },
   "operator": {
     "qsoPersistence": {
@@ -656,7 +672,7 @@
   },
   "settings": {
     "title": "無線オペレーターの設定",
-    "subtitle": "オペレーターの構成と表示設定を管理する",
+    "subtitle": "オペレーターの構成を管理する",
     "loadFailed": "オペレーターリストのロードに失敗しました",
     "saveFailed": "保存に失敗しました",
     "createFailed": "作成に失敗しました",
@@ -716,13 +732,20 @@
     "hintPersisted": "設定はブラウザのローカル ストレージに保存され、次回開いたときに自動的に復元されます。",
     "newOperator": "新しいオペレーター",
     "operatorConfig": "オペレーター構成",
-    "operatorConfigDesc": "複数の無線オペレーター構成を作成および管理する",
+    "operatorConfigDesc": "オペレーターごとに独立した送信 ID です。変更は下部の「設定を保存」でまとめて保存します。",
     "tabManage": "オペレーター管理",
     "tabPreferences": "設定を表示する",
     "hasChanges": "変更があります",
     "confirmDelete": "削除の確認",
     "deleteConfirm": "オペレーター「{{callsign}}」を削除してもよろしいですか?",
-    "deleteWarning": "⚠️ この操作は元に戻すことができず、削除後はオペレーターのすべての設定が失われます。"
+    "deleteWarning": "⚠️ この操作は元に戻すことができず、削除後はオペレーターのすべての設定が失われます。",
+    "callsignRequired": "コールサインを入力してください。",
+    "unsaved": "未保存",
+    "discardChanges": "元に戻す",
+    "showOnThisClient": "この端末に表示",
+    "hiddenOnThisClient": "この端末では非表示",
+    "moreSettings": "その他の設定",
+    "deleteOperatorDesc": "削除すると、このオペレーターの設定はすべて元に戻せません。"
   },
   "capability": {
     "panel": {
@@ -1486,7 +1509,7 @@
         },
         "cuda": {
           "label": "CUDA",
-          "description": "Linux x64 NVIDIA GPU。 CUDA v12 ランタイムの外部インストールが必要です。"
+          "description": "NVIDIA ドライバーと CUDA 13 が必要で、deb/rpm 版では sudo tx5dr cuda install も実行してください。"
         },
         "webgpu": {
           "label": "WebGPU",
@@ -1510,7 +1533,11 @@
       "configPermissionRequired": "デコード設定を変更する権限がありません",
       "backendSourceLicenseNotice": "{{name}} は、{{license}} オープンソース ソフトウェアです。オリジナルプロジェクト:",
       "cancel": "キャンセル",
-      "save": "保存"
+      "save": "保存",
+      "errors": {
+        "cuda_components_missing": "CUDA コンポーネントがインストールされていません。deb/rpm 版ではサーバーで sudo tx5dr cuda install を実行するか、実行モードを CPU に切り替えてください。デスクトップ版と Docker 版は CUDA に対応していません。",
+        "cuda_init_failed": "CUDA の初期化に失敗しました。サーバーの NVIDIA ドライバーと CUDA 13 を確認するか、実行モードを CPU に切り替えてください。"
+      }
     },
     "realtimeTextInputPlaceholder": "リアルタイム入力：入力した文字はすぐに CW 送信キューに追加されます",
     "textInputModeRealtime": "リアルタイム入力",
@@ -1867,6 +1894,87 @@
       "placeholderHint": "利用可能なプレースホルダー",
       "placeholderHintSuffix": "は送信時に置き換えられます。",
       "repeatChip": "リピート"
+    }
+  },
+  "txFault": {
+    "title": "送信中に無線機との接続が切れました",
+    "titleUnconfirmed": "無線機の送信停止を確認できません",
+    "cause": "RF 回り込みの疑い",
+    "causeUnconfirmed": "PTT オフが確認されていません",
+    "locked": "送信ロック中",
+    "repeated": "30 分以内に {{count}} 回目。対策前に送信すると再発する可能性が高いです",
+    "diagram": {
+      "label": "パソコン、無線機、アンテナの接続状態",
+      "computer": "パソコン",
+      "radio": "無線機",
+      "antenna": "アンテナ",
+      "feedline": "給電線",
+      "rf": "RF 回り込み",
+      "linkBroken": "切断",
+      "linkReconnecting": "再接続中",
+      "linkRestored": "復旧",
+      "pttUnconfirmed": "PTT 未確認",
+      "pttReleased": "送信停止",
+      "suspectedSource": "発生源の疑い"
+    },
+    "signal": {
+      "radio-connection-lost": "CAT 切断",
+      "audio-output-lost": "オーディオ切断",
+      "ptt-release-unconfirmed": "PTT 未確認"
+    },
+    "signalDetail": {
+      "radio-connection-lost": "送信中に無線機の制御接続（CAT）が切断されました",
+      "audio-output-lost": "送信中に送信オーディオデバイスが切断されました",
+      "audio-output-lost-named": "送信中に送信オーディオデバイス「{{name}}」が切断されました",
+      "ptt-release-unconfirmed": "無線機から PTT オフの確認がありませんでした"
+    },
+    "tips": {
+      "title": "確認ポイント",
+      "power": {
+        "title": "低出力で確認",
+        "detail": "低出力では正常で、出力を上げると切れるなら回り込み"
+      },
+      "choke": {
+        "title": "給電線にチョーク",
+        "detail": "アンテナ側を優先。SWR が低くてもコモンモード電流は流れうる"
+      },
+      "ferrite": {
+        "title": "ケーブルにフェライト",
+        "detail": "USB・オーディオ線の両端に #31 材のコアで 2〜3 回巻き"
+      },
+      "bond": {
+        "title": "機器のボンディング",
+        "detail": "各機器を太く短い線で 1 か所のアースバーへ。数珠つなぎにしない"
+      }
+    },
+    "steps": {
+      "confirm": "送信停止を確認",
+      "confirmHintConnected": "無線機はオンライン。PTT オフを再送",
+      "confirmHintDisconnected": "無線機のパネルで送信表示を確認",
+      "confirmDone": "無線機は送信を停止しています",
+      "unlock": "送信ロックを解除",
+      "unlockHint": "確認後に送信を許可します",
+      "unlockBlocked": "先にステップ 1 を完了"
+    },
+    "action": {
+      "retryRelease": "PTT オフを再試行",
+      "confirmStopped": "停止を確認済み",
+      "confirmQuestion": "パネルの送信表示は消えていますか？",
+      "confirm": "確認",
+      "cancel": "キャンセル",
+      "unlock": "ロック解除",
+      "noPermission": "対処するにはオペレーター権限が必要です",
+      "released": "PTT をオフにしました",
+      "pttAcknowledged": "無線機の送信停止を記録しました",
+      "acknowledged": "送信ロックを解除しました",
+      "resolveFailed": "PTT オフをまだ確認できません",
+      "acknowledgeFailed": "送信ロックを解除できませんでした"
+    },
+    "transmitHeld": "送信はロックされています。先に無線機パネルで送信障害に対処してください",
+    "ackRequiresPttRelease": "送信ロックを解除する前に、無線機の送信停止を確認してください",
+    "notification": {
+      "title": "送信障害：無線機との接続が切断",
+      "body": "送信はロックされています。TX-5DR を開いて確認してください。"
     }
   }
 }

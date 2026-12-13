@@ -46,20 +46,20 @@ export function JttyReceiveTerminal({ className = '' }: { className?: string }) 
   const copy = () => {
     void navigator.clipboard.writeText(transcript.map(entry => entry.text).join('\n'));
   };
-  return <section className={'flex min-h-0 flex-col overflow-hidden rounded-xl border border-default-200 bg-content1 ' + className}
+  return <section className={'flex min-h-0 flex-col overflow-hidden rounded-xl border border-separator bg-surface ' + className}
     aria-label={t('jtty.workbench.rxTerminal')}>
-    <header className="flex shrink-0 items-center justify-between gap-2 border-b border-default-200 px-3 py-2">
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator px-3 py-2">
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold">{t('jtty.workbench.rxTerminal')}</span>
-        <span role="status" className="text-xs text-default-500">
+        <span role="status" className="text-xs text-muted">
           {rxStatus?.ready ? t('jtty.workbench.listening') : t('jtty.workbench.notReady')}
         </span>
       </div>
       <div className="flex gap-2">
-        <button type="button" onClick={copy} className="text-xs text-primary hover:underline">
+        <button type="button" onClick={copy} className="text-xs text-accent hover:underline">
           {t('jtty.workbench.copy')}
         </button>
-        <button type="button" onClick={() => setFollow(true)} className="text-xs text-primary hover:underline">
+        <button type="button" onClick={() => setFollow(true)} className="text-xs text-accent hover:underline">
           {follow ? t('jtty.workbench.following') : t('jtty.workbench.latest')}
         </button>
       </div>
@@ -70,26 +70,26 @@ export function JttyReceiveTerminal({ className = '' }: { className?: string }) 
         setFollow(node.scrollHeight - node.scrollTop - node.clientHeight < 48);
       }}
       className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-2 font-mono text-xs">
-      {transcript.length === 0 && <p className="py-6 text-center text-default-400">{t('jtty.workbench.empty')}</p>}
+      {transcript.length === 0 && <p className="py-6 text-center text-muted/75">{t('jtty.workbench.empty')}</p>}
       {transcript.map(item => <div key={item.sessionId + ':' + item.messageId}
         onDoubleClick={() => onTune(item.frequencyHz, item.text)}
-        className="group flex gap-3 rounded px-1 py-1 hover:bg-default-100">
-        <time className="shrink-0 text-default-500 tabular-nums" dateTime={new Date(item.timestampMs).toISOString()}>
+        className="group flex gap-3 rounded px-1 py-1 hover:bg-surface-secondary">
+        <time className="shrink-0 text-muted tabular-nums" dateTime={new Date(item.timestampMs).toISOString()}>
           {new Date(item.timestampMs).toISOString().slice(11, 19)}
         </time>
-        <span className="w-12 shrink-0 text-right text-default-500 tabular-nums">{formatDecodedAfHz(item.frequencyHz)}</span>
-        <span className={'min-w-0 flex-1 whitespace-pre-wrap break-words ' + (item.state === 'growing' ? 'text-primary' : 'text-foreground')}>
+        <span className="w-12 shrink-0 text-right text-muted tabular-nums">{formatDecodedAfHz(item.frequencyHz)}</span>
+        <span className={'min-w-0 flex-1 whitespace-pre-wrap break-words ' + (item.state === 'growing' ? 'text-accent' : 'text-foreground')}>
           {item.text.split(/(\s+)/).map((part, index) => {
             const callsign = jttyCallsignToken(part);
             return callsign
               ? <button key={index} type="button" title={t('jtty.workbench.useCallsign')}
                   onDoubleClick={event => event.stopPropagation()}
                   onClick={() => jttyQsoDraftStore.setHisCallsign(callsign)}
-                  className="font-semibold text-primary hover:underline">{part}</button>
+                  className="font-semibold text-accent hover:underline">{part}</button>
               : <React.Fragment key={index}>{part}</React.Fragment>;
           })}
         </span>
-        <span className="shrink-0 text-[10px] text-default-400">{item.state === 'growing' ? '…' : ''}</span>
+        <span className="shrink-0 text-[10px] text-muted/75">{item.state === 'growing' ? '…' : ''}</span>
       </div>)}
     </div>
   </section>;

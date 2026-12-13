@@ -214,6 +214,7 @@ export class DesktopSupervisor {
       },
       isPackaged: options.isPackaged,
       updaterKeyConfigured: process.env.TX5DR_TAURI_UPDATER_KEY_CONFIGURED === '1',
+      bundleType: process.env.TX5DR_BUNDLE_TYPE ?? null,
     });
 
     this.startupLogs.subscribe((payload) => {

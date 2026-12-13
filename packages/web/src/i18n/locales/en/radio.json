@@ -342,8 +342,20 @@
       "radioNotConnected": "The radio is not connected.",
       "transmitterBusy": "A transmission is in progress. Tune after it ends.",
       "pttReleaseUnconfirmed": "PTT release was not confirmed. Retry the stop and check whether the radio is still transmitting.",
-      "playbackInterrupted": "The tune tone playback was interrupted."
-    }
+      "playbackInterrupted": "The tune tone playback was interrupted.",
+      "cwPortRequired": "Set the CW key port in the radio profile. CAT text sending cannot hold the key down.",
+      "cwReleaseUnconfirmed": "CW key release was not confirmed. Retry the stop and check whether the radio is still transmitting.",
+      "cwMorseUnavailable": "Simulated CW tuning is unavailable. Check the Hamlib connection and CW key settings.",
+      "cwMorseStopUnconfirmed": "CW message stop was not confirmed. Retry the stop and check whether the radio is still transmitting."
+    },
+    "cwTitle": "CW carrier tune",
+    "cwDescription": "Hold the CW key for up to 15 seconds. Make sure the frequency is clear and an antenna is connected.",
+    "startCW": "Start CW tune",
+    "stopCW": "Stop CW tune {{seconds}}s",
+    "cwMorseTitle": "Simulated CW tune (Hamlib)",
+    "cwMorseWarning": "No CW key port is configured. Hamlib will repeat T for up to 15 seconds. Gaps between characters interrupt the carrier, so power and SWR readings may fluctuate. Make sure the frequency is clear and an antenna is connected.",
+    "startCWMorse": "Start simulated tune",
+    "stopCWMorse": "Stop simulated tune {{seconds}}s"
   },
   "fakeFrequency": {
     "toggle": "Virtual Frequency Offset",
@@ -390,8 +402,12 @@
       "checkCableConnected": "Verify the CAT cable is properly connected",
       "verifyBaudRate": "Check the CAT/CI-V baud rate in the radio menu and make sure it matches this profile",
       "verifyRadioModel": "Confirm the selected radio model matches the connected radio",
-      "enableCatControl": "Enable CAT/CI-V control on the radio if the model requires it"
-    }
+      "enableCatControl": "Enable CAT/CI-V control on the radio if the model requires it",
+      "checkRadioStillTransmitting": "Check right away whether the radio is still transmitting; if needed, release PTT on the radio or power it off",
+      "checkRfFeedback": "A disconnect while transmitting is usually RF riding the feedline shield (common-mode current) into USB: confirm at low power, then add a common-mode choke at the antenna end, ferrites at both ends of the USB cable, and keep the USB cable away from the feedline"
+    },
+    "pttActivationFailed": "Unable to activate transmission (PTT).",
+    "pttReleaseFailed": "Could not confirm that the radio stopped transmitting (PTT release failed). The radio connection may have been lost."
   },
   "power": {
     "on": {
@@ -656,7 +672,7 @@
   },
   "settings": {
     "title": "Radio Operator Settings",
-    "subtitle": "Manage operator configurations and display preferences",
+    "subtitle": "Manage operator configurations",
     "loadFailed": "Failed to load operator list",
     "saveFailed": "Save failed",
     "createFailed": "Creation failed",
@@ -716,13 +732,20 @@
     "hintPersisted": "Settings are saved in browser local storage and will be restored on next open",
     "newOperator": "New Operator",
     "operatorConfig": "Operator Config",
-    "operatorConfigDesc": "Create and manage multiple radio operator configurations",
+    "operatorConfigDesc": "Each operator is a separate transmitting identity. Save your edits with \"Save settings\" at the bottom.",
     "tabManage": "Operator Management",
     "tabPreferences": "Display Preferences",
     "hasChanges": "Has changes",
     "confirmDelete": "Confirm Delete",
     "deleteConfirm": "Are you sure you want to delete operator \"{{callsign}}\"?",
-    "deleteWarning": "⚠️ This action cannot be undone. All configurations for this operator will be lost."
+    "deleteWarning": "⚠️ This action cannot be undone. All configurations for this operator will be lost.",
+    "callsignRequired": "Enter a callsign.",
+    "unsaved": "Unsaved",
+    "discardChanges": "Discard",
+    "showOnThisClient": "Show on this device",
+    "hiddenOnThisClient": "Hidden on this device",
+    "moreSettings": "More settings",
+    "deleteOperatorDesc": "Deleting removes all of this operator's settings, and you can't undo it."
   },
   "capability": {
     "panel": {
@@ -1489,7 +1512,7 @@
         },
         "cuda": {
           "label": "CUDA",
-          "description": "Linux x64 NVIDIA GPU; requires externally installed CUDA v12 runtime."
+          "description": "Requires the NVIDIA driver and CUDA 13; on deb/rpm, run sudo tx5dr cuda install."
         },
         "webgpu": {
           "label": "WebGPU",
@@ -1513,7 +1536,11 @@
       "configPermissionRequired": "No permission to change decoder settings",
       "backendSourceLicenseNotice": "{{name}} is {{license}} open-source software. Original project:",
       "cancel": "Cancel",
-      "save": "Save"
+      "save": "Save",
+      "errors": {
+        "cuda_components_missing": "CUDA components are not installed. On deb/rpm installs, run sudo tx5dr cuda install on the server, or switch the runtime mode to CPU. The Desktop App and Docker images do not support CUDA.",
+        "cuda_init_failed": "CUDA failed to initialize. Check the NVIDIA driver and CUDA 13 on the server, or switch the runtime mode to CPU."
+      }
     }
   },
   "rtty": {
@@ -1867,6 +1894,87 @@
       "placeholderHint": "Placeholders",
       "placeholderHintSuffix": "are replaced when sending.",
       "repeatChip": "Repeat"
+    }
+  },
+  "txFault": {
+    "title": "Radio link lost while transmitting",
+    "titleUnconfirmed": "Can't confirm the radio stopped transmitting",
+    "cause": "Likely RF in the shack",
+    "causeUnconfirmed": "PTT-off was not confirmed",
+    "locked": "TX locked",
+    "repeated": "{{count}} times in 30 min; transmitting before fixing it will likely repeat this",
+    "diagram": {
+      "label": "Connection state of the computer, radio and antenna",
+      "computer": "Computer",
+      "radio": "Radio",
+      "antenna": "Antenna",
+      "feedline": "Feedline",
+      "rf": "RF in the shack",
+      "linkBroken": "lost",
+      "linkReconnecting": "reconnecting",
+      "linkRestored": "restored",
+      "pttUnconfirmed": "PTT unconfirmed",
+      "pttReleased": "TX stopped",
+      "suspectedSource": "Likely source"
+    },
+    "signal": {
+      "radio-connection-lost": "CAT lost",
+      "audio-output-lost": "Audio device lost",
+      "ptt-release-unconfirmed": "PTT unconfirmed"
+    },
+    "signalDetail": {
+      "radio-connection-lost": "The radio control connection (CAT) dropped while transmitting",
+      "audio-output-lost": "The TX audio device disconnected while transmitting",
+      "audio-output-lost-named": "TX audio device \"{{name}}\" disconnected while transmitting",
+      "ptt-release-unconfirmed": "The radio did not confirm the PTT-off command"
+    },
+    "tips": {
+      "title": "What to check",
+      "power": {
+        "title": "Test at low power",
+        "detail": "If it only drops out at higher power, it's RF"
+      },
+      "choke": {
+        "title": "Choke the feedline",
+        "detail": "Start at the antenna end; low SWR doesn't rule out common-mode current"
+      },
+      "ferrite": {
+        "title": "Ferrites on cables",
+        "detail": "2–3 turns through mix 31 cores at both ends of USB and audio cables"
+      },
+      "bond": {
+        "title": "Bond the equipment",
+        "detail": "Short, heavy leads from each unit to one ground bus; no daisy chain"
+      }
+    },
+    "steps": {
+      "confirm": "Confirm TX stopped",
+      "confirmHintConnected": "Radio is online; send PTT off again",
+      "confirmHintDisconnected": "Check the radio's panel shows no TX",
+      "confirmDone": "Radio has stopped transmitting",
+      "unlock": "Unlock TX",
+      "unlockHint": "Allow transmitting once you've checked",
+      "unlockBlocked": "Finish step 1 first"
+    },
+    "action": {
+      "retryRelease": "Retry PTT off",
+      "confirmStopped": "TX has stopped",
+      "confirmQuestion": "Radio panel no longer shows TX?",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "unlock": "Unlock",
+      "noPermission": "Operator permission is needed to resolve this",
+      "released": "PTT is off",
+      "pttAcknowledged": "Noted: the radio stopped transmitting",
+      "acknowledged": "Transmitting unlocked",
+      "resolveFailed": "Still can't confirm that PTT is off",
+      "acknowledgeFailed": "Could not unlock transmitting"
+    },
+    "transmitHeld": "Transmitting is locked: resolve the transmit fault in the radio panel first",
+    "ackRequiresPttRelease": "Confirm the radio stopped transmitting before unlocking",
+    "notification": {
+      "title": "Transmit fault: radio link lost",
+      "body": "Transmitting is locked. Open TX-5DR to review it."
     }
   }
 }

@@ -5,6 +5,13 @@ import path from 'node:path';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 
 const RECENT_COMMITS_LIMIT = 10;
+const TAURI_CONF_URL = new URL('../packages/tauri-app/src-tauri/tauri.conf.json', import.meta.url);
+
+async function readAppMinimumSystemVersions() {
+  const conf = JSON.parse(await readFile(TAURI_CONF_URL, 'utf8'));
+  const macos = conf.bundle?.macOS?.minimumSystemVersion;
+  return macos ? { macos } : {};
+}
 const AUTO_UPDATE_TARGETS = new Map([
   ['windows:exe', { target: 'nsis', installerFamily: 'nsis' }],
   ['macos:zip', { target: 'mac-zip', installerFamily: 'mac-zip' }],
@@ -123,6 +130,7 @@ async function buildAssetEntry({
   cnSource,
   globalSource,
   desktopRuntime,
+  minimumSystemVersions = {},
 }) {
   const fileName = path.basename(filePath);
   const [fileBuffer, fileStats] = await Promise.all([readFile(filePath), stat(filePath)]);
@@ -183,6 +191,7 @@ async function buildAssetEntry({
     sha512,
     size: fileStats.size,
     ...metadata,
+    ...(minimumSystemVersions[metadata.platform] ? { minimum_system_version: minimumSystemVersions[metadata.platform] } : {}),
     ...(tauriTarget && tauriSignature ? {
       tauri_update: {
         supported: true,
@@ -306,6 +315,7 @@ async function main() {
 
   const assetFiles = await listFiles(assetsDir);
   const assets = [];
+  const minimumSystemVersions = product === 'app' && desktopRuntime === 'tauri' ? await readAppMinimumSystemVersions() : {};
   for (const filePath of assetFiles) {
     assets.push(await buildAssetEntry({
       baseUrl,
@@ -319,6 +329,7 @@ async function main() {
       cnSource,
       globalSource,
       desktopRuntime,
+      minimumSystemVersions,
     }));
   }
 

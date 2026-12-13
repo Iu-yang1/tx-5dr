@@ -90,7 +90,7 @@ export interface DesktopUpdateStatus extends UpdateSelection {
   metadataSource: DesktopUpdateSource | null;
   downloadSource: DesktopUpdateSource | null;
   errorMessage: string | null;
-  target: 'app' | 'electron-app';
+  target: 'app';
   distribution: 'app' | 'electron';
   identity: string | null;
   websiteUrl: string;
@@ -99,6 +99,8 @@ export interface DesktopUpdateStatus extends UpdateSelection {
   autoUpdateTarget: string | null;
   autoUpdateInstallerFamily: string | null;
   autoUpdateReason: string | null;
+  requiredSystemVersion?: string | null;
+  currentSystemVersion?: string | null;
   downloadProgress: DesktopDownloadProgress | null;
   downloaded: boolean;
   pendingInstallIdentity: string | null;

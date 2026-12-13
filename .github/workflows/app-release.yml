@@ -16,6 +16,10 @@ on:
       full_bundles:
         type: boolean
         default: true
+      windows_only:
+        description: Build and upload only the Windows x64 NSIS test installer
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -23,31 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2022
-            platform: win32
-            arch: x64
-            artifact_name: tx-5dr-windows-x64
-
-          - os: macos-latest
-            platform: darwin
-            arch: arm64
-            artifact_name: tx-5dr-macos-arm64
-
-          - os: macos-15-intel
-            platform: darwin
-            arch: x64
-            artifact_name: tx-5dr-macos-x64
-
-          - os: ubuntu-24.04
-            platform: linux
-            arch: x64
-            artifact_name: tx-5dr-linux-x64
-
-          - os: ubuntu-24.04-arm
-            platform: linux
-            arch: arm64
-            artifact_name: tx-5dr-linux-arm64
+        include: >-
+          ${{ fromJSON(inputs.windows_only && '[{"os":"windows-2022","platform":"win32","arch":"x64","artifact_name":"tx-5dr-windows-x64"}]' || '[{"os":"windows-2022","platform":"win32","arch":"x64","artifact_name":"tx-5dr-windows-x64"},{"os":"macos-latest","platform":"darwin","arch":"arm64","artifact_name":"tx-5dr-macos-arm64"},{"os":"macos-15-intel","platform":"darwin","arch":"x64","artifact_name":"tx-5dr-macos-x64"},{"os":"ubuntu-24.04","platform":"linux","arch":"x64","artifact_name":"tx-5dr-linux-x64"},{"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","artifact_name":"tx-5dr-linux-arm64"}]') }}
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -221,6 +202,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           FULL_BUNDLES: ${{ inputs.full_bundles }}
+          WINDOWS_ONLY: ${{ inputs.windows_only }}
         run: |
           set -euo pipefail
           PLATFORM="${{ matrix.platform }}"
@@ -265,6 +247,7 @@ jobs:
             fi
           elif [ "$PLATFORM" = "win32" ]; then
             copy_single "${BUNDLE_DIR}/nsis" "*-setup.exe" "release-artifacts/${PREFIX}-windows-${ARCH}-setup.exe"
+            if [ "$WINDOWS_ONLY" != true ]; then
             PORTABLE_DIR="release-portable/TX-5DR"
             rm -rf release-portable
             mkdir -p "${PORTABLE_DIR}"
@@ -276,6 +259,7 @@ jobs:
             cp "${STAGED_RES}/README.txt" "${PORTABLE_DIR}/README.txt"
             (cd release-portable && 7z a -tzip "../release-artifacts/${PREFIX}-windows-${ARCH}.zip" TX-5DR >/dev/null)
             rm -rf release-portable
+            fi
           else
             copy_single "${BUNDLE_DIR}/deb" "*.deb" "release-artifacts/${PREFIX}-linux-${ARCH}.deb"
             if [ "$FULL_BUNDLES" = true ]; then

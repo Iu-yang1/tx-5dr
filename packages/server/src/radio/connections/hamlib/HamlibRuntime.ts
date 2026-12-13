@@ -3978,10 +3978,9 @@ export class HamlibRuntime
     } catch (error) {
       // Preserve the native cause in the serialized error message.
       const nativeError = error instanceof Error ? error : new Error(String(error));
-      throw RadioError.pttActivationFailed(
-        `PTT ${enabled ? 'activation' : 'deactivation'} failed: ${nativeError.message}`,
-        nativeError
-      );
+      throw enabled
+        ? RadioError.pttActivationFailed(nativeError.message, nativeError)
+        : RadioError.pttReleaseFailed(nativeError.message, nativeError);
     }
   }
 

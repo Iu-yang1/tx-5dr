@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, dirname, basename } from 'node:path';
 import type { DigitalCodecMode } from '@tx5dr/contracts';
 
 /**
@@ -13,7 +13,13 @@ export function resolveMfskNativeModulePath(moduleUrl: string, packagedPath?: st
     if (!isAbsolute(packagedPath)) throw new Error('TX5DR_MFSK_NATIVE_PATH must be absolute');
     return packagedPath;
   }
-  return fileURLToPath(new URL('../../../mfsk-native/mfsk-native.node', moduleUrl));
+  // Bundled server chunks and workers live directly in server/dist; the
+  // source and unbundled runtime are one level deeper in decode/.
+  const directory = dirname(fileURLToPath(moduleUrl));
+  const relative = basename(directory) === 'dist'
+    ? '../../mfsk-native/mfsk-native.node'
+    : '../../../mfsk-native/mfsk-native.node';
+  return fileURLToPath(new URL(relative, moduleUrl));
 }
 
 export const MFSK_NATIVE_MODULE_PATH = resolveMfskNativeModulePath(

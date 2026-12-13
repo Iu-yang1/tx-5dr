@@ -1,15 +1,16 @@
 import React from 'react';
-import { Button, Switch, Input, Select, SelectItem, Textarea } from '@heroui/react';
+import { Button, FieldError, Input, Label, ListBox, Select, Switch, TextArea, TextField } from '@heroui/react';
 import type { PluginSettingDescriptor } from '@tx5dr/contracts';
 import i18n from '../../i18n/index';
 import { formatPluginActionFeedback, resolvePluginLabel } from '../../utils/pluginLocales';
-import { createClientId } from '../../utils/clientId';
 import { getOrCreateRadioService } from '../../services/radioService';
+import { createClientId } from '../../utils/clientId';
 import {
   getPluginSettingDescriptionKey,
   getPluginSettingValidationIssue,
 } from '../../utils/pluginSettings';
 import { PluginSettingLabelWithHelp } from './PluginSettingHelp';
+import { SettingsBlock, SettingsRow } from './SettingsLayout';
 
 interface PluginSettingFieldProps {
   fieldKey: string;
@@ -20,6 +21,12 @@ interface PluginSettingFieldProps {
   pluginName: string;
   settings?: Record<string, unknown>;
   operatorId?: string;
+  /**
+   * `stacked` (default): each field is its own block, label above the control.
+   * `row`: a SettingsRow, label on the left and a compact control on the right, for use
+   * inside a SettingsList. Field types with no compact control stay stacked in a block.
+   */
+  layout?: 'stacked' | 'row';
 }
 
 const RESPONSIVE_SETTING_GRID_CLASS = 'grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))]';
@@ -40,6 +47,7 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
   pluginName,
   settings,
   operatorId,
+  layout = 'stacked',
 }) => {
   const [optionSearch, setOptionSearch] = React.useState('');
   const [keyedOptionSearch, setKeyedOptionSearch] = React.useState<Record<string, string>>({});
@@ -69,12 +77,95 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     />
   );
 
+  if (layout === 'row') {
+    if (descriptor.type === 'info') {
+      return (
+        <SettingsBlock>
+          <p className="whitespace-pre-line text-xs leading-5 text-muted">{description || label}</p>
+        </SettingsBlock>
+      );
+    }
+    if (descriptor.type === 'boolean') {
+      return (
+        <SettingsRow
+          label={renderLabelWithHelp(label, description)}
+          control={(
+            <Switch isSelected={!!value} onChange={onChange} aria-label={label}>
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          )}
+        />
+      );
+    }
+    if (descriptor.type === 'number') {
+      return (
+        <SettingsRow
+          label={renderLabelWithHelp(label, description)}
+          control={(
+            <TextField
+              aria-label={label}
+              type="number"
+              className="w-24"
+              value={String(value ?? descriptor.default ?? '')}
+              onChange={(v) => onChange(Number(v))}
+            >
+              <Input min={descriptor.min} max={descriptor.max} className="text-right" />
+            </TextField>
+          )}
+        />
+      );
+    }
+    if (descriptor.type === 'string' && descriptor.options?.length) {
+      const selectedValue = String(value ?? descriptor.default ?? '');
+      const hasSelectedOption = descriptor.options.some((opt) => opt.value === selectedValue);
+      return (
+        <SettingsRow
+          label={renderLabelWithHelp(label, description)}
+          control={(
+            <Select
+              aria-label={label}
+              className="w-48"
+              value={hasSelectedOption ? selectedValue : null}
+              onChange={(key) => {
+                if (typeof key === 'string' && key) onChange(key);
+              }}
+            >
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover className="w-auto min-w-(--trigger-width)">
+                <ListBox>
+                  {(descriptor.options ?? []).map(opt => (
+                    <ListBox.Item key={opt.value} id={opt.value} textValue={resolvePluginLabel(opt.label, pluginName)}>
+                      {resolvePluginLabel(opt.label, pluginName)}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          )}
+        />
+      );
+    }
+    return (
+      <SettingsBlock>
+        <PluginSettingField {...{ fieldKey, descriptor, value, onChange, pluginName, settings }} />
+      </SettingsBlock>
+    );
+  }
+
   if (descriptor.type === 'info') {
     return (
-      <div className="rounded-lg border border-default-200/60 bg-default-50/70 px-3 py-2.5">
-        <div className="text-sm font-medium text-default-700">{label}</div>
+      <div className="rounded-lg border border-border/60 bg-default-soft/70 px-3 py-2.5">
+        <div className="text-sm font-medium text-foreground">{label}</div>
         {description && (
-          <div className="mt-1 whitespace-pre-line text-xs leading-5 text-default-500">{description}</div>
+          <div className="mt-1 whitespace-pre-line text-xs leading-5 text-muted">{description}</div>
         )}
       </div>
     );
@@ -82,29 +173,33 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
 
   if (descriptor.type === 'boolean') {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-default-200/60 bg-content1 px-3 py-2">
-        {renderLabelWithHelp(label, description, 'text-sm text-default-700')}
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-surface px-3 py-2">
+        {renderLabelWithHelp(label, description, 'text-sm text-foreground')}
         <Switch
-          size="sm"
           isSelected={!!value}
-          onValueChange={onChange}
-        />
+          onChange={onChange}
+        >
+          <Switch.Content>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+          </Switch.Content>
+        </Switch>
       </div>
     );
   }
 
   if (descriptor.type === 'number') {
     return (
-      <Input
-        size="sm"
-        label={renderLabelWithHelp(label, description)}
+      <TextField
+        fullWidth
         type="number"
         value={String(value ?? descriptor.default ?? '')}
-        min={descriptor.min}
-        max={descriptor.max}
-        onValueChange={(v) => onChange(Number(v))}
-        variant="bordered"
-      />
+        onChange={(v) => onChange(Number(v))}
+      >
+        <Label>{renderLabelWithHelp(label, description)}</Label>
+        <Input min={descriptor.min} max={descriptor.max} />
+      </TextField>
     );
   }
 
@@ -113,30 +208,34 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     const hasSelectedOption = descriptor.options.some((opt) => opt.value === selectedValue);
     return (
       <Select
-        size="sm"
-        label={(
+        fullWidth
+        value={hasSelectedOption ? selectedValue : null}
+        onChange={(key) => {
+          if (typeof key === 'string' && key) onChange(key);
+        }}
+      >
+        <Label className="pointer-events-auto">{(
           <PluginSettingLabelWithHelp
             label={label}
             description={description}
             helpLabel={description ? `${label}: ${description}` : undefined}
             stopPropagation
           />
-        )}
-        classNames={{
-          label: 'pointer-events-auto',
-        }}
-        selectedKeys={hasSelectedOption ? [selectedValue] : []}
-        onSelectionChange={(keys) => {
-          const val = Array.from(keys as Set<string>)[0];
-          if (val) onChange(val);
-        }}
-        variant="bordered"
-      >
-        {(descriptor.options ?? []).map(opt => (
-          <SelectItem key={opt.value}>
-            {resolvePluginLabel(opt.label, pluginName)}
-          </SelectItem>
-        ))}
+        )}</Label>
+        <Select.Trigger>
+          <Select.Value />
+          <Select.Indicator />
+        </Select.Trigger>
+        <Select.Popover>
+          <ListBox>
+            {(descriptor.options ?? []).map(opt => (
+              <ListBox.Item key={opt.value} id={opt.value} textValue={resolvePluginLabel(opt.label, pluginName)}>
+                {resolvePluginLabel(opt.label, pluginName)}
+                <ListBox.ItemIndicator />
+              </ListBox.Item>
+            ))}
+          </ListBox>
+        </Select.Popover>
       </Select>
     );
   }
@@ -166,19 +265,19 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
       };
 
       return (
-        <div className="rounded-lg border border-default-200/70 bg-content1 px-3 py-2.5">
+        <div className="rounded-lg border border-border/70 bg-surface px-3 py-2.5">
           <div className="mb-2">
-            {renderLabelWithHelp(label, description, 'text-sm font-medium text-default-700')}
+            {renderLabelWithHelp(label, description, 'text-sm font-medium text-foreground')}
           </div>
-          <Input
-            size="sm"
+          <TextField
+            fullWidth
             aria-label={i18n.t('common:search', { defaultValue: 'Search' })}
-            placeholder={i18n.t('common:search', { defaultValue: 'Search' })}
             value={optionSearch}
-            onValueChange={setOptionSearch}
-            variant="bordered"
-          />
-          <div className="mt-2 flex items-center justify-between gap-3 text-xs text-default-500">
+            onChange={setOptionSearch}
+          >
+            <Input placeholder={i18n.t('common:search', { defaultValue: 'Search' })} />
+          </TextField>
+          <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
             <span>
               {i18n.t('settings:plugins.selectedCount', {
                 count: selectedValues.length,
@@ -186,14 +285,14 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
               })}
             </span>
             {selectedValues.length > 0 && (
-              <Button size="sm" variant="light" className="h-6 min-w-0 px-2 text-xs" onPress={() => onChange([])}>
+              <Button size="sm" variant="ghost" className="h-6 min-w-0 px-2 text-xs" onPress={() => onChange([])}>
                 {i18n.t('common:button.clear', { defaultValue: 'Clear' })}
               </Button>
             )}
           </div>
-          <div className="mt-2 max-h-64 overflow-y-auto rounded-md border border-default-200/70 bg-default-50/40 p-1">
+          <div className="mt-2 max-h-64 overflow-y-auto rounded-md border border-border/70 bg-default-soft/40 p-1">
             {filteredOptions.length === 0 ? (
-              <div className="px-2 py-3 text-center text-xs text-default-400">
+              <div className="px-2 py-3 text-center text-xs text-muted/75">
                 {i18n.t('settings:plugins.noOptions', { defaultValue: 'No options found.' })}
               </div>
             ) : filteredOptions.map((opt) => {
@@ -203,10 +302,10 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                 <button
                   key={opt.value}
                   type="button"
-                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${selected ? 'bg-primary-50 text-primary-700' : 'text-default-600 hover:bg-default-100'}`}
+                  className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors ${selected ? 'bg-accent-soft text-accent-soft-foreground' : 'text-muted hover:bg-default'}`}
                   onClick={() => toggleOption(opt.value)}
                 >
-                  <span className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[10px] ${selected ? 'border-primary-500 bg-primary-500 text-white' : 'border-default-300 bg-content1'}`}>
+                  <span className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border text-[10px] ${selected ? 'border-accent bg-accent text-white' : 'border-border-secondary bg-surface'}`}>
                     {selected ? '✓' : ''}
                   </span>
                   <span className="min-w-0 flex-1 truncate">{optionLabel}</span>
@@ -230,16 +329,16 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
           : '';
 
     return (
-      <Textarea
-        size="sm"
-        label={renderLabelWithHelp(label, description)}
+      <TextField
+        fullWidth
         value={currentValue}
-        onValueChange={onChange}
+        onChange={onChange}
         isInvalid={Boolean(validationMessage)}
-        errorMessage={validationMessage}
-        minRows={3}
-        variant="bordered"
-      />
+      >
+        <Label>{renderLabelWithHelp(label, description)}</Label>
+        <TextArea rows={3} />
+        <FieldError>{validationMessage}</FieldError>
+      </TextField>
     );
   }
 
@@ -264,72 +363,61 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     const fieldLabel = resolvePluginLabel(field.label, pluginName);
     const fieldDescription = field.description ? resolvePluginLabel(field.description, pluginName) : undefined;
     const currentValue = row[field.key] ?? getObjectFieldDefault(field);
-    if (field.type === 'action') {
-      return <PluginRowAction
-        key={`${pluginName}:${operatorId ?? ''}:${field.actionId ?? field.key}:${rowIdentity}`}
-        label={fieldLabel}
-        description={fieldDescription}
-        pluginName={pluginName}
-        actionId={`${field.actionId ?? field.key}:${rowIdentity}`}
-        operatorId={operatorId}
-        disabled={descriptor.scope === 'operator' && !operatorId}
-      />;
-    }
+    if (field.type === 'action') return <PluginRowAction
+      key={`${pluginName}:${operatorId ?? ''}:${field.actionId ?? field.key}:${rowIdentity}`}
+      label={fieldLabel} description={fieldDescription} pluginName={pluginName}
+      actionId={`${field.actionId ?? field.key}:${rowIdentity}`} operatorId={operatorId}
+      disabled={descriptor.scope === 'operator' && !operatorId} />;
     if (field.type === 'radio' || field.type === 'multiselect') {
       const multiple = field.type === 'multiselect';
-      const selected = multiple
-        ? (Array.isArray(currentValue) ? currentValue.filter((entry): entry is string => typeof entry === 'string') : [])
-        : (currentValue === '' ? [] : [String(currentValue)]);
-      return <Select
-        size="sm"
-        label={renderLabelWithHelp(fieldLabel, fieldDescription)}
-        selectionMode={multiple ? 'multiple' : 'single'}
-        selectedKeys={selected}
-        variant="bordered"
-        onSelectionChange={keys => {
-          const values = keys === 'all' ? (field.options ?? []).map(option => option.value) : Array.from(keys).map(String);
+      const selected = multiple ? (Array.isArray(currentValue) ? currentValue.filter((entry): entry is string => typeof entry === 'string') : []) : String(currentValue ?? '');
+      return <Select fullWidth aria-label={fieldLabel} selectionMode={multiple ? 'multiple' : 'single'} value={selected}
+        onChange={keys => {
+          const values = Array.isArray(keys) ? keys.map(String) : keys == null ? [] : [String(keys)];
           updateField(field.key, multiple ? values : values[0] ?? '');
-        }}
-      >
-        {(field.options ?? []).map(option => <SelectItem key={option.value}>{resolvePluginLabel(option.label, pluginName)}</SelectItem>)}
+        }}>
+        <Label>{renderLabelWithHelp(fieldLabel, fieldDescription)}</Label>
+        <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+        <Select.Popover><ListBox>{(field.options ?? []).map(option =>
+          <ListBox.Item key={option.value} id={option.value} textValue={resolvePluginLabel(option.label, pluginName)}>{resolvePluginLabel(option.label, pluginName)}<ListBox.ItemIndicator /></ListBox.Item>
+        )}</ListBox></Select.Popover>
       </Select>;
     }
-    if (field.type === 'string[]') {
-      return <Textarea
-        size="sm"
-        label={renderLabelWithHelp(fieldLabel, fieldDescription)}
-        placeholder={field.placeholder}
-        value={Array.isArray(currentValue) ? currentValue.join('\n') : String(currentValue ?? '')}
-        onValueChange={nextValue => updateField(field.key, nextValue)}
-        minRows={3}
-        variant="bordered"
-      />;
-    }
+    if (field.type === 'string[]') return <TextField fullWidth value={Array.isArray(currentValue) ? currentValue.join('\n') : String(currentValue ?? '')}
+      onChange={next => updateField(field.key, next)}>
+      <Label>{renderLabelWithHelp(fieldLabel, fieldDescription)}</Label>
+      <TextArea rows={3} placeholder={field.placeholder} />
+    </TextField>;
     if (field.type === 'boolean') {
       return (
-        <div key={field.key} className="flex items-center justify-between gap-3 rounded-md border border-default-200/60 bg-content1 px-3 py-2">
-          {renderLabelWithHelp(fieldLabel, fieldDescription, 'text-sm text-default-700')}
+        <div key={field.key} className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-surface px-3 py-2">
+          {renderLabelWithHelp(fieldLabel, fieldDescription, 'text-sm text-foreground')}
           <Switch
-            size="sm"
             isSelected={Boolean(currentValue)}
-            onValueChange={(nextValue) => updateField(field.key, nextValue)}
-          />
+            onChange={(nextValue) => updateField(field.key, nextValue)}
+          >
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+            </Switch.Content>
+          </Switch>
         </div>
       );
     }
     return (
-      <Input
+      <TextField
+        fullWidth
         key={field.key}
-        size="sm"
-        label={renderLabelWithHelp(fieldLabel, fieldDescription)}
-        placeholder={field.placeholder}
         type={field.type === 'number' ? 'number' : 'text'}
         value={String(currentValue ?? '')}
-        onValueChange={(nextValue) =>
+        onChange={(nextValue) =>
           updateField(field.key, field.type === 'number' ? (nextValue === '' ? '' : Number(nextValue)) : nextValue)
         }
-        variant="bordered"
-      />
+      >
+        <Label>{renderLabelWithHelp(fieldLabel, fieldDescription)}</Label>
+        <Input placeholder={field.placeholder} />
+      </TextField>
     );
   };
 
@@ -377,9 +465,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     };
 
     return (
-      <div className="rounded-lg border border-default-200/70 bg-content1 px-3 py-2.5">
+      <div className="rounded-lg border border-border/70 bg-surface px-3 py-2.5">
         <div className="mb-2">
-          {renderLabelWithHelp(label, description, 'text-sm font-medium text-default-700')}
+          {renderLabelWithHelp(label, description, 'text-sm font-medium text-foreground')}
         </div>
         <div className={RESPONSIVE_SETTING_GRID_CLASS}>
           {(descriptor.keys ?? []).map((keyDescriptor) => {
@@ -407,15 +495,15 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
               };
 
               return (
-                <div key={keyDescriptor.key} className="rounded-md border border-default-200/70 bg-default-50/40 p-2">
+                <div key={keyDescriptor.key} className="rounded-md border border-border/70 bg-default-soft/40 p-2">
                   <div className="mb-2 flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-default-700')}
+                      {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-foreground')}
                     </div>
                     {selectedValues.length > 0 && (
                       <Button
                         size="sm"
-                        variant="light"
+                        variant="ghost"
                         className="h-6 min-w-0 shrink-0 px-2 text-[11px]"
                         onPress={() => updateKeyArray(keyDescriptor.key, [])}
                       >
@@ -423,26 +511,26 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                       </Button>
                     )}
                   </div>
-                  <Input
-                    size="sm"
+                  <TextField
+                    fullWidth
                     aria-label={`${keyLabel} ${i18n.t('common:search', { defaultValue: 'Search' })}`}
-                    placeholder={i18n.t('common:search', { defaultValue: 'Search' })}
                     value={searchValue}
-                    onValueChange={(nextValue) => setKeyedOptionSearch((prev) => ({
+                    onChange={(nextValue) => setKeyedOptionSearch((prev) => ({
                       ...prev,
                       [keyDescriptor.key]: nextValue,
                     }))}
-                    variant="bordered"
-                  />
-                  <div className="mt-1.5 text-[11px] text-default-500">
+                  >
+                    <Input placeholder={i18n.t('common:search', { defaultValue: 'Search' })} />
+                  </TextField>
+                  <div className="mt-1.5 text-[11px] text-muted">
                     {i18n.t('settings:plugins.selectedCount', {
                       count: selectedValues.length,
                       defaultValue: `${selectedValues.length} selected`,
                     })}
                   </div>
-                  <div className="mt-1.5 max-h-36 overflow-y-auto rounded-md border border-default-200/70 bg-content1 p-1">
+                  <div className="mt-1.5 max-h-36 overflow-y-auto rounded-md border border-border/70 bg-surface p-1">
                     {filteredOptions.length === 0 ? (
-                      <div className="px-2 py-3 text-center text-xs text-default-400">
+                      <div className="px-2 py-3 text-center text-xs text-muted/75">
                         {i18n.t('settings:plugins.noOptions', { defaultValue: 'No options found.' })}
                       </div>
                     ) : filteredOptions.map((opt) => {
@@ -452,10 +540,10 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
                         <button
                           key={opt.value}
                           type="button"
-                          className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${selected ? 'bg-primary-50 text-primary-700' : 'text-default-600 hover:bg-default-100'}`}
+                          className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors ${selected ? 'bg-accent-soft text-accent-soft-foreground' : 'text-muted hover:bg-default'}`}
                           onClick={() => toggleOption(opt.value)}
                         >
-                          <span className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[10px] ${selected ? 'border-primary-500 bg-primary-500 text-white' : 'border-default-300 bg-content1'}`}>
+                          <span className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border text-[10px] ${selected ? 'border-accent bg-accent text-white' : 'border-border-secondary bg-surface'}`}>
                             {selected ? '✓' : ''}
                           </span>
                           <span className="min-w-0 flex-1 truncate">{optionLabel}</span>
@@ -468,17 +556,17 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
             }
 
             return (
-              <Textarea
+              <TextField
+                fullWidth
                 key={keyDescriptor.key}
-                size="sm"
-                label={renderLabelWithHelp(keyLabel, keyDescription)}
                 value={getTextValue(keyDescriptor.key)}
-                onValueChange={(nextValue) => updateKey(keyDescriptor.key, nextValue)}
+                onChange={(nextValue) => updateKey(keyDescriptor.key, nextValue)}
                 isInvalid={Boolean(isRowInvalid)}
-                errorMessage={isRowInvalid ? validationMessage : undefined}
-                minRows={2}
-                variant="bordered"
-              />
+              >
+                <Label>{renderLabelWithHelp(keyLabel, keyDescription)}</Label>
+                <TextArea rows={2} />
+                <FieldError>{validationMessage}</FieldError>
+              </TextField>
             );
           })}
         </div>
@@ -506,9 +594,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     };
 
     return (
-      <div className="rounded-lg border border-default-200/70 bg-content1 px-3 py-2.5">
+      <div className="rounded-lg border border-border/70 bg-surface px-3 py-2.5">
         <div className="mb-2">
-          {renderLabelWithHelp(label, description, 'text-sm font-medium text-default-700')}
+          {renderLabelWithHelp(label, description, 'text-sm font-medium text-foreground')}
         </div>
         <div className={RESPONSIVE_SETTING_GRID_CLASS}>
           {(descriptor.keys ?? []).map((keyDescriptor) => {
@@ -528,35 +616,35 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
             };
 
             return (
-              <div key={keyDescriptor.key} className="rounded-md border border-default-200/70 bg-default-50/40 p-2">
+              <div key={keyDescriptor.key} className="rounded-md border border-border/70 bg-default-soft/40 p-2">
                 <div className="mb-2 flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-default-700')}
+                    {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-foreground')}
                   </div>
-                  <Button size="sm" variant="flat" className="h-7 min-w-0 shrink-0 px-2 text-[11px]" onPress={addRow}>
+                  <Button size="sm" variant="tertiary" className="h-7 min-w-0 shrink-0 px-2 text-[11px]" onPress={addRow}>
                     {i18n.t('common:button.add', { defaultValue: 'Add' })}
                   </Button>
                 </div>
                 {rows.length === 0 ? (
-                  <div className="rounded-md border border-dashed border-default-200 px-3 py-4 text-center text-xs text-default-400">
+                  <div className="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted/75">
                     {i18n.t('settings:plugins.noItems', { defaultValue: 'No items yet.' })}
                   </div>
                 ) : (
                   <div className="space-y-2">
                     {rows.map((row, index) => (
-                      <div key={String(row.id ?? index)} className="rounded-md border border-default-200/70 bg-content1 p-2">
+                      <div key={String(row.id ?? index)} className="rounded-md border border-border/70 bg-surface p-2">
                         <div className="mb-2 flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-default-500">
+                          <span className="text-xs font-medium text-muted">
                             {i18n.t('settings:plugins.itemNumber', { index: index + 1, defaultValue: `Item ${index + 1}` })}
                           </span>
-                          <Button size="sm" color="danger" variant="light" onPress={() => removeRow(index)}>
+                          <Button size="sm" variant="danger-soft" onPress={() => removeRow(index)}>
                             {i18n.t('common:button.delete', { defaultValue: 'Delete' })}
                           </Button>
                         </div>
                         <div className={objectFields.some(field => field.fullWidth) ? 'grid grid-cols-1 gap-2 sm:[grid-template-columns:minmax(0,3fr)_minmax(9rem,1fr)]' : RESPONSIVE_FIELD_GRID_CLASS}>
                           {objectFields.map(field => <div key={field.key} className={field.fullWidth ? 'col-span-full min-w-0' : 'min-w-0'}>
-                    {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
-                  </div>)}
+                            {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
+                          </div>)}
                         </div>
                       </div>
                     ))}
@@ -590,9 +678,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     };
 
     return (
-      <div className="rounded-lg border border-default-200/70 bg-content1 px-3 py-2.5">
+      <div className="rounded-lg border border-border/70 bg-surface px-3 py-2.5">
         <div className="mb-2">
-          {renderLabelWithHelp(label, description, 'text-sm font-medium text-default-700')}
+          {renderLabelWithHelp(label, description, 'text-sm font-medium text-foreground')}
         </div>
         <div className={RESPONSIVE_SETTING_GRID_CLASS}>
           {(descriptor.keys ?? []).map((keyDescriptor) => {
@@ -602,9 +690,9 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
               : undefined;
             const row = getObjectForKey(keyDescriptor.key);
             return (
-              <div key={keyDescriptor.key} className="rounded-md border border-default-200/70 bg-default-50/40 p-2">
+              <div key={keyDescriptor.key} className="rounded-md border border-border/70 bg-default-soft/40 p-2">
                 <div className="mb-2 min-w-0">
-                  {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-default-700')}
+                  {renderLabelWithHelp(keyLabel, keyDescription, 'text-xs font-medium text-foreground')}
                 </div>
                 <div className="grid gap-2">
                   {objectFields.map(field => <div key={field.key} className="min-w-0">
@@ -636,35 +724,35 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
     };
 
     return (
-      <div className="rounded-lg border border-default-200/70 bg-content1 px-3 py-2.5">
+      <div className="rounded-lg border border-border/70 bg-surface px-3 py-2.5">
         <div className="mb-2 flex items-center justify-between gap-3">
           <div>
-            {renderLabelWithHelp(label, description, 'text-sm font-medium text-default-700')}
+            {renderLabelWithHelp(label, description, 'text-sm font-medium text-foreground')}
           </div>
-          <Button size="sm" variant="flat" onPress={addRow}>
+          <Button size="sm" variant="tertiary" onPress={addRow}>
             {i18n.t('common:button.add', { defaultValue: 'Add' })}
           </Button>
         </div>
         {rows.length === 0 ? (
-          <div className="rounded-md border border-dashed border-default-200 px-3 py-4 text-center text-xs text-default-400">
+          <div className="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted/75">
             {i18n.t('settings:plugins.noItems', { defaultValue: 'No items yet.' })}
           </div>
         ) : (
           <div className="space-y-2">
             {rows.map((row, index) => (
-              <div key={String(row.id ?? index)} className="rounded-md border border-default-200/70 bg-default-50/50 p-2">
+              <div key={String(row.id ?? index)} className="rounded-md border border-border/70 bg-default-soft/50 p-2">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-default-500">
+                  <span className="text-xs font-medium text-muted">
                     {i18n.t('settings:plugins.itemNumber', { index: index + 1, defaultValue: `Item ${index + 1}` })}
                   </span>
-                  <Button size="sm" color="danger" variant="light" onPress={() => removeRow(index)}>
+                  <Button size="sm" variant="danger-soft" onPress={() => removeRow(index)}>
                     {i18n.t('common:button.delete', { defaultValue: 'Delete' })}
                   </Button>
                 </div>
                 <div className={objectFields.some(field => field.fullWidth) ? 'grid grid-cols-1 gap-2 sm:[grid-template-columns:minmax(0,3fr)_minmax(9rem,1fr)]' : RESPONSIVE_FIELD_GRID_CLASS}>
                   {objectFields.map(field => <div key={field.key} className={field.fullWidth ? 'col-span-full min-w-0' : 'min-w-0'}>
-                    {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
-                  </div>)}
+                            {renderObjectField(row, field, (fieldKey, nextValue) => updateRow(index, fieldKey, nextValue), String(index))}
+                          </div>)}
                 </div>
               </div>
             ))}
@@ -675,13 +763,14 @@ export const PluginSettingField: React.FC<PluginSettingFieldProps> = ({
   }
 
   return (
-    <Input
-      size="sm"
-      label={renderLabelWithHelp(label, description)}
+    <TextField
+      fullWidth
       value={String(value ?? descriptor.default ?? '')}
-      onValueChange={onChange}
-      variant="bordered"
-    />
+      onChange={onChange}
+    >
+      <Label>{renderLabelWithHelp(label, description)}</Label>
+      <Input />
+    </TextField>
   );
 };
 
@@ -709,7 +798,7 @@ function PluginRowAction({ label, description, pluginName, actionId, operatorId,
   return <div className="rounded-md border border-default-200/60 px-3 py-2">
     <div className="flex items-center justify-between gap-2">
       <PluginSettingLabelWithHelp label={label} description={description} />
-      <Button size="sm" color="primary" variant="flat" isLoading={running} isDisabled={disabled || running} onPress={() => { void run(); }}>{label}</Button>
+      <Button size="sm" variant="primary" isPending={running} isDisabled={disabled || running} onPress={() => { void run(); }}>{label}</Button>
     </div>
     {feedback && <div role="status" className={feedback.ok ? 'text-xs text-success' : 'text-xs text-danger'}>{feedback.message}</div>}
   </div>;

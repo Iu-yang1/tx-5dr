@@ -7,6 +7,8 @@ import {
 } from '@tx5dr/core';
 import {
   MODES,
+  type PTTStatus,
+  type TxFaultStatus,
   type LogbookAnalysis,
   type ModeDescriptor,
   type SlotInfo,
@@ -84,6 +86,8 @@ import type { PhysicalTxSnapshot } from './transmission/TransmissionIntent.js';
 import type { OpenWebRXAudioAdapter } from './openwebrx/OpenWebRXAudioAdapter.js';
 import { MemoryLeakDetector } from './utils/MemoryLeakDetector.js';
 import { ResourceManager } from './utils/ResourceManager.js';
+import { RadioError } from './utils/errors/RadioError.js';
+import { TxFaultMonitor } from './transmission/TxFaultMonitor.js';
 import { initializePSKReporterService } from './services/PSKReporterService.js';
 import { createLogger } from './utils/logger.js';
 import { bootstrapCoordinator } from './services/BootstrapCoordinator.js';
@@ -285,6 +289,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   private _operatorManager: RadioOperatorManager;
   private digitalFrameCoordinator: DigitalFrameCoordinator;
   private physicalTxCoordinator: PhysicalTxCoordinator;
+  private lastPttStatus: PTTStatus = { isTransmitting: false, operatorIds: [] };
+  private readonly txFaultMonitor: TxFaultMonitor;
   private operatorIntentCoordinator: OperatorIntentCoordinator;
   private resourceManager: ResourceManager;
   private imagePersistence: ImagePersistenceCoordinator | null = null;
@@ -362,7 +368,13 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.audioStreamManager = new AudioStreamManager({ now: () => this.clockSource.now() });
     this.mfskLiveRxService = new MfskLiveRxService(this.audioStreamManager, () => this.clockSource.now());
     this.physicalTxAudioBackend = this.audioStreamManager;
-    this.realDecodeQueue = new WSJTXDecodeWorkQueue({ now: () => this.clockSource.now() });
+    this.realDecodeQueue = new WSJTXDecodeWorkQueue({
+      now: () => this.clockSource.now(),
+      getReceiver: () => ({
+        mode: this.currentMode.name === 'FT4' ? 'FT4' : 'FT8',
+        ft8Decoder: ConfigManager.getInstance().getDecodeWindowSettings()?.ft8Decoder,
+      }),
+    });
     const decodeWorkerEvents = this as unknown as DecodeWorkerEngineEmitter;
     this.realDecodeQueue.on('decodeWorkerUnavailable', (status) => {
       decodeWorkerEvents.emit('decodeWorkerUnavailable', status);
@@ -420,6 +432,16 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.physicalTxCoordinator.on('phaseChanged', (snapshot) => {
       this.handleCoordinatedPhysicalTxChanged(snapshot);
     });
+    this.txFaultMonitor = new TxFaultMonitor({
+      coordinator: this.physicalTxCoordinator,
+      stopTransmitAutomation: () => {
+        this._operatorManager?.stopAllOperators();
+        this.nativeAutoTxScheduler?.disable();
+        this.mfskRfArmGate?.revoke();
+      },
+      now: () => this.clockSource.now(),
+    });
+    this.txFaultMonitor.on('changed', status => this.emit('txFaultChanged', status));
     this.mfskRfArmGate = new MfskRfArmGate({
       monotonicNowMs:()=>performance.now(),
       eligibleIdentity:()=>{
@@ -509,6 +531,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     // 初始化操作员管理器
     this._operatorManager = new RadioOperatorManager({
       eventEmitter: this,
+      getTransmitHoldReason: () => this.physicalTxCoordinator.getTransmitHoldReason(),
       encodeQueue: this.realEncodeQueue,
       clockSource: this.clockSource,
       getCurrentMode: () => this.currentMode,
@@ -772,6 +795,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       audioStreamManager: this.audioStreamManager,
       audioVolumeController: this.audioVolumeController,
       onOutputIssue: (error) => this.physicalTxCoordinator.handleAudioOutputIssue(error),
+      onDeviceLost: issue => this.txFaultMonitor.reportAudioDeviceLost(issue),
     });
 
     this.transmissionPipeline = new TransmissionPipeline({
@@ -802,6 +826,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       slotPackManager: this.slotPackManager,
       operatorManager: this._operatorManager,
       physicalTxCoordinator: this.physicalTxCoordinator,
+      txFaultMonitor: this.txFaultMonitor,
       getTransmissionPipeline: () => this.transmissionPipeline,
       getEngineLifecycle: () => this.engineLifecycle,
       getEngineMode: () => this.engineMode,
@@ -831,8 +856,10 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       isTransmitBusy: () => this.isTransmitBusyForTuneTone(),
       getOperatorToneHz: (operatorId) => this.resolveTuneToneFrequency(operatorId),
       getRadioTune: () => getRadioTunePort(this.radioManager.getActiveConnection()),
+      getCWKeyer: () => this.engineMode === 'cw' ? this.getCWKeyerManager() : null,
       emitStatus: (status) => this.emit('tuneToneStatusChanged', status),
     });
+    this.on('modeChanged', () => this.tuneToneController.refreshStatus());
     this.on('radioStatusChanged', () => {
       this.squelchStatusMonitor.reevaluate();
       this.physicalPttMonitor.reevaluate();
@@ -1177,8 +1204,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     const ft8 = this.realDecodeQueue.getDecodeWorkerTelemetrySnapshot();
     if (ft8) {
       pools.push({
-        id: 'wsjtx-decode',
-        name: 'FT8/FT4 Decode Workers',
+        id: ft8.summary.status === 'ready' && ft8.summary.workerCount === 0 ? 'ft8rs-decode' : 'wsjtx-decode',
+        name: ft8.summary.status === 'ready' && ft8.summary.workerCount === 0 ? 'FT8 · ft8rs (in-process)' : 'FT8/FT4 Decode Workers',
         kind: 'decode',
         summary: ft8.summary,
         workers: ft8.workers,
@@ -1645,6 +1672,11 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         return name === 'FT4' ? settings?.ft4?.tuning : settings?.ft8?.tuning;
       },
       () => this.clockSource.now(),
+      () => {
+        const ft8Decoder = ConfigManager.getInstance().getDecodeWindowSettings()?.ft8Decoder;
+        const frequency = this.slotPackManager.getFrequencyContext()?.frequency;
+        return { ft8Decoder, decodeStreamId: frequency ? `FT8:${frequency}` : undefined };
+      },
     );
 
     const spectrumSettings = ConfigManager.getInstance().getSpectrumSettings();
@@ -2038,6 +2070,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.radioBridge.teardownListeners();
 
     // 销毁解码/编码队列
+    this.txFaultMonitor.dispose();
     await this.realDecodeQueue.destroy();
     await this.realEncodeQueue.destroy();
 
@@ -2113,6 +2146,20 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   public async forceStopTransmission(): Promise<void> {
     await this.stopTuneTone('force stop transmission');
     return this.transmissionPipeline.forceStopTransmission();
+  }
+
+  /** Reconcile an unknown physical lease without treating a failed CAT write as confirmed. */
+  public async resolveUnconfirmedPttRelease(): Promise<'idle' | 'released' | 'acknowledged'> {
+    const coordinator = this.physicalTxCoordinator;
+    if (coordinator.getSnapshot().phase !== 'unknown') return 'idle';
+    if (this.radioManager.isConnected()) {
+      const result = await coordinator.retryUnknownStop('operator requested PTT release retry');
+      if (coordinator.getSnapshot().phase === 'idle') return 'released';
+      const detail = result?.error ?? result?.reason ?? 'PTT release is still unconfirmed';
+      throw RadioError.pttReleaseFailed(detail.replace(/^PTT release failed:\s*/i, ''));
+    }
+    coordinator.acknowledgeUnknownRelease('operator confirmed the radio is not transmitting');
+    return 'acknowledged';
   }
 
   public async testPhysicalPTT(durationMs = 500): Promise<void> {
@@ -2549,7 +2596,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       await configManager.updateLastSelectedFrequency(nextFrequency);
     }
 
-    this.slotPackManager.clearInMemory();
+    // RadioBridge clears history once when the published logical state moves.
     this.emitProgramFrequencyState({
       frequency: preset.frequency,
       mode: preset.mode,
@@ -3357,7 +3404,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       || this.physicalPttActive;
 
     this._operatorManager.updateActiveTransmissionOperators(operatorIds);
-    this.emit('pttStatusChanged', {
+    this.publishPttStatus({
       isTransmitting: pttConfirmed,
       operatorIds,
       phase: snapshot.phase === 'active' ? 'on_air' : snapshot.phase,
@@ -3472,11 +3519,28 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.squelchStatusMonitor.setPTTActive(unifiedActive);
 
     if (changed) {
-      this.emit('pttStatusChanged', {
+      this.publishPttStatus({
         isTransmitting: unifiedActive,
         operatorIds: unifiedActive ? operatorIds : [],
       });
     }
+  }
+
+  private publishPttStatus(status: PTTStatus): void {
+    this.lastPttStatus = status;
+    this.emit('pttStatusChanged', status);
+  }
+
+  public getPttStatus(): PTTStatus {
+    return this.lastPttStatus;
+  }
+
+  public getTxFaultStatus(): TxFaultStatus {
+    return this.txFaultMonitor.getStatus();
+  }
+
+  public acknowledgeTxFault(): boolean {
+    return this.txFaultMonitor.acknowledge();
   }
 
   private emitModeAndStatusSnapshot(): void {
@@ -3548,6 +3612,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   }
 
   private syncCurrentModeToRuntimeComponents(reason: string): void {
+    this.realDecodeQueue?.syncReceiver();
     if (this.slotClock) {
       this.slotClock.setMode(this.currentMode);
     }
@@ -3586,6 +3651,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     if (before === this.currentMode.windowTiming.join(',')) {
       // Decode depth and advanced DSP parameters are read on the next UTC
       // slot; avoid emitting a spurious operating-mode transition.
+      this.realDecodeQueue?.syncReceiver();
       return;
     }
     this.syncCurrentModeToRuntimeComponents('decode-window-update');

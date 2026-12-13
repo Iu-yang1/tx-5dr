@@ -12,14 +12,14 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
-      "require": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "require": "./dist/index.js"
     }
   },
   "scripts": {
     "build": "tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist/callsign',{recursive:true}); fs.copyFileSync('src/callsign/cty.csv','dist/callsign/cty.csv')\"",
-    "dev": "tsc --watch",
+    "dev": "node ../../scripts/tsc-watch.mjs",
     "lint": "eslint src/**/*.ts",
     "test": "tsx --test",
     "test:qso": "tsx --test test/qso.test.ts"

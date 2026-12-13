@@ -926,11 +926,8 @@ export async function radioRoutes(fastify: FastifyInstance) {
     if (radioConnected && applyResult.frequencyConfirmed !== false) await persistFrequency();
 
     if (isFrequencyChanged || applyResult.frequencyConfirmed === false) {
-      try {
-        engine.getSlotPackManager().clearInMemory();
-      } catch (e) {
-        logger.warn('Frequency switched: failed to clear SlotPack cache (continuing broadcast):', e);
-      }
+      // RadioBridge owns the logical-frequency history boundary. A duplicate
+      // publication or physical readback mismatch must not erase history.
       radioManager.publishOperatingStateSnapshot(frequency, {
         confirmation: applyResult.frequencyConfirmed === false ? 'mismatch' : 'confirmed',
         ...(applyResult.observedFrequency !== undefined ? { observedFrequency: applyResult.observedFrequency } : {}),
@@ -1306,6 +1303,22 @@ export async function radioRoutes(fastify: FastifyInstance) {
       message: 'Radio disconnected',
       isConnected: false
     });
+  });
+
+  // Resolve a PTT release that could not be confirmed: retried against a live
+  // radio, or cleared on the operator's confirmation when no radio is connected.
+  fastify.post('/ptt/resolve-unconfirmed', { preHandler: [requireAbility('execute', 'Engine')] }, async (_req, reply) => {
+    const outcome = await engine.resolveUnconfirmedPttRelease();
+    if (outcome !== 'idle') {
+      logger.info('Unconfirmed PTT release resolved by operator request', { outcome });
+    }
+    return reply.send({ success: true, outcome });
+  });
+
+  // Acknowledge a transmit fault (suspected RF feedback) and release the transmit hold.
+  fastify.post('/tx-fault/acknowledge', { preHandler: [requireAbility('execute', 'Engine')] }, async (_req, reply) => {
+    const acknowledged = engine.acknowledgeTxFault();
+    return reply.send({ success: true, acknowledged });
   });
 
   // 手动重连电台

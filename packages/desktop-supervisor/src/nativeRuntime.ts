@@ -31,6 +31,7 @@ export interface NativeModuleCheckResult {
 }
 
 export const DEGRADABLE_NATIVE_MODULES = new Set([
+  '@boybook/ft8rs-node',
   'node-datachannel',
   'rasterwave-node',
 ]);

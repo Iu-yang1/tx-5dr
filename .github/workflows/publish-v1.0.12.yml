@@ -1,0 +1,45 @@
+name: Publish authorized Host v1.0.12
+# One-time release request: only the merge introducing these release notes on main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'release-notes/1.0.12.md'
+      - '.github/workflows/publish-v1.0.12.yml'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: tx5dr-authorized-v1.0.12
+  cancel-in-progress: false
+jobs:
+  tag-and-dispatch:
+    if: github.repository == 'Iu-yang1/tx-5dr'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Create immutable formal release tag and dispatch existing coordinator
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.0.12
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p "require('./package.json').version")" = "${TAG#v}"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          remote_tag="$(git ls-remote origin "refs/tags/$TAG" | cut -f1)"
+          if [ -z "$remote_tag" ]; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          elif [ "$remote_tag" != "$GITHUB_SHA" ]; then
+            echo "::error::Existing release tag identifies a different commit"
+            exit 1
+          fi
+          # Pushes made with GITHUB_TOKEN do not start another push workflow.
+          # A workflow_dispatch is explicitly supported for the existing tag.
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f ref="refs/tags/$TAG" -f publish=true
+          printf 'Formal release requested: %s at %s\n' "$TAG" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

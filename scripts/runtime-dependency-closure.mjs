@@ -80,10 +80,24 @@ export function stageRuntimeDependencies(sourceRoot, appRoot, roots, include = (
       return;
     }
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.cpSync(source, destination, {
-      recursive: true, dereference: true,
-      filter: item => item !== path.join(source, 'node_modules'),
-    });
+    // Resolve native SONAME links explicitly. Node cpSync can retain nested
+    // symlinks on some Node 22 builds even with dereference enabled.
+    const copyResolved = (src, dst, ancestors = new Set(), top = false) => {
+      const real = fs.realpathSync(src);
+      if (!fs.statSync(real).isDirectory()) {
+        fs.copyFileSync(real, dst);
+        return;
+      }
+      if (ancestors.has(real)) throw new Error('Circular runtime dependency link: ' + src);
+      ancestors.add(real);
+      fs.mkdirSync(dst, { recursive: true });
+      for (const name of fs.readdirSync(real)) {
+        if (top && name === 'node_modules') continue;
+        copyResolved(path.join(real, name), path.join(dst, name), ancestors);
+      }
+      ancestors.delete(real);
+    };
+    copyResolved(source, destination, new Set(), true);
     sources.set(destination, actual);
     pending.push({ source, destination });
   }

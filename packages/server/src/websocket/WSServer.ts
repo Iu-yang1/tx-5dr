@@ -2,7 +2,7 @@
 // WebSocket服务器 - 事件处理和消息传递需要使用any类型以保持灵活性
 
 import { RttyPlayMessageSchema, RttyTxAppendSchema, RttyTxRetractSchema } from '@tx5dr/contracts';
-import { ServerMessageKey, WSMessageType, RadioConnectionStatus, UserRole, WriteCapabilityPayloadSchema, WriteCapabilityGroupPayloadSchema, SetSplitFrequencyPayloadSchema, TuneToneStartPayloadSchema, SstvTxStartCommandSchema, SstvTxCancelCommandSchema, FaxCalibrationSetCommandSchema, FaxCalibrationResetCommandSchema, SpectrumViewportSchema, SLOT_PACK_HISTORY_LIMIT, type AppAction, type AppSubject } from '@tx5dr/contracts';
+import { ServerMessageKey, WSMessageType, RadioConnectionStatus, UserRole, WriteCapabilityPayloadSchema, WriteCapabilityGroupPayloadSchema, SetSplitFrequencyPayloadSchema, TuneToneStartPayloadSchema, SstvTxStartCommandSchema, SstvTxCancelCommandSchema, FaxCalibrationSetCommandSchema, FaxCalibrationResetCommandSchema, SpectrumViewportSchema, SLOT_PACK_HISTORY_LIMIT, SLOT_PACKS_RESET_ON_CLEAR_FEATURE, type AppAction, type AppSubject } from '@tx5dr/contracts';
 import type {
   ClockStatusSummary,
   DecodeErrorInfo,
@@ -586,6 +586,10 @@ export class WSServer extends WSMessageHandler {
       await this.broadcastSlotPackUpdated(slotPack);
     });
 
+    this.digitalRadioEngine.on('slotPacksReset', (data) => {
+      this.broadcast(WSMessageType.SLOT_PACKS_RESET, data);
+    });
+
     this.spectrumCoordinator.on('frame', (frame) => {
       this.broadcastSpectrumFrame(frame);
     });
@@ -788,6 +792,10 @@ export class WSServer extends WSMessageHandler {
     this.digitalRadioEngine.on('pttStatusChanged', (data) => {
       logger.debug(`PTT status changed: ${data.isTransmitting ? 'transmitting' : 'idle'}, operators=[${data.operatorIds?.join(', ') || ''}]`);
       this.broadcastPttStatusChanged(data);
+    });
+
+    this.digitalRadioEngine.on('txFaultChanged', (data) => {
+      this.broadcast(WSMessageType.TX_FAULT_CHANGED, data);
     });
 
     this.digitalRadioEngine.on('tuneToneStatusChanged', (data) => {
@@ -2094,6 +2102,22 @@ export class WSServer extends WSMessageHandler {
       connection.send(WSMessageType.TUNE_TONE_STATUS_CHANGED, this.digitalRadioEngine.getTuneToneStatus());
     } catch (error) {
       logger.error('failed to send tune tone status', error);
+    }
+
+    try {
+      // A late client must see an on-air or unconfirmed PTT, not only later changes.
+      connection.send(
+        WSMessageType.PTT_STATUS_CHANGED,
+        this.pttStatusPayloadForConnection(connection, this.digitalRadioEngine.getPttStatus()),
+      );
+    } catch (error) {
+      logger.error('failed to send PTT status', error);
+    }
+
+    try {
+      connection.send(WSMessageType.TX_FAULT_CHANGED, this.digitalRadioEngine.getTxFaultStatus());
+    } catch (error) {
+      logger.error('failed to send transmit fault status', error);
     }
 
     try {
@@ -3438,6 +3462,7 @@ export class WSServer extends WSMessageHandler {
           'handshakeProtocol',
           'spectrumSubscriptions',
           'selectedOperatorScopedAnalysis',
+          SLOT_PACKS_RESET_ON_CLEAR_FEATURE,
         ],
         finalEnabledOperatorIds,
         finalSelectedOperatorId,

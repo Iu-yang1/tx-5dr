@@ -6,7 +6,6 @@
 import React from 'react';
 import { EventEmitter } from 'node:events';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { HeroUIProvider } from '@heroui/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStorageStub } from './cwTestStorage';
 
@@ -39,9 +38,9 @@ import { setCWQSOHisCallsign, useCWQSODraft } from '../../../store/cwQsoDraftSto
 const LISTENING_STATUS = { enabled: true, state: 'listening', active: true, running: true, updatedAt: 1 };
 
 const ui = () => (
-  <HeroUIProvider disableAnimation>
+  <>
     <CWDecoderProvider><CWDecoderPanel /></CWDecoderProvider>
-  </HeroUIProvider>
+  </>
 );
 
 function readHisCallsign() {
@@ -99,6 +98,34 @@ afterEach(() => {
 });
 
 describe('CWDecoderPanel transcript', () => {
+  it('explains coded decoder errors in the user language and keeps the raw error on hover', async () => {
+    render(ui());
+    await waitFor(() => expect(mocks.api.getCWDecoderConfig).toHaveBeenCalled());
+    await act(async () => {});
+    const raw = 'DeepCW CUDA components are not installed. Original error: provider not found';
+    act(() => {
+      mocks.bus.emit('cwDecoderStatusChanged', {
+        enabled: true, state: 'error', running: false, updatedAt: 2, lastError: raw, lastErrorCode: 'cuda_components_missing',
+      });
+    });
+
+    const notice = await screen.findByText('cw.decoder.errors.cuda_components_missing');
+    expect(notice.getAttribute('title')).toBe(raw);
+  });
+
+  it('shows the raw decoder error when it has no known code', async () => {
+    render(ui());
+    await waitFor(() => expect(mocks.api.getCWDecoderConfig).toHaveBeenCalled());
+    await act(async () => {});
+    act(() => {
+      mocks.bus.emit('cwDecoderStatusChanged', {
+        enabled: true, state: 'error', running: false, updatedAt: 2, lastError: 'model file missing', lastErrorCode: null,
+      });
+    });
+
+    expect(await screen.findByText('model file missing')).toBeTruthy();
+  });
+
   it('hides the transcript while the decoder is idle', async () => {
     render(ui());
     await waitFor(() => expect(mocks.api.getCWDecoderConfig).toHaveBeenCalled());

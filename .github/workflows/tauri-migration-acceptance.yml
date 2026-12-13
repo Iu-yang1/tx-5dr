@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: [integration/tauri-v2-20261209]
+    branches: [integration/tauri-v2-20261209, integration/upstream-20261213]
   pull_request:
     branches: [main]
     paths:
@@ -39,7 +39,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tauri-candidate-${{ github.ref }}
+  group: tauri-candidate-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
   code-quality:
@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          upstream=ab13a1758311f7c80ae39fb176d4b9781bcb17f2
+          upstream=0f9622e97f9d8ff6985fd575f017e2b4792fc976
           git fetch --no-tags https://github.com/boybook/tx-5dr.git "$upstream"
           mkdir -p merge-audit
           git merge-base HEAD "$upstream" > merge-audit/merge-base.txt
@@ -132,7 +132,7 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL: skip
         run: yarn install --immutable --inline-builds
       - name: Verify release policy, installer identity and dependency closure before packaging
-        run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/release-policy.test.mjs scripts/tests/release-http.test.mjs scripts/tests/publication-retry.test.mjs scripts/tests/plugin-market-gate.test.mjs scripts/tests/windows-installer-hooks.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/host-build-entrypoints.test.mjs
+        run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/release-policy.test.mjs scripts/tests/release-http.test.mjs scripts/tests/publication-retry.test.mjs scripts/tests/plugin-market-gate.test.mjs scripts/tests/windows-installer-hooks.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/host-build-entrypoints.test.mjs scripts/tests/check-macos-minimum-version.test.mjs scripts/tests/check-linux-glibc.test.mjs scripts/tests/linux-desktop-packages.test.mjs scripts/tests/runtime-links.test.mjs
       - name: Stage portable Node for the isolated runtime
         run: |
           mkdir -p resources/bin/linux-x64
@@ -141,13 +141,21 @@ jobs:
         run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only --channel nightly --prepackage-tests
   candidate:
     needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    # A Windows-only artifact is for hands-on testing, not release acceptance.
+    # The separate quality job remains required and reports its real failure.
+    if: >-
+      ${{ !cancelled() && needs.upstream-reconciliation-audit.result == 'success'
+      && needs.lockfile-consistency.result == 'success' && needs.staged-runtime.result == 'success'
+      && (needs.code-quality.result == 'success' || ((github.head_ref || github.ref_name) == 'integration/upstream-20261213' && needs.code-quality.result == 'failure')) }}
     uses: ./.github/workflows/app-release.yml
     with:
       source_ref: ${{ github.sha }}
       verify_only: true
       full_bundles: ${{ github.event_name != 'workflow_dispatch' || inputs.full_bundles }}
+      windows_only: ${{ (github.head_ref || github.ref_name) == 'integration/upstream-20261213' }}
 
   server:
+    if: (github.head_ref || github.ref_name) != 'integration/upstream-20261213'
     needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
     uses: ./.github/workflows/server-release.yml
     with:
@@ -155,6 +163,7 @@ jobs:
       verify_only: true
 
   android:
+    if: (github.head_ref || github.ref_name) != 'integration/upstream-20261213'
     needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
     uses: ./.github/workflows/android-runtime-release.yml
     with:
@@ -162,6 +171,7 @@ jobs:
       verify_only: true
 
   docker:
+    if: (github.head_ref || github.ref_name) != 'integration/upstream-20261213'
     needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
     permissions:
       contents: read

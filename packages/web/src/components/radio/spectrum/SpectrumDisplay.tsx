@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Accordion, AccordionItem, Button, Input, Popover, PopoverContent, PopoverTrigger, Slider, Switch, Tab, Tabs, Tooltip } from '@heroui/react';
-import { addToast } from '@heroui/toast';
+import { Accordion, Button, Popover, Switch, Tabs, Tooltip } from '@heroui/react';
+import { addToast } from '../../../utils/toast';
 import { ArrowsPointingOutIcon, ChevronDownIcon, ChevronUpIcon, Cog6ToothIcon, MinusIcon, PlusIcon } from '@heroicons/react/24/outline';
 import { useTranslation } from 'react-i18next';
 import type { AudioInputSignalType, EngineMode, SpectrumCustomSettings, SpectrumFrame, SpectrumKind, SpectrumLevelDescriptor, SpectrumLevelDomain, SpectrumPreset, SpectrumSessionFrequencyOverlay, SpectrumSessionViewMode, SpectrumViewport, SystemStatus, TciSpectrumSettings } from '@tx5dr/contracts';
@@ -13,8 +13,10 @@ import { openSpectrumWindow } from '../../../utils/windowManager';
 import { setPreferredSpectrumKind } from '../../../utils/spectrumPreferences';
 import { useTargetRxFrequencies, type RxFrequency } from '../../../hooks/useTargetRxFrequencies';
 import { useTxFrequencies, type TxFrequency } from '../../../hooks/useTxFrequencies';
-import { getWaterfallCanvasPixelRatio, WebGLWaterfall, WATERFALL_LEGACY_FREQUENCY_POSITION_OFFSET_HZ, WATERFALL_MAX_HISTORY_ROWS } from './WebGLWaterfall';
-import type { AutoRangeConfig, FrequencyBandOverlay, FrequencyBandOverlayChange, PresetMarker, TxBandOverlay } from './WebGLWaterfall';
+import { getWaterfallCanvasPixelRatio, WebGLWaterfall, WATERFALL_LEGACY_FREQUENCY_POSITION_OFFSET_HZ, WATERFALL_MAX_DEVICE_PIXEL_RATIO, WATERFALL_MAX_HISTORY_ROWS } from './WebGLWaterfall';
+import type { FrequencyBandOverlay, FrequencyBandOverlayChange, PresetMarker, TxBandOverlay } from './WebGLWaterfall';
+import { AUDIO_RANGE_LIMITS, DEFAULT_AUTO_RANGE, normalizeAutoRange, type AutoRangeSettings } from '../../../spectrum/SpectrumAutoRange';
+import { SpectrumRangeControls } from './SpectrumRangeControls';
 import { SpectrumStreamController, type RadioSdrCenterViewMode } from '../../../spectrum/SpectrumStreamController';
 import {
   ICOM_RADIO_SDR_FREQUENCY_AXIS_CALIBRATION,
@@ -76,17 +78,18 @@ type ElectronWindowHelper = Window & {
   };
 };
 
-const AUDIO_WATERFALL_HISTORY_ROWS = 1024;
-const RADIO_SDR_WATERFALL_HISTORY_ROWS = WATERFALL_MAX_HISTORY_ROWS;
 const OPENWEBRX_WATERFALL_HISTORY_ROWS = 40;
-const SPECTRUM_HISTORY_LIMITS = {
-  audio: AUDIO_WATERFALL_HISTORY_ROWS,
-  'radio-sdr': RADIO_SDR_WATERFALL_HISTORY_ROWS,
-  'openwebrx-sdr': OPENWEBRX_WATERFALL_HISTORY_ROWS,
-} satisfies Partial<Record<SpectrumKind, number>>;
+// Cover all responsive inline heights, including a switch from mobile to desktop.
+const MAX_INLINE_HEIGHT = 128;
+
+export function getSpectrumHistoryLimits(presentation: SpectrumPresentation, height: number) {
+  const inlineRows = Math.ceil(Math.max(MAX_INLINE_HEIGHT, height) * WATERFALL_MAX_DEVICE_PIXEL_RATIO);
+  const rows = presentation === 'waterfall' ? Math.min(inlineRows, WATERFALL_MAX_HISTORY_ROWS) : WATERFALL_MAX_HISTORY_ROWS;
+  return { audio: rows, 'radio-sdr': rows, 'openwebrx-sdr': OPENWEBRX_WATERFALL_HISTORY_ROWS };
+}
 
 function resolveSpectrumHistoryRows(kind: SpectrumKind | null, height: number): number {
-  const capacity = kind ? SPECTRUM_HISTORY_LIMITS[kind] ?? WATERFALL_MAX_HISTORY_ROWS : WATERFALL_MAX_HISTORY_ROWS;
+  const capacity = kind === 'openwebrx-sdr' ? OPENWEBRX_WATERFALL_HISTORY_ROWS : WATERFALL_MAX_HISTORY_ROWS;
   const pixelRatio = typeof window === 'undefined' ? 1 : getWaterfallCanvasPixelRatio(window.devicePixelRatio);
   return Math.max(1, Math.min(capacity, Math.ceil(Math.max(1, height) * pixelRatio)));
 }
@@ -115,13 +118,6 @@ const WIDE_RADIO_DDS_FREQUENCY_TOLERANCE_HZ = 5_000;
 const WIDE_RADIO_VIEWPORT_FREQUENCY_CHANGE_THRESHOLD_HZ = 10_000;
 const TCI_CLIENT_VIEWPORT_DISPLAY_BINS = 4096;
 const TCI_VIEWPORT_SYNC_DEBOUNCE_MS = 60;
-
-const DEFAULT_AUTO_CONFIG: AutoRangeConfig = {
-  updateInterval: 10,
-  minPercentile: 15,
-  maxPercentile: 99,
-  rangeExpansionFactor: 4.0,
-};
 
 interface SpectrumDisplayProps {
   className?: string;
@@ -156,7 +152,7 @@ export interface ManualRangeSettings {
 export interface AudioRangeSettings {
   mode: 'auto' | 'manual';
   manual: ManualRangeSettings;
-  auto: AutoRangeConfig;
+  auto: AutoRangeSettings;
 }
 
 type SpectrumEngineState = SystemStatus['engineState'] | null | undefined;
@@ -324,7 +320,7 @@ export function resolveRadioSdrCenterViewContext({
 
 interface LegacyAudioRangeSettings {
   manual?: Partial<ManualRangeSettings>;
-  auto?: Partial<AutoRangeConfig>;
+  auto?: Partial<AutoRangeSettings>;
   mode?: 'auto' | 'manual';
 }
 
@@ -348,11 +344,6 @@ interface OpenWebRXViewport {
 interface OpenWebRXViewportStore {
   profiles: Record<string, OpenWebRXViewport>;
 }
-
-const AUDIO_RANGE_LIMITS = {
-  min: -120,
-  max: 40,
-};
 
 export const RADIO_SDR_RANGE_LIMITS: Record<SpectrumLevelDomain, { min: number; max: number }> = {
   dbfs: { min: -120, max: 0 },
@@ -400,7 +391,7 @@ const DEFAULT_PERSISTED_RANGE_SETTINGS: PersistedRangeSettings = {
       minDb: -35,
       maxDb: 10,
     },
-    auto: DEFAULT_AUTO_CONFIG,
+    auto: DEFAULT_AUTO_RANGE,
   },
   radioSdr: {
     dbfs: cloneManualRangeSettings(DEFAULT_RADIO_SDR_RANGE_SETTINGS.dbfs),
@@ -683,15 +674,8 @@ function normalizeAudioRangeSettings(
 ): AudioRangeSettings {
   return {
     mode: settings?.mode === 'manual' ? 'manual' : 'auto',
-    manual: normalizeManualRangeSettings(settings?.manual, fallback.manual),
-    auto: {
-      updateInterval: typeof settings?.auto?.updateInterval === 'number' ? settings.auto.updateInterval : fallback.auto.updateInterval,
-      minPercentile: typeof settings?.auto?.minPercentile === 'number' ? settings.auto.minPercentile : fallback.auto.minPercentile,
-      maxPercentile: typeof settings?.auto?.maxPercentile === 'number' ? settings.auto.maxPercentile : fallback.auto.maxPercentile,
-      rangeExpansionFactor: typeof settings?.auto?.rangeExpansionFactor === 'number'
-        ? settings.auto.rangeExpansionFactor
-        : fallback.auto.rangeExpansionFactor,
-    },
+    manual: constrainManualRangeSettings(normalizeManualRangeSettings(settings?.manual, fallback.manual), AUDIO_RANGE_LIMITS),
+    auto: normalizeAutoRange(settings?.auto),
   };
 }
 
@@ -963,12 +947,12 @@ const CollapsedSpectrumBar: React.FC<CollapsedSpectrumBarProps> = ({
 
   return (
     <div
-      className={`relative overflow-hidden bg-default-50 dark:bg-default-100/50 ${className}`}
+      className={`relative overflow-hidden bg-default-soft dark:bg-default/50 ${className}`}
       style={{ height }}
     >
       <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.08)_1px,transparent_1px),linear-gradient(180deg,rgba(0,0,0,0.06)_1px,transparent_1px)] bg-[length:12.5%_100%,100%_50%] opacity-80 dark:bg-[linear-gradient(90deg,rgba(255,255,255,0.08)_1px,transparent_1px),linear-gradient(180deg,rgba(255,255,255,0.05)_1px,transparent_1px)]" />
-      <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-gradient-to-r from-transparent via-primary-500/45 to-transparent dark:via-primary-400/35" />
-      <div className="absolute left-2 top-1/2 z-10 -translate-y-1/2 select-none text-[11px] font-medium text-default-400/60 dark:text-default-500/60">{t('spectrum.collapsed')}</div>
+      <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-gradient-to-r from-transparent via-accent/45 to-transparent dark:via-accent/35" />
+      <div className="absolute left-2 top-1/2 z-10 -translate-y-1/2 select-none text-[11px] font-medium text-muted/60">{t('spectrum.collapsed')}</div>
       {!isVoiceMode && (
         <WebGLWaterfall
           controller={controller}
@@ -992,9 +976,9 @@ const CollapsedSpectrumBar: React.FC<CollapsedSpectrumBarProps> = ({
       <Button
         isIconOnly
         size="sm"
-        variant="light"
+        variant="ghost"
         onPress={onRestore}
-        className="absolute right-1 top-1/2 z-20 h-6 min-w-6 w-6 -translate-y-1/2 px-0 text-default-500 hover:bg-black/25 hover:text-default-900 dark:text-default-300 dark:hover:bg-white/15 dark:hover:text-default-50"
+        className="absolute right-1 top-1/2 z-20 h-6 min-w-6 w-6 -translate-y-1/2 px-0 text-muted hover:bg-black/25 hover:text-foreground dark:text-muted/50 dark:hover:bg-white/15 dark:hover:text-background"
         aria-label={t('spectrum.restore')}
       >
         <ChevronUpIcon className="h-3.5 w-3.5" />
@@ -1135,7 +1119,7 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
   }, []);
   const controllerRef = useRef<SpectrumStreamController | null>(null);
   if (!controllerRef.current) {
-    controllerRef.current = new SpectrumStreamController(SPECTRUM_HISTORY_LIMITS);
+    controllerRef.current = new SpectrumStreamController(getSpectrumHistoryLimits(presentation, height));
   }
   const streamController = controllerRef.current;
   useEffect(() => {
@@ -1515,14 +1499,14 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
     && radioSdrDragFrequencyStepHz !== null
   );
 
-  const updateCurrentRangeSettings = useCallback((updater: (current: ManualRangeSettings) => ManualRangeSettings) => {
+  const updateCurrentRangeSettings = useCallback((manual: ManualRangeSettings) => {
     setPersistedRangeSettings(prev => {
       if (isRadioSdrSelected) {
         return {
           ...prev,
           radioSdr: {
             ...prev.radioSdr,
-            [radioSdrLevelDomain]: updater(prev.radioSdr[radioSdrLevelDomain]),
+            [radioSdrLevelDomain]: manual,
           },
         };
       }
@@ -1532,9 +1516,7 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
           ...prev,
           openWebRxSdr: {
             ...prev.openWebRxSdr,
-            [isOpenWebRXDetailMode ? 'detail' : 'full']: updater(
-              isOpenWebRXDetailMode ? prev.openWebRxSdr.detail : prev.openWebRxSdr.full
-            ),
+            [isOpenWebRXDetailMode ? 'detail' : 'full']: manual,
           },
         };
       }
@@ -1543,7 +1525,7 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
         ...prev,
         audio: {
           ...prev.audio,
-          manual: updater(prev.audio.manual),
+          manual,
         },
       };
     });
@@ -2066,7 +2048,11 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
   }, [canDragRadioSdrFrequency, handleRadioSdrFrequencyGesture, radioSdrDragFrequencyStepHz]);
 
   useEffect(() => {
+    const syncVisibility = () => streamController.setRenderingPaused(document.hidden);
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
     return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
       if (radioSdrOptimisticDisplayTimerRef.current) {
         clearTimeout(radioSdrOptimisticDisplayTimerRef.current);
         radioSdrOptimisticDisplayTimerRef.current = null;
@@ -2736,29 +2722,19 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
     }
 
     return (
-      <div className="absolute bottom-1 right-1 z-20 flex items-center gap-0.5 rounded-medium bg-black/35 px-0.5 py-0.5 backdrop-blur-sm">
+      <div className="absolute bottom-1 right-1 z-20 flex items-center gap-0.5 rounded-xl bg-black/35 px-0.5 py-0.5 backdrop-blur-xs">
         {shouldShowDigitalSpectrumWindowControl && (
-          <Tooltip
-            content={
-              digitalWindowControl?.pending
-                ? t('spectrum.digitalWindowPending')
-                : digitalWindowControl?.active
-                  ? t('spectrum.digitalWindowDisable')
-                  : t('spectrum.digitalWindowEnable')
-            }
-            placement="top"
-            offset={6}
-          >
+          <Tooltip delay={0}>
             <Button
               size="sm"
-              variant="light"
+              variant="ghost"
               className={`min-w-9 w-9 h-5 px-0 text-[10px] font-semibold ${
                 digitalWindowControl?.active
-                  ? 'bg-primary-500/25 text-white'
+                  ? 'bg-accent/25 text-white'
                   : digitalWindowControl?.pending
                     ? 'bg-white/10 text-white/70'
                     : 'text-white/90'
-              } disabled:text-default-500`}
+              } disabled:text-muted`}
               onPress={() => handleInvokeSpectrumControl('digital-window-toggle', 'toggle')}
               isDisabled={!digitalWindowControl?.enabled}
             >
@@ -2766,26 +2742,25 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
                 ? t('spectrum.digitalWindowFixedLabel')
                 : t('spectrum.digitalWindowFollowLabel')}
             </Button>
+            <Tooltip.Content placement="top" offset={6}>
+              {digitalWindowControl?.pending
+                ? t('spectrum.digitalWindowPending')
+                : digitalWindowControl?.active
+                  ? t('spectrum.digitalWindowDisable')
+                  : t('spectrum.digitalWindowEnable')}
+            </Tooltip.Content>
           </Tooltip>
         )}
         {shouldShowOpenWebRXDetailControl && (
-          <Tooltip
-            content={
-              openWebRXDetailControl?.active
-                ? t('spectrum.openwebrxDetailDisable')
-                : t('spectrum.openwebrxDetailEnable')
-            }
-            placement="top"
-            offset={6}
-          >
+          <Tooltip delay={0}>
             <Button
               size="sm"
-              variant="light"
+              variant="ghost"
               className={`min-w-10 w-10 h-5 px-0 text-[10px] font-semibold ${
                 openWebRXDetailControl?.active
-                  ? 'bg-primary-500/25 text-white'
+                  ? 'bg-accent/25 text-white'
                   : 'text-white/90'
-              } disabled:text-default-500`}
+              } disabled:text-muted`}
               onPress={() => handleInvokeSpectrumControl('openwebrx-detail-toggle', 'toggle')}
               isDisabled={!openWebRXDetailControl?.enabled}
             >
@@ -2793,6 +2768,11 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
                 ? t('spectrum.openwebrxDetailActiveLabel')
                 : t('spectrum.openwebrxDetailInactiveLabel')}
             </Button>
+            <Tooltip.Content placement="top" offset={6}>
+              {openWebRXDetailControl?.active
+                ? t('spectrum.openwebrxDetailDisable')
+                : t('spectrum.openwebrxDetailEnable')}
+            </Tooltip.Content>
           </Tooltip>
         )}
         {shouldShowZoomControls && (
@@ -2800,22 +2780,24 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
             <Button
               isIconOnly
               size="sm"
-              variant="light"
-              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-default-500"
+              variant="ghost"
+              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-muted"
               onPress={() => isWideRadioSdr ? handleStepTciViewportZoom('out') : handleInvokeSpectrumControl('zoom-step', 'out')}
               isDisabled={isWideRadioSdr ? !canTciViewportZoomOut : !spectrumZoomOutControl?.enabled}
-              title={t('spectrum.zoomOut')}
+              render={(props) => <button {...props} title={t('spectrum.zoomOut')} />}
+              aria-label={t('spectrum.zoomOut')}
             >
               <MinusIcon className="w-2.5 h-2.5" />
             </Button>
             <Button
               isIconOnly
               size="sm"
-              variant="light"
-              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-default-500"
+              variant="ghost"
+              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-muted"
               onPress={() => isWideRadioSdr ? handleStepTciViewportZoom('in') : handleInvokeSpectrumControl('zoom-step', 'in')}
               isDisabled={isWideRadioSdr ? !canTciViewportZoomIn : !spectrumZoomInControl?.enabled}
-              title={t('spectrum.zoomIn')}
+              render={(props) => <button {...props} title={t('spectrum.zoomIn')} />}
+              aria-label={t('spectrum.zoomIn')}
             >
               <PlusIcon className="w-2.5 h-2.5" />
             </Button>
@@ -2826,22 +2808,24 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
             <Button
               isIconOnly
               size="sm"
-              variant="light"
-              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-default-500"
+              variant="ghost"
+              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-muted"
               onPress={() => handleStepOpenWebRXZoom('out')}
               isDisabled={!viewportZoomOutControl?.enabled || !canOpenWebRXZoomOut}
-              title={t('spectrum.zoomOut')}
+              render={(props) => <button {...props} title={t('spectrum.zoomOut')} />}
+              aria-label={t('spectrum.zoomOut')}
             >
               <MinusIcon className="w-2.5 h-2.5" />
             </Button>
             <Button
               isIconOnly
               size="sm"
-              variant="light"
-              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-default-500"
+              variant="ghost"
+              className="min-w-5 w-5 h-5 px-0 text-white/90 disabled:text-muted"
               onPress={() => handleStepOpenWebRXZoom('in')}
               isDisabled={!viewportZoomInControl?.enabled || !canOpenWebRXZoomIn}
-              title={t('spectrum.zoomIn')}
+              render={(props) => <button {...props} title={t('spectrum.zoomIn')} />}
+              aria-label={t('spectrum.zoomIn')}
             >
               <PlusIcon className="w-2.5 h-2.5" />
             </Button>
@@ -2881,9 +2865,9 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
     <Button
       isIconOnly
       size="sm"
-      variant="light"
+      variant="ghost"
       onPress={handleCollapseSpectrum}
-      className={`absolute top-1 ${rightClassName} z-30 h-6 min-w-6 w-6 px-0 text-default-600 hover:bg-black/30 hover:text-default-900 dark:text-default-300 dark:hover:bg-white/15 dark:hover:text-default-50`}
+      className={`absolute top-1 ${rightClassName} z-30 h-6 min-w-6 w-6 px-0 text-muted hover:bg-black/30 hover:text-foreground dark:text-muted/50 dark:hover:bg-white/15 dark:hover:text-background`}
       aria-label="Collapse spectrum"
     >
       <ChevronDownIcon className="h-3.5 w-3.5" />
@@ -2921,24 +2905,22 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
   const renderInputSignalToggle = (rightClassName = inputSignalToggleRightClass) => {
     if (!canToggleInputSignal) return null;
     return (
-      <Tooltip
-        content={isIfInputSignal ? t('spectrum.inputSignalIfTooltip') : t('spectrum.inputSignalAfTooltip')}
-        delay={250}
-      >
+      <Tooltip delay={250}>
         <Button
           size="sm"
-          variant="light"
+          variant="ghost"
           onPress={() => { void handleToggleInputSignal(); }}
           isDisabled={inputSignalTogglePending}
           className={`absolute top-1 ${rightClassName} z-30 h-6 min-w-7 px-1.5 text-[11px] font-semibold tracking-wide ${
             isIfInputSignal
-              ? 'bg-primary/25 text-primary-700 hover:bg-primary/35 dark:text-primary-300'
-              : 'text-default-600 hover:bg-black/30 hover:text-default-900 dark:text-default-300 dark:hover:bg-white/15 dark:hover:text-default-50'
+              ? 'bg-accent/25 text-accent-soft-foreground hover:bg-accent/35 dark:text-accent'
+              : 'text-muted hover:bg-black/30 hover:text-foreground dark:text-muted/50 dark:hover:bg-white/15 dark:hover:text-background'
           }`}
           aria-label={isIfInputSignal ? t('spectrum.inputSignalIfTooltip') : t('spectrum.inputSignalAfTooltip')}
         >
           {isIfInputSignal ? t('spectrum.inputSignalIfLabel') : t('spectrum.inputSignalAfLabel')}
         </Button>
+        <Tooltip.Content>{isIfInputSignal ? t('spectrum.inputSignalIfTooltip') : t('spectrum.inputSignalAfTooltip')}</Tooltip.Content>
       </Tooltip>
     );
   };
@@ -2993,31 +2975,28 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
             : t('spectrum.waiting');
     return (
       <div className={`relative flex items-center justify-center ${className}`} style={{ height }}>
-        <div className="text-default-400">{waitingText}</div>
+        <div className="text-muted/75">{waitingText}</div>
         {shouldShowSourceTabs && selectedKind && (
           <div className="absolute top-1 left-1 z-20" style={topLeftOverlayStyle}>
+            {/* Navigation only: the source tabs have no panels. */}
             <Tabs
-              size="sm"
               selectedKey={selectedKind}
               onSelectionChange={(key) => handleSpectrumKindChange(key as SpectrumKind)}
-              classNames={{
-                tabList: 'min-h-0 gap-0.5 bg-black/30 p-0.5 backdrop-blur-sm',
-                tab: 'min-h-0 h-6 px-2 text-[11px]',
-                tabContent: 'text-[11px] leading-none',
-              }}
             >
-              {visibleSourceTabs.map(kind => (
-                <Tab
-                  key={kind}
-                  title={
-                    kind === RADIO_SDR_SOURCE
-                      ? t('spectrum.radioSdrSource')
-                      : kind === OPENWEBRX_SDR_SOURCE
-                        ? t('spectrum.openwebrxSdrSource')
-                        : t('spectrum.audioSource')
-                  }
-                />
-              ))}
+              <Tabs.ListContainer>
+                <Tabs.List className="min-h-0 gap-0.5 bg-black/30 p-0.5 backdrop-blur-xs">
+                  {visibleSourceTabs.map(kind => (
+                    <Tabs.Tab key={kind} id={kind} className="min-h-0 h-6 px-2 text-[11px] leading-none">
+                      {kind === RADIO_SDR_SOURCE
+                        ? t('spectrum.radioSdrSource')
+                        : kind === OPENWEBRX_SDR_SOURCE
+                          ? t('spectrum.openwebrxSdrSource')
+                          : t('spectrum.audioSource')}
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  ))}
+                </Tabs.List>
+              </Tabs.ListContainer>
             </Tabs>
           </div>
         )}
@@ -3028,9 +3007,9 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
           <Button
             isIconOnly
             size="sm"
-            variant="light"
+            variant="ghost"
             onPress={handlePopOut}
-            className="absolute top-1 right-8 z-30 h-6 min-w-6 w-6 px-0 text-default-600 hover:bg-black/30 hover:text-default-900 dark:text-default-300 dark:hover:bg-white/15 dark:hover:text-default-50"
+            className="absolute top-1 right-8 z-30 h-6 min-w-6 w-6 px-0 text-muted hover:bg-black/30 hover:text-foreground dark:text-muted/50 dark:hover:bg-white/15 dark:hover:text-background"
             aria-label={t('spectrum.popOut')}
           >
             <ArrowsPointingOutIcon className="h-3.5 w-3.5" />
@@ -3110,12 +3089,11 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
               : (showMarkers && canRightClickSetFrequency ? handleRightClickSetFrequency : undefined),
           onActualRangeChange: handleActualRangeChange,
           hoverFrequency: effectiveHoverFrequency,
-          isTransmitting,
           className: 'bg-transparent',
         }}
       />
       {spectrumRecoveryState.isStale && !pauseNoFrameRecovery && (
-        <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-[11px] text-white/85 backdrop-blur-sm">
+        <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-[11px] text-white/85 backdrop-blur-xs">
           {spectrumRecoveryState.exhausted
             ? t('spectrum.noData')
             : t('spectrum.retrying', {
@@ -3127,28 +3105,25 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
 
       {shouldShowSourceTabs && selectedKind && (
         <div className="absolute top-1 left-1 z-20" style={topLeftOverlayStyle}>
+          {/* Navigation only: the source tabs have no panels. */}
           <Tabs
-            size="sm"
             selectedKey={selectedKind}
             onSelectionChange={(key) => handleSpectrumKindChange(key as SpectrumKind)}
-            classNames={{
-              tabList: 'min-h-0 gap-0.5 bg-black/30 p-0.5 backdrop-blur-sm',
-              tab: 'min-h-0 h-6 px-2 text-[11px]',
-              tabContent: 'text-[11px] leading-none',
-            }}
           >
-            {visibleSourceTabs.map(kind => (
-              <Tab
-                key={kind}
-                title={
-                  kind === RADIO_SDR_SOURCE
-                    ? t('spectrum.radioSdrSource')
-                    : kind === OPENWEBRX_SDR_SOURCE
-                      ? t('spectrum.openwebrxSdrSource')
-                      : t('spectrum.audioSource')
-                }
-              />
-            ))}
+            <Tabs.ListContainer>
+              <Tabs.List className="min-h-0 gap-0.5 bg-black/30 p-0.5 backdrop-blur-xs">
+                {visibleSourceTabs.map(kind => (
+                  <Tabs.Tab key={kind} id={kind} className="min-h-0 h-6 px-2 text-[11px] leading-none">
+                    {kind === RADIO_SDR_SOURCE
+                      ? t('spectrum.radioSdrSource')
+                      : kind === OPENWEBRX_SDR_SOURCE
+                        ? t('spectrum.openwebrxSdrSource')
+                        : t('spectrum.audioSource')}
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.ListContainer>
           </Tabs>
         </div>
       )}
@@ -3163,336 +3138,167 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
         <Button
           isIconOnly
           size="sm"
-          variant="light"
+          variant="ghost"
           onPress={handlePopOut}
-          className="absolute top-1 right-[3.75rem] z-30 h-6 min-w-6 w-6 px-0 text-default-600 hover:bg-black/30 hover:text-default-900 dark:text-default-300 dark:hover:bg-white/15 dark:hover:text-default-50"
+          className="absolute top-1 right-[3.75rem] z-30 h-6 min-w-6 w-6 px-0 text-muted hover:bg-black/30 hover:text-foreground dark:text-muted/50 dark:hover:bg-white/15 dark:hover:text-background"
           aria-label={t('spectrum.popOut')}
         >
           <ArrowsPointingOutIcon className="h-3.5 w-3.5" />
         </Button>
       )}
 
-      <Popover placement="bottom-end">
-        <PopoverTrigger>
+      <Popover>
           <Button
             isIconOnly
             size="sm"
-            variant="light"
-            className="absolute top-1 right-8 z-30 h-6 min-w-6 w-6 px-0 text-default-600 hover:bg-black/30 hover:text-default-900 dark:text-default-300 dark:hover:bg-white/15 dark:hover:text-default-50"
-            aria-label="Spectrum settings"
+            variant="ghost"
+            className="absolute top-1 right-8 z-30 h-6 min-w-6 w-6 px-0 text-muted hover:bg-black/30 hover:text-foreground dark:text-muted/50 dark:hover:bg-white/15 dark:hover:text-background"
+            aria-label={t('spectrum.rangeSettings')}
           >
             <Cog6ToothIcon className="h-3.5 w-3.5" />
           </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-[min(24rem,calc(100vw-1rem))] max-h-[calc(100dvh-3rem)] overflow-hidden p-0">
-          <div className="flex max-h-[calc(100dvh-3rem)] w-full flex-col">
-            <div className="z-10 shrink-0 bg-content1 px-4 py-3 text-sm font-semibold">
+        <Popover.Content placement="bottom end" className="w-[min(21rem,calc(100vw-1rem))] max-h-[calc(100dvh-3rem)] overflow-hidden p-0">
+          <Popover.Dialog aria-label={t('spectrum.rangeSettings')} className="flex max-h-[calc(100dvh-3rem)] w-full flex-col p-0">
+            <div className="z-10 shrink-0 bg-surface px-4 py-3 text-sm font-semibold">
               {t('spectrum.rangeSettings')}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-              <div className="space-y-3">
-                <Accordion
-                  variant="light"
-                  selectionMode="multiple"
-                  defaultExpandedKeys={new Set(['view', 'display'])}
-                  className="-mx-1 -mt-3 gap-1 px-0"
-                  itemClasses={{
-                    base: 'border-b-0 py-0',
-                    heading: 'border-b-0',
-                    trigger: 'min-h-0 px-1 py-2',
-                    title: 'text-xs font-medium text-default-600',
-                    content: 'px-1 pb-3 pt-1',
-                  }}
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4">
+              <div className="text-xs font-medium text-muted">{t('spectrum.themeSettings')}</div>
+              <div className="grid grid-cols-6 gap-2">
+                {SPECTRUM_THEME_IDS.map((themeId) => {
+                  const theme = getSpectrumTheme(themeId);
+                  const label = t(theme.labelKey);
+                  const selected = selectedSpectrumThemeId === themeId;
+                  return (
+                    <Tooltip key={themeId} delay={250}>
+                      <Button
+                        fullWidth
+                        aria-label={label}
+                        aria-pressed={selected}
+                        render={(props) => <button {...props} title={label} />}
+                        size="sm"
+                        variant="ghost"
+                        className={`relative h-8 min-w-0 overflow-hidden rounded-md p-0 ${
+                          selected
+                            ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface'
+                            : 'ring-1 ring-black/10 dark:ring-white/15'
+                        }`}
+                        style={{
+                          backgroundImage: getSpectrumThemePreviewGradient(themeId, '90deg'),
+                        }}
+                        onPress={() => handleSpectrumThemeChange(themeId)}
+                      />
+                      <Tooltip.Content>{label}</Tooltip.Content>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+              <SpectrumRangeControls
+                audio={isAudioSpectrumSelected ? audioRangeSettings : undefined}
+                manual={currentManualRangeSettings}
+                unit={spectrumLevelUnit}
+                limits={rangeLimits}
+                onModeChange={mode => updateAudioRangeSettings(current =>
+                  resolveAudioRangeSettingsForModeChange(current, mode, actualRangeRef.current))}
+                onAutoChange={auto => updateAudioRangeSettings(current => ({ ...current, auto }))}
+                onManualChange={updateCurrentRangeSettings}
+              />
+              <div className="flex items-center justify-between gap-3 rounded-lg bg-default/50 px-2 py-2 dark:bg-default-soft/10">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">
+                    {t('spectrum.cycleMarkers')}
+                  </div>
+                  <div className="text-[11px] leading-tight text-muted/75">
+                    {t('spectrum.cycleMarkersDescription')}
+                  </div>
+                </div>
+                <Switch
+                  isSelected={showCycleMarkers}
+                  onChange={handleCycleMarkersChange}
+                  aria-label={t('spectrum.cycleMarkers')}
                 >
-                  <AccordionItem key="view" title={<span className="text-xs font-medium text-default-600">{t('spectrum.viewSettings')}</span>}>
-                  <div className="grid grid-cols-8 gap-1.5">
-                    {SPECTRUM_THEME_IDS.map((themeId) => {
-                      const theme = getSpectrumTheme(themeId);
-                      const label = t(theme.labelKey);
-                      const selected = selectedSpectrumThemeId === themeId;
-                      return (
-                        <Tooltip key={themeId} content={label} delay={250}>
-                          <Button
-                            aria-label={label}
-                            title={label}
-                            variant="light"
-                            size="sm"
-                            className={`relative h-7 min-w-0 overflow-hidden rounded-md p-0 ${
-                              selected
-                                ? 'ring-2 ring-primary-400 ring-offset-1 ring-offset-content1'
-                                : 'ring-1 ring-black/10 dark:ring-white/15'
-                            }`}
-                            style={{
-                              backgroundImage: getSpectrumThemePreviewGradient(themeId, '90deg'),
-                            }}
-                            onPress={() => handleSpectrumThemeChange(themeId)}
-                          />
-                        </Tooltip>
-                      );
-                    })}
-                  </div>
-                  </AccordionItem>
-                <AccordionItem key="interaction" title={<span className="text-xs font-medium text-default-600">{t('spectrum.interactionSettings')}</span>}>
-                <div className="space-y-4">
-                <div className="flex items-center justify-between gap-3 rounded-lg bg-default-100/50 px-2 py-2 dark:bg-default-50/10">
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-default-700">
-                      {t('spectrum.cycleMarkers')}
+                  <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                  </Switch.Content>
+                </Switch>
+              </div>
+              {showRadioSdrCenterViewSettings && (
+                <div className="space-y-2 rounded-lg bg-default/50 px-2 py-2 dark:bg-default-soft/10">
+                  <div>
+                    <div className="text-xs font-medium text-foreground">
+                      {t('spectrum.radioSdrCenterView')}
                     </div>
-                  <div className="text-[11px] leading-tight text-default-400">
-                      {t('spectrum.cycleMarkersDescription')}
+                    <div className="text-[11px] leading-tight text-muted/75">
+                      {t('spectrum.radioSdrCenterViewDescription')}
                     </div>
                   </div>
-                  <Switch
-                    size="sm"
-                    isSelected={showCycleMarkers}
-                    onValueChange={handleCycleMarkersChange}
-                    aria-label={t('spectrum.cycleMarkers')}
-                  />
-                </div>
-                {showRadioSdrCenterViewSettings && (
-                  <div className="space-y-2 rounded-lg bg-default-100/50 px-2 py-2 dark:bg-default-50/10">
-                    <div>
-                      <div className="text-xs font-medium text-default-700">
-                        {t('spectrum.radioSdrCenterView')}
-                      </div>
-                      <div className="text-[11px] leading-tight text-default-400">
-                        {t('spectrum.radioSdrCenterViewDescription')}
-                      </div>
-                    </div>
-                    <Tabs
-                      selectedKey={radioSdrCenterViewMode}
-                      onSelectionChange={(key) => handleRadioSdrCenterViewModeChange(normalizeRadioSdrCenterViewMode(key))}
-                      fullWidth
-                      size="sm"
-                      classNames={{
-                        base: 'w-full',
-                        tabList: 'w-full',
-                        cursor: 'w-full',
-                        tab: 'w-full',
-                      }}
-                    >
-                      <Tab key="full" title={t('spectrum.radioSdrCenterViewFull')} />
-                      <Tab key="left" title={t('spectrum.radioSdrCenterViewLeft')} />
-                      <Tab key="right" title={t('spectrum.radioSdrCenterViewRight')} />
-                    </Tabs>
-                  </div>
-                )}
-                </div>
-                </AccordionItem>
-                <AccordionItem key="display" title={<span className="text-xs font-medium text-default-600">{t('spectrum.displaySettings')}</span>}>
-                <div className="space-y-4">
-                {isAudioSpectrumSelected && canConfigureSpectrum && spectrumRenderConfig && (
-                  <SpectrumAnalysisSettings
-                    config={spectrumRenderConfig}
-                    enabled={canConfigureSpectrum}
-                    pending={spectrumPresetPending}
-                    customDraft={customSpectrumDraft}
-                    customEditing={customSpectrumEditing}
-                    onPresetChange={handleSpectrumPresetChange}
-                    onCustomEditingChange={setCustomSpectrumEditing}
-                    onCustomDraftChange={setCustomSpectrumDraft}
-                  />
-                )}
-                {canConfigureTciSpectrum && tciSpectrumSettings && (
-                  <TciSpectrumSettingsPanel
-                    settings={tciSpectrumSettings}
-                    pending={tciSpectrumSettingsPending}
-                    canWrite={canConfigureTciSpectrum}
-                    sampleRateState={tciIqSampleRateState}
-                    sampleRateDescriptor={tciIqSampleRateDescriptor}
-                    onChange={handleTciSpectrumSettingsChange}
-                  />
-                )}
-                {!isRadioSdrSelected && !isOpenWebRXSdrSelected && (
                   <Tabs
-                    selectedKey={audioRangeSettings.mode}
-                    onSelectionChange={(key) => {
-                      const nextMode = key as 'auto' | 'manual';
-                      updateAudioRangeSettings(current => {
-                        return resolveAudioRangeSettingsForModeChange(current, nextMode, actualRangeRef.current);
-                      });
-                    }}
-                    fullWidth
-                    size="sm"
-                    classNames={{
-                      base: 'w-full',
-                      tabList: 'w-full',
-                      cursor: 'w-full',
-                      tab: 'w-full',
-                    }}
+                    selectedKey={radioSdrCenterViewMode}
+                    onSelectionChange={(key) => handleRadioSdrCenterViewModeChange(normalizeRadioSdrCenterViewMode(key))}
+                    className="w-full"
                   >
-                    <Tab key="auto" title={t('spectrum.autoMode')} />
-                    <Tab key="manual" title={t('spectrum.manualMode')} />
+                    <Tabs.ListContainer className="w-full">
+                      <Tabs.List aria-label={t('spectrum.radioSdrCenterView')} className="w-full">
+                        <Tabs.Tab id="full" className="flex-1 text-xs">{t('spectrum.radioSdrCenterViewFull')}<Tabs.Indicator /></Tabs.Tab>
+                        <Tabs.Tab id="left" className="flex-1 text-xs">{t('spectrum.radioSdrCenterViewLeft')}<Tabs.Indicator /></Tabs.Tab>
+                        <Tabs.Tab id="right" className="flex-1 text-xs">{t('spectrum.radioSdrCenterViewRight')}<Tabs.Indicator /></Tabs.Tab>
+                      </Tabs.List>
+                    </Tabs.ListContainer>
                   </Tabs>
-                )}
-                {!isRadioSdrSelected && !isOpenWebRXSdrSelected && audioRangeSettings.mode === 'auto' && (
-                  <>
-                    <Slider
-                      label={t('spectrum.updateInterval')}
-                      size="sm"
-                      step={1}
-                      minValue={1}
-                      maxValue={20}
-                      value={audioRangeSettings.auto.updateInterval}
-                      onChange={(value) => {
-                        updateAudioRangeSettings(current => ({
-                          ...current,
-                          auto: {
-                            ...current.auto,
-                            updateInterval: value as number,
-                          },
-                        }));
-                      }}
-                      getValue={(value) => t('spectrum.frames', { count: value as number })}
-                    />
-                    <Slider
-                      label={t('spectrum.minPercentile')}
-                      size="sm"
-                      step={1}
-                      minValue={5}
-                      maxValue={50}
-                      value={audioRangeSettings.auto.minPercentile}
-                      onChange={(value) => {
-                        updateAudioRangeSettings(current => ({
-                          ...current,
-                          auto: {
-                            ...current.auto,
-                            minPercentile: value as number,
-                          },
-                        }));
-                      }}
-                      getValue={(value) => `${value}%`}
-                    />
-                    <Slider
-                      label={t('spectrum.maxPercentile')}
-                      size="sm"
-                      step={1}
-                      minValue={90}
-                      maxValue={100}
-                      value={audioRangeSettings.auto.maxPercentile}
-                      onChange={(value) => {
-                        updateAudioRangeSettings(current => ({
-                          ...current,
-                          auto: {
-                            ...current.auto,
-                            maxPercentile: value as number,
-                          },
-                        }));
-                      }}
-                      getValue={(value) => `${value}%`}
-                    />
-                    <Slider
-                      label={t('spectrum.expansionFactor')}
-                      size="sm"
-                      step={0.5}
-                      minValue={2}
-                      maxValue={8}
-                      value={audioRangeSettings.auto.rangeExpansionFactor}
-                      onChange={(value) => {
-                        updateAudioRangeSettings(current => ({
-                          ...current,
-                          auto: {
-                            ...current.auto,
-                            rangeExpansionFactor: value as number,
-                          },
-                        }));
-                      }}
-                      getValue={(value) => `${(typeof value === 'number' ? value : value[0]).toFixed(1)}x`}
-                    />
-                  </>
-                )}
-                {(isRadioSdrSelected || isOpenWebRXSdrSelected || audioRangeSettings.mode === 'manual') && (
-                  <>
-                <Slider
-                  label={t('spectrum.minLevel', { unit: spectrumLevelUnit })}
-                  size="sm"
-                  step={1}
-                  minValue={rangeLimits.min}
-                  maxValue={Math.min(rangeLimits.max - 1, currentManualRangeSettings.maxDb - 1)}
-                  value={currentManualRangeSettings.minDb}
-                  onChange={(value) => {
-                    const nextValue = Array.isArray(value) ? value[0] : value;
-                    updateCurrentRangeSettings(current => ({
-                      ...current,
-                      minDb: clampRangeValue(nextValue as number, rangeLimits.min, Math.min(rangeLimits.max - 1, current.maxDb - 1)),
-                    }));
-                  }}
-                />
-                <Input
-                  label={t('spectrum.minLevel', { unit: spectrumLevelUnit })}
-                  type="number"
-                  size="sm"
-                  value={currentManualRangeSettings.minDb.toString()}
-                  onValueChange={(value) => {
-                    const num = parseFloat(value);
-                    if (Number.isNaN(num)) {
-                      return;
-                    }
-                    updateCurrentRangeSettings(current => ({
-                      ...current,
-                      minDb: clampRangeValue(num, rangeLimits.min, Math.min(rangeLimits.max - 1, current.maxDb - 1)),
-                    }));
-                  }}
-                />
-                <Slider
-                  label={t('spectrum.maxLevel', { unit: spectrumLevelUnit })}
-                  size="sm"
-                  step={1}
-                  minValue={Math.max(rangeLimits.min + 1, currentManualRangeSettings.minDb + 1)}
-                  maxValue={rangeLimits.max}
-                  value={currentManualRangeSettings.maxDb}
-                  onChange={(value) => {
-                    const nextValue = Array.isArray(value) ? value[0] : value;
-                    updateCurrentRangeSettings(current => ({
-                      ...current,
-                      maxDb: clampRangeValue(nextValue as number, Math.max(rangeLimits.min + 1, current.minDb + 1), rangeLimits.max),
-                    }));
-                  }}
-                />
-                <Input
-                  label={t('spectrum.maxLevel', { unit: spectrumLevelUnit })}
-                  type="number"
-                  size="sm"
-                  value={currentManualRangeSettings.maxDb.toString()}
-                  onValueChange={(value) => {
-                    const num = parseFloat(value);
-                    if (Number.isNaN(num)) {
-                      return;
-                    }
-                    updateCurrentRangeSettings(current => ({
-                      ...current,
-                      maxDb: clampRangeValue(num, Math.max(rangeLimits.min + 1, current.minDb + 1), rangeLimits.max),
-                    }));
-                  }}
-                />
-                <div className="text-xs text-default-400">
-                  {isRadioSdrSelected
-                    ? t('spectrum.radioSdrSource')
-                    : isOpenWebRXSdrSelected
-                      ? t('spectrum.openwebrxSdrSource')
-                      : t('spectrum.audioSource')}
                 </div>
-                  </>
-                )}
-                </div>
-                </AccordionItem>
+              )}
+              {canConfigureTciSpectrum && tciSpectrumSettings && (
+                <TciSpectrumSettingsPanel
+                  settings={tciSpectrumSettings}
+                  pending={tciSpectrumSettingsPending}
+                  canWrite={canConfigureTciSpectrum}
+                  sampleRateState={tciIqSampleRateState}
+                  sampleRateDescriptor={tciIqSampleRateDescriptor}
+                  onChange={handleTciSpectrumSettingsChange}
+                />
+              )}
+              {isAudioSpectrumSelected && canConfigureSpectrum && spectrumRenderConfig && (
+                <Accordion hideSeparator>
+                  <Accordion.Item id="analysis" className="border-b-0 py-0">
+                    <Accordion.Heading>
+                      <Accordion.Trigger className="min-h-0 px-0 py-2 text-xs font-medium text-muted">
+                        {t('spectrum.analysisPreset')}
+                        <Accordion.Indicator />
+                      </Accordion.Trigger>
+                    </Accordion.Heading>
+                    <Accordion.Panel>
+                      <Accordion.Body className="space-y-3 px-0 pb-0">
+                        <SpectrumAnalysisSettings
+                          config={spectrumRenderConfig}
+                          enabled={canConfigureSpectrum}
+                          pending={spectrumPresetPending}
+                          customDraft={customSpectrumDraft}
+                          customEditing={customSpectrumEditing}
+                          onPresetChange={handleSpectrumPresetChange}
+                          onCustomEditingChange={setCustomSpectrumEditing}
+                          onCustomDraftChange={setCustomSpectrumDraft}
+                        />
+                        {customSpectrumEditing && (
+                          <div className="flex justify-end gap-2">
+                            <Button size="sm" variant="ghost" onPress={handleCustomSpectrumCancel} isDisabled={spectrumPresetPending}>
+                              {t('spectrum.cancel')}
+                            </Button>
+                            <Button size="sm" variant="primary" onPress={() => { void handleCustomSpectrumSettingsApply(customSpectrumDraft); }} isDisabled={spectrumPresetPending}>
+                              {t('spectrum.apply')}
+                            </Button>
+                          </div>
+                        )}
+                      </Accordion.Body>
+                    </Accordion.Panel>
+                  </Accordion.Item>
                 </Accordion>
-              </div>
+              )}
             </div>
-            {isAudioSpectrumSelected && customSpectrumEditing && canConfigureSpectrum && (
-              <div className="flex shrink-0 justify-end gap-2 bg-content1 px-4 py-3">
-                <Button size="sm" variant="light" onPress={handleCustomSpectrumCancel} isDisabled={spectrumPresetPending}>
-                  {t('spectrum.cancel')}
-                </Button>
-                <Button size="sm" color="primary" onPress={() => { void handleCustomSpectrumSettingsApply(customSpectrumDraft); }} isDisabled={spectrumPresetPending}>
-                  {t('spectrum.apply')}
-                </Button>
-              </div>
-            )}
-          </div>
-        </PopoverContent>
+          </Popover.Dialog>
+        </Popover.Content>
       </Popover>
     </div>
   );

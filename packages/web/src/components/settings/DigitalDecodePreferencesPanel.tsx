@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Q65SubmodeSchema } from '@tx5dr/contracts';
 import { api } from '@tx5dr/core';
+import { useSettingsDraft } from './settingsDraft';
 import { useCan } from '../../store/authStore';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,8 +9,8 @@ import {
   type NativeDecodePreferences, type NativeDigitalMode,
 } from '../radio/digital/digitalDecodePreferences';
 
-const inputClass = 'w-full rounded-lg border border-default-300 bg-content1 px-3 py-2 text-sm';
-const labelClass = 'flex flex-col gap-1 text-xs text-default-600';
+const inputClass = 'w-full min-w-0 rounded-lg border border-border bg-surface px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-accent';
+const labelClass = 'flex flex-col gap-1 text-xs text-muted';
 
 interface NativeNumberInputProps {
   label: string;
@@ -43,9 +44,10 @@ function NativeNumberInput({ label, value, min, max, step = 1, onCommit }: Nativ
 interface DigitalDecodePreferencesPanelProps {
   fixedMode?: NativeDigitalMode;
   compact?: boolean;
+  unifiedSave?: boolean;
 }
 
-export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: DigitalDecodePreferencesPanelProps = {}) {
+export function DigitalDecodePreferencesPanel({ fixedMode, compact = false, unifiedSave = false }: DigitalDecodePreferencesPanelProps = {}) {
   const { t } = useTranslation('common');
   const [selectedMode, setMode] = useState<NativeDigitalMode>('Q65');
   const mode = fixedMode ?? selectedMode;
@@ -94,29 +96,40 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
     setValues(current => ({ ...current, [mode]: { ...current[mode], ...partial } }));
   };
 
-  const save = async () => {
-    if (revision === null || !canEdit || !modified || busy) return;
+  const dirtyModes = original ? NATIVE_DIGITAL_MODES.filter(name => JSON.stringify(values[name]) !== JSON.stringify(original[name])) : [];
+  const save = async (all = false) => {
+    const modes = all ? dirtyModes : modified ? [mode] : [];
+    if (!modes.length) return;
+    if (revision === null || !canEdit || busy) throw new Error(t('system.nativeDecode.saveFailed'));
     setBusy(true);
     setError(null);
     setSaved(false);
     try {
-      const updated = await api.updateNativeDecodePreferences({
-        mode, expectedRevision: revision, preferences: value,
-      });
-      const current = updated.preferences as Record<NativeDigitalMode, NativeDecodePreferences>;
-      setRevision(updated.revision);
-      setOriginal(current);
-      setValues(draft => ({ ...draft, [mode]: current[mode] }));
-      saveNativeDecodePreferences(mode, current[mode]);
+      let expectedRevision = revision;
+      for (const name of modes) {
+        const updated = await api.updateNativeDecodePreferences({
+          mode: name, expectedRevision, preferences: values[name],
+        });
+        const current = updated.preferences as Record<NativeDigitalMode, NativeDecodePreferences>;
+        expectedRevision = updated.revision;
+        setRevision(expectedRevision);
+        setOriginal(current);
+        setValues(draft => ({ ...draft, [name]: current[name] }));
+        saveNativeDecodePreferences(name, current[name]);
+      }
       setSaved(true);
-    } catch {
-      // A concurrent writer or failed RX restart must not be shown as saved.
-      // The user explicitly reloads the server version before retrying.
+    } catch (cause) {
       setError(t('system.nativeDecode.saveFailed'));
+      if (all) throw cause;
     } finally {
       setBusy(false);
     }
   };
+  useSettingsDraft({
+    isDirty: unifiedSave && dirtyModes.length > 0,
+    save: () => save(true),
+    discard: () => { if (original) setValues(original); setError(null); setSaved(false); },
+  });
 
   const numberInput = (
     label: string, field: 'frequencyHz' | 'toleranceHz' | 'txAudioHz', min: number, max: number,
@@ -126,7 +139,7 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
   return <section className="min-w-0 space-y-4" aria-label={t('system.nativeDecode.aria')}>
     {!compact && <div>
       <h4 className="text-sm font-semibold">{t('system.nativeDecode.title')}</h4>
-      <p className="mt-1 text-xs leading-5 text-default-500">
+      <p className="mt-1 text-xs leading-5 text-muted">
         {t('system.nativeDecode.description')}
       </p>
     </div>}
@@ -134,10 +147,10 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
       {NATIVE_DIGITAL_MODES.map(item =>
         <button key={item} type="button" aria-pressed={mode === item}
           className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${mode === item
-            ? 'bg-primary text-primary-foreground' : 'border border-default-300 bg-content1 text-default-600'}`}
+            ? 'bg-accent text-accent-foreground' : 'border border-border bg-surface text-muted'}`}
           onClick={() => setMode(item)}>{item}</button>)}
     </div>}
-    <fieldset disabled={loading || busy || !canEdit || revision === null} className="space-y-4">
+    <fieldset disabled={loading || busy || !canEdit || revision === null} className="min-w-0 space-y-3 disabled:opacity-70">
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {numberInput(t('system.nativeDecode.rxCentreHz'), 'frequencyHz', 100, 5500)}
       {mode !== 'JTTY' && mode !== 'WSPR' && numberInput(t('system.nativeDecode.toleranceHz'),
@@ -158,7 +171,7 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
         </select>
       </label>}
     </div>
-    {mode === 'Q65' && <section className="space-y-2 rounded-lg border border-default-200 p-2">
+    {mode === 'Q65' && <section className="space-y-2 rounded-lg border border-separator p-2">
       <h5 className="text-xs font-semibold">{t('system.nativeDecode.q65SyncTitle')}</h5>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <label className={labelClass}>{t('system.nativeDecode.q65TimeSearch')}
@@ -192,10 +205,11 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
           </select>
         </label>
       </div>
-      <p className="text-xs text-default-500">{t('system.nativeDecode.q65SyncHint')}</p>
+      <p className="text-xs text-muted">{t('system.nativeDecode.q65SyncHint')}</p>
     </section>}
-    {mode === 'Q65' && <section className="space-y-2 rounded-lg border border-default-200 p-2">
+    {mode === 'Q65' && <section className="space-y-2 rounded-lg border border-separator p-2">
       <h5 className="text-xs font-semibold">{t('system.nativeDecode.q65ChannelTitle')}</h5>
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
       <label className={labelClass}>{t('system.nativeDecode.q65Drift')}
         <select className={inputClass} value={value.q65Channel?.driftBins ?? 0}
           onChange={e=>update({...(Number(e.target.value)>0?{averaging:false}:{}),q65Channel:{...value.q65Channel,driftBins:Number(e.target.value),fading:undefined}})}>
@@ -212,7 +226,8 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
       </label>
       {value.q65Channel?.fading && <NativeNumberInput label="B90 × Ts" min={0.01} max={100} step={0.01} value={value.q65Channel.fading.b90Ts}
         onCommit={n=>update({q65Channel:{...value.q65Channel,fading:{model:value.q65Channel!.fading!.model,b90Ts:n}}})}/>}
-      <p className="text-xs text-default-500">{t('system.nativeDecode.q65ChannelHint')}</p>
+      </div>
+      <p className="text-xs text-muted">{t('system.nativeDecode.q65ChannelHint')}</p>
     </section>}
     {mode === 'Q65' && <div className="flex flex-wrap gap-5">
       <label className="flex items-center gap-2 text-sm">
@@ -231,7 +246,7 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
         onChange={e => update({ q65TxFirst: e.target.checked })} />
       {t('system.nativeDecode.q65TxFirst')}
     </label>}
-    {mode === 'MSK144' && <section className="space-y-3 rounded-lg border border-default-200 p-3">
+    {mode === 'MSK144' && <section className="space-y-3 rounded-lg border border-separator p-3">
       <h5 className="text-sm font-medium">{t('system.nativeDecode.meteor')}</h5>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className={labelClass}>{t('system.nativeDecode.mskPeriod')}
@@ -269,9 +284,10 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
       && (!value.mskMyCall || !value.mskDxCall) && <p className="text-xs text-warning" role="status">
       {t('system.nativeDecode.mskRequiresCalls')}
     </p>}
-    {mode === 'MSK144' && <p className="min-w-0 break-words text-xs leading-relaxed text-default-500">{t('system.nativeDecode.mskTxFixed')}</p>}
-    {mode === 'WSPR' && <section className="space-y-2 rounded-lg border border-default-200 p-2">
+    {mode === 'MSK144' && <p className="min-w-0 break-words text-xs leading-relaxed text-muted">{t('system.nativeDecode.mskTxFixed')}</p>}
+    {mode === 'WSPR' && <section className="space-y-2 rounded-lg border border-separator p-2">
       <h5 className="text-xs font-semibold">{t('system.nativeDecode.wsprAdvanced')}</h5>
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
       {([['maxCyclesPerBit','wsprCycles',[500,1000,5000,10000,20000,50000,100000]],['maxCandidates','q65Candidates',[50,100,200,500,1000]],['osdDepth','wsprOsd',[-1,0,1,2,3,4,5]],['passes','wsprPasses',[1,2,3]]] as const).map(([key,label,options])=>
         <label className={labelClass} key={key}>{t('system.nativeDecode.'+label)}
           <select className={inputClass} value={value.wsprTuning?.[key]??'native'}
@@ -280,9 +296,10 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
             {options.map(n=><option key={n} value={n}>{n}</option>)}
           </select>
         </label>)}
-      <p className="text-xs text-default-500">{t('system.nativeDecode.wsprFixed')}</p>
+      </div>
+      <p className="text-xs text-muted">{t('system.nativeDecode.wsprFixed')}</p>
     </section>}
-    {mode === 'JTTY' && <section className="space-y-2 rounded-lg border border-default-200 p-2">
+    {mode === 'JTTY' && <section className="space-y-2 rounded-lg border border-separator p-2">
       <h5 className="text-xs font-semibold">{t('system.nativeDecode.jttyAdvanced')}</h5>
       <NativeNumberInput label={t('system.nativeDecode.toleranceHz')} value={value.jttyTuning?.toleranceHz??50} min={1} max={500}
         onCommit={n=>update({jttyTuning:{...value.jttyTuning,toleranceHz:n}})}/>
@@ -292,24 +309,24 @@ export function DigitalDecodePreferencesPanel({ fixedMode, compact = false }: Di
         {t('system.nativeDecode.jtty_'+key)}
       </label>)}
     </section>}
-    {mode === 'JTTY' && <p className="text-xs text-default-500">
+    {mode === 'JTTY' && <p className="text-xs text-muted">
       {t('system.nativeDecode.jttyStream')}
     </p>}
     </fieldset>
     <div className="flex flex-wrap items-center justify-end gap-2">
-      <button type="button" className="rounded-lg border border-default-300 px-3 py-1.5 text-xs"
+      <button type="button" className="rounded-lg border border-border px-3 py-1.5 text-xs"
         disabled={busy || loading} onClick={() => void reload()}>
         {t('button.refresh')}
       </button>
-      <button type="button" className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+      {!unifiedSave && <button type="button" className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
         disabled={!canEdit || busy || loading || revision === null || !modified}
-        onClick={() => void save()}>{t('button.save')}</button>
+        onClick={() => void save()}>{t('button.save')}</button>}
     </div>
-    {loading && <p className="text-xs text-default-500" role="status">{t('status.loading')}</p>}
+    {loading && <p className="text-xs text-muted" role="status">{t('status.loading')}</p>}
     {!canEdit && <p className="text-xs text-warning" role="status">{t('digitalQuick.readOnly')}</p>}
     {saved && <p className="text-xs text-success" role="status">{t('system.nativeDecode.saved')}</p>}
     {error && <p className="text-xs text-danger" role="alert">{error}</p>}
-    <p className="text-xs text-default-500">
+    <p className="text-xs text-muted">
       {t('system.nativeDecode.saveNotice')}
     </p>
   </section>;

@@ -65,6 +65,7 @@ function createManager(options: {
   getFakeFrequencyEnabled?: () => boolean;
   getTransmitCompensationMs?: () => number;
   getCurrentMode?: () => typeof MODES.FT8;
+  getTransmitHoldReason?: () => string | null;
 }) {
   const eventEmitter = new EventEmitter<DigitalRadioEngineEvents>();
   const slotPackManager = {
@@ -130,6 +131,7 @@ function createManager(options: {
     callsignTracker: options.callsignTracker as any,
     getFakeFrequencyEnabled: options.getFakeFrequencyEnabled,
     getTransmitCompensationMs: options.getTransmitCompensationMs,
+    getTransmitHoldReason: options.getTransmitHoldReason,
   });
 
   return {
@@ -506,6 +508,25 @@ describe('RadioOperatorManager native frame isolation', () => {
 });
 
 describe('RadioOperatorManager transmission maintenance', () => {
+  it('refuses to arm an operator while a transmit fault holds transmission', async () => {
+    let holdReason: string | null = 'unacknowledged transmit fault';
+    const { manager } = createManager({
+      logBook: { id: 'log', name: 'Held', provider: { hasWorkedCallsign: vi.fn().mockResolvedValue(false) } },
+      getTransmitHoldReason: () => holdReason,
+    });
+    await manager.addOperator({ id: 'op-held', myCallsign: 'N0CALL', myGrid: 'AA00', frequency: 1500, transmitCycles: [0] });
+    const operator = manager.getOperator('op-held')!;
+
+    expect(() => manager.startOperator('op-held')).toThrow(expect.objectContaining({
+      userMessageKey: 'radio:txFault.transmitHeld',
+    }));
+    expect(operator.isTransmitting).toBe(false);
+
+    holdReason = null;
+    manager.startOperator('op-held');
+    expect(operator.isTransmitting).toBe(true);
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });

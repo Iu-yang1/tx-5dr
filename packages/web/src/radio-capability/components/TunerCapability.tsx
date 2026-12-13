@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@heroui/react';
-import { addToast } from '@heroui/toast';
+import { addToast } from '../../utils/toast';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faWaveSquare } from '@fortawesome/free-solid-svg-icons';
 import { useTranslation } from 'react-i18next';
@@ -38,12 +38,12 @@ export function TunerCapabilityControl(props: CapabilityComponentProps) {
   const swr = props.state?.meta?.swr;
   return <span className="cap-item">
     {props.capabilityId === 'tuner_switch' ? <BooleanCapability {...controlProps} /> : <ActionCapability {...controlProps} />}
-    {(pending || tuning) && <span className="text-[11px] text-warning-600" role="status">{t('radio:tuner.tuning')}</span>}
+    {(pending || tuning) && <span className="text-[11px] text-warning-soft-foreground" role="status">{t('radio:tuner.tuning')}</span>}
     {props.capabilityId === 'tuner_switch' && typeof swr === 'number' && Number.isFinite(swr) && <span className="cap-number-label">SWR {swr.toFixed(2)}</span>}
   </span>;
 }
 
-/** The radio's own TUNE uses its tune power; the audio tone uses the normal drive. */
+/** Method and power controls follow the server's carrier selection. */
 const TUNE_TEXT: Record<TuneMethod, { title: string; description: string; start: string; stop: string }> = {
   'audio-tone': {
     title: 'radio:tuner.externalTitle',
@@ -56,6 +56,18 @@ const TUNE_TEXT: Record<TuneMethod, { title: string; description: string; start:
     description: 'radio:tuner.radioTuneDescription',
     start: 'radio:tuner.startRadioTune',
     stop: 'radio:tuner.stopRadioTune',
+  },
+  'cw-key': {
+    title: 'radio:tuner.cwTitle',
+    description: 'radio:tuner.cwDescription',
+    start: 'radio:tuner.startCW',
+    stop: 'radio:tuner.stopCW',
+  },
+  'cw-morse': {
+    title: 'radio:tuner.cwMorseTitle',
+    description: 'radio:tuner.cwMorseWarning',
+    start: 'radio:tuner.startCWMorse',
+    stop: 'radio:tuner.stopCWMorse',
   },
 };
 
@@ -70,6 +82,10 @@ const TUNE_ERROR_TEXT: Record<string, string> = {
   'radio not connected': 'radio:tuner.error.radioNotConnected',
   'transmitter is busy': 'radio:tuner.error.transmitterBusy',
   'PTT release unconfirmed': 'radio:tuner.error.pttReleaseUnconfirmed',
+  'CW key release unconfirmed': 'radio:tuner.error.cwReleaseUnconfirmed',
+  'CW Morse stop unconfirmed': 'radio:tuner.error.cwMorseStopUnconfirmed',
+  'CW Morse tune unavailable': 'radio:tuner.error.cwMorseUnavailable',
+  'CW serial key port is not configured': 'radio:tuner.error.cwPortRequired',
   'playback interrupted': 'radio:tuner.error.playbackInterrupted',
 };
 
@@ -119,31 +135,34 @@ export function TunerCapabilitySurface() {
     if (active || releasePending) wsClient.send(WSMessageType.STOP_TUNE_TONE, {});
     else wsClient.send(WSMessageType.START_TUNE_TONE, currentOperatorId ? { operatorId: currentOperatorId } : {});
   };
-  return <div className="radio-capability-controls w-64 max-w-[calc(100vw-3rem)] py-2 space-y-3">
+  const showSwitch = Boolean(switchDescriptor && switchState?.supported);
+  const showTune = Boolean(tuneDescriptor && tuneState?.supported);
+  return <div className="radio-capability-controls w-64 max-w-[calc(100vw-3rem)] space-y-3">
     <section className="space-y-2">
       <div className="text-sm font-medium">{t('radio:tuner.builtInTitle')}</div>
-      <p className="text-xs text-default-500">{t('radio:tuner.builtInDescription')}</p>
-      <div className="cap-item">
+      <p className="text-xs text-muted">
+        {showSwitch || showTune ? t('radio:tuner.builtInDescription') : t('radio:tuner.builtInUnsupported')}
+      </p>
+      {(showSwitch || showTune) && <div className="cap-item">
         {switchDescriptor && switchState?.supported && <CapabilityControl descriptor={switchDescriptor} state={switchState} />}
         {tuneDescriptor && tuneState?.supported && <CapabilityControl descriptor={tuneDescriptor} state={tuneState} />}
-      </div>
-      {!switchState?.supported && !tuneState?.supported && <p className="text-xs text-default-500">{t('radio:tuner.builtInUnsupported')}</p>}
+      </div>}
     </section>
-    <section className="space-y-2 border-t border-divider pt-3">
+    <section className="space-y-2 border-t border-separator pt-3">
       <div className="text-sm font-medium">{t(text.title)}</div>
-      <p className="text-xs text-default-500">{t(text.description)}</p>
+      <p className={method === 'cw-morse' ? 'text-xs text-warning-soft-foreground' : 'text-xs text-muted'}>{t(text.description)}</p>
       {method === 'radio-tune' && tunePowerDescriptor && tunePowerState?.supported && (
         <div className="cap-item"><CapabilityControl descriptor={tunePowerDescriptor} state={tunePowerState} /></div>
       )}
-      <Button size="sm" variant={active || releasePending ? 'solid' : 'flat'} color="danger" onPress={handleTone}
-        isDisabled={!connection.state.isConnected || busy} className="w-full font-medium"
-        startContent={<FontAwesomeIcon icon={faWaveSquare} className="text-xs" />}>
+      <Button size="sm" variant={active || releasePending ? 'danger' : 'danger-soft'} onPress={handleTone}
+        isDisabled={!connection.state.isConnected || busy} fullWidth className="font-medium">
+        <FontAwesomeIcon icon={faWaveSquare} className="text-xs" />
         {active
           ? t(text.stop, { seconds: elapsed })
           : releasePending ? t('radio:tuner.retryStop') : t(text.start)}
       </Button>
-      {busy && <p className="text-xs text-warning-600">{t('radio:tuner.tuneBusy')}</p>}
-      {releasePending && <p role="alert" className="text-xs text-danger-600">{t('radio:tuner.releasePendingHint')}</p>}
+      {busy && <p className="text-xs text-warning-soft-foreground">{t('radio:tuner.tuneBusy')}</p>}
+      {releasePending && <p role="alert" className="text-xs text-danger-soft-foreground">{t('radio:tuner.releasePendingHint')}</p>}
     </section>
   </div>;
 }

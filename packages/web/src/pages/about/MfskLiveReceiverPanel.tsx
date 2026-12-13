@@ -4,12 +4,14 @@ import {
   extractCqCallsign,
   type NativeDigitalSelection,
 } from '../../components/radio/digital/nativeDigitalSelection';
-import { Button, Card, CardBody, Input } from '@heroui/react';
+import { Button, Card } from '@heroui/react';
+import { LabeledInput } from '../../components/common/ForkFormFields';
 import { formatDecodedAfHz, formatDecodedSnr } from '../../components/radio/digital/decodeValueFormat';
 import { DECODE_PREFERENCES_CHANGED_EVENT, loadNativeDecodePreferences, saveNativeDecodePreferences, type NativeDecodePreferences, type NativeDigitalMode } from '../../components/radio/digital/digitalDecodePreferences';
 import { useTranslation } from 'react-i18next';
 import { useCan } from '../../store/authStore';
 import { api } from '@tx5dr/core';
+import { createClientId } from '../../utils/clientId';
 import { useCurrentOperatorId, useRadioModeState, useOperators } from '../../store/radioStore';
 import { Q65SubmodeSchema, type DigitalCodecMode, type DigitalRxEvent,
   type MfskLiveRxStatus, type Q65Submode, type WsprDecodedSpot } from '@tx5dr/contracts';
@@ -19,6 +21,7 @@ export function MfskLiveReceiverPanel({
   initialMode, surface = 'receiver',
 }: {initialMode?:DigitalCodecMode;surface?:'receiver'|'operator'} = {}) {
   const { t } = useTranslation('about');
+  const [apClientId] = useState(createClientId);
   const { currentOperatorId, setCurrentOperatorId } = useCurrentOperatorId();
   const { operators } = useOperators();
   const radioMode = useRadioModeState();
@@ -209,7 +212,7 @@ export function MfskLiveReceiverPanel({
       progress:apProgress,
     }:null;
     setApApplying(true);setApNotice(null);
-    void api.updateMfskLiveRxApContext(ctx)
+    void api.updateMfskLiveRxApContext(ctx, apClientId)
       .then(()=>setApNotice(t('codec.apUpdated')))
       .catch(()=>setApNotice(t('codec.apUpdateFailed')))
       .finally(()=>setApApplying(false));
@@ -260,8 +263,7 @@ export function MfskLiveReceiverPanel({
           if(receiver.ready&&receiver.mode===mode &&
             (mode!=='Q65'||receiver.q65Submode===submode))return receiver;
           return api.startMfskLiveRx({
-          mode,...(mode==='Q65'?{
-            q65Submode:submode,averaging,emeDelay,
+          mode, averaging: mode==='Q65' && Boolean(averaging), emeDelay: mode==='Q65' && Boolean(emeDelay), ...(mode==='Q65'?{q65Submode:submode,
             q65Search: (() => {
               const prefs = loadNativeDecodePreferences('Q65');
               return {
@@ -427,71 +429,70 @@ export function MfskLiveReceiverPanel({
       .finally(()=>setTxStopPending(false));
   };
 
-  return <Card shadow="none" className="h-full min-h-0 overflow-hidden bg-transparent">
-    <CardBody className={surface==='receiver'
+  return <Card className="h-full min-h-0 gap-0 overflow-hidden bg-transparent p-0 shadow-none">
+    <Card.Content className={surface==='receiver'
       ? 'flex h-full min-h-0 flex-col gap-2 p-1'
-      : 'h-full min-h-0 overflow-y-auto overscroll-contain gap-3 p-2'}>
+      : 'flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain gap-2 p-1 md:gap-3'}>
       {surface==='receiver' && <>
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-default-200 bg-content1 p-2">
-        <span className="rounded-md bg-default-100 px-2 py-1 text-sm font-semibold">{mode}</span>
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-separator bg-surface p-2">
+        <span className="rounded-md bg-surface-secondary px-2 py-1 text-sm font-semibold">{mode}</span>
         {mode==='Q65' && <select id="mfsk-live-q65" aria-label={t('codec.submode')}
           value={submode} onChange={e=>{setSubmode(e.target.value as Q65Submode);setSubmodeDirty(true);}}
-          className="max-w-[130px] rounded-md border border-default-300 bg-content1 px-2 py-1 text-xs"
+          className="max-w-[130px] rounded-md border border-border bg-surface px-2 py-1 text-xs"
           disabled={busy}>
           {Q65SubmodeSchema.options.map(m=><option key={m} value={m}>{m}</option>)}
         </select>}
-        <Input size="sm" className="w-32" type="number"
+        <LabeledInput size="sm" className="max-w-32" type="number"
           label={t('codec.afFrequency')} value={frequency} onValueChange={setFrequency}
           isDisabled={busy}/>
-        <Button size="sm" color="primary" onPress={()=>run(true)}
-          isDisabled={busy||!maySwitchMode} isLoading={busy}>
+        <Button size="sm" variant="primary" onPress={()=>run(true)}
+          isDisabled={busy||!maySwitchMode} isPending={busy}>
           {status?.running?t('codec.applyRx'):t('codec.startRx')}
         </Button>
-        <Button size="sm" variant="flat" onPress={()=>run(false)}
+        <Button size="sm" variant="secondary" onPress={()=>run(false)}
           isDisabled={busy||!maySwitchMode||!status?.running}>{t('codec.stopRx')}</Button>
-        <span className="text-xs text-default-500">
+        <span className="text-xs text-muted">
           {status?.ready?t('codec.liveReady'):status?.running?t('codec.liveStarting'):t('codec.liveStopped')}
         </span>
-        <Button size="sm" variant="light" className="ml-auto min-w-8 px-2"
-          title={rxMoreOpen?t('codec.lessSettings'):t('codec.moreSettings')}
+        <Button size="sm" variant="tertiary" className="ml-auto min-w-8 px-2"
           aria-label={t('codec.moreSettings')} aria-expanded={rxMoreOpen}
           onPress={()=>setRxMoreOpen(value=>!value)}>⋯</Button>
       </div>
-      {rxMoreOpen && <section className="space-y-3 rounded-xl border border-default-200 bg-content1 p-3">
-        <p className="text-xs text-default-500">{t('codec.liveSubtitle')}</p>
-        <div className="text-xs text-default-500">
+      {rxMoreOpen && <section className="space-y-3 rounded-xl border border-separator bg-surface p-3">
+        <p className="text-xs text-muted">{t('codec.liveSubtitle')}</p>
+        <div className="text-xs text-muted">
           {t('codec.afFrequency')}: {frequency} Hz · {t('codec.rxTolerance')}: {tolerance} Hz · {t('codec.rxDepth')}: {decodeDepth}
         </div>
-        {mode==='Q65' && <section className="rounded-md border border-default-200 p-2 space-y-2">
+        {mode==='Q65' && <section className="rounded-md border border-separator p-2 space-y-2">
           <p className="text-xs font-medium">{t('codec.apTitle')}</p>
           <div className="grid grid-cols-2 gap-2">
-            <Input size="sm" maxLength={24} value={apMyCall} onValueChange={setApMyCall}
+            <LabeledInput size="sm" maxLength={24} value={apMyCall} onValueChange={setApMyCall}
               label={t('codec.apMyCall')}/>
-            <Input size="sm" maxLength={6} value={apMyGrid} onValueChange={setApMyGrid}
+            <LabeledInput size="sm" maxLength={6} value={apMyGrid} onValueChange={setApMyGrid}
               label={t('codec.apMyGrid')}/>
-            <Input size="sm" maxLength={24} value={apDxCall} onValueChange={setApDxCall}
+            <LabeledInput size="sm" maxLength={24} value={apDxCall} onValueChange={setApDxCall}
               label={t('codec.apDxCall')}/>
-            <Input size="sm" maxLength={6} value={apDxGrid} onValueChange={setApDxGrid}
+            <LabeledInput size="sm" maxLength={6} value={apDxGrid} onValueChange={setApDxGrid}
               label={t('codec.apDxGrid')}/>
           </div>
           <div className="flex flex-wrap gap-2 items-center">
             <label className="text-xs" htmlFor="mfsk-ap-progress">{t('codec.apProgress')}</label>
             <select id="mfsk-ap-progress" value={apProgress}
               onChange={e=>setApProgress(Number(e.target.value) as 0|1|2|3|4|5)}
-              className="rounded-md border border-default-300 bg-content1 px-2 py-1 text-xs">
+              className="rounded-md border border-border bg-surface px-2 py-1 text-xs">
               {([0,1,2,3,4,5] as const).map(n=>
                 <option key={n} value={n}>{t(`codec.apStage${n}`)}</option>)}
             </select>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="flat" isLoading={apApplying}
+            <Button size="sm" variant="secondary" isPending={apApplying}
               isDisabled={apApplying||!status?.ready||status.mode!=='Q65'}
               onPress={updateAp}>{t('codec.apApply')}</Button>
-            <span className="text-xs text-default-500">{apNotice}</span>
+            <span className="text-xs text-muted">{apNotice}</span>
           </div>
-          <p className="text-xs text-default-500">{t('codec.apGuide')}</p>
+          <p className="text-xs text-muted">{t('codec.apGuide')}</p>
         </section>}
-        {!!status && <p className="text-xs text-default-500">
+        {!!status && <p className="text-xs text-muted">
           RX: {status.received} · {t('codec.dropped')}: {status.droppedAudioChunks} ·
           {t('codec.rejectedSlots')}: {status.rejectedSlots} ·
           {t('codec.workerFaults')}: {status.workerFaults}
@@ -499,16 +500,16 @@ export function MfskLiveReceiverPanel({
       </section>}
       {status?.lastError && <p role="alert" className="text-xs text-danger">{status.lastError}</p>}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-      <div className="min-h-[12rem] flex-1 overflow-y-auto rounded-xl border border-default-200 bg-content1">
+      <div className="min-h-[8rem] flex-1 overflow-auto rounded-xl border border-separator bg-surface md:min-h-[12rem]">
         {displayEvents.length===0 ?
-          <p className="p-3 text-sm text-default-500">{t('codec.liveNoEvents')}</p>
+          <p className="p-3 text-sm text-muted">{t('codec.liveNoEvents')}</p>
           : <table className="w-full table-fixed text-left text-xs">
             <colgroup><col className="w-20"/><col className="w-14"/><col className="w-12"/><col /></colgroup>
-            <thead><tr className="bg-default-100"><th className="px-2 py-1 whitespace-nowrap">UTC</th>
+            <thead className="sticky top-0 z-10"><tr className="bg-surface-secondary"><th className="px-2 py-1 whitespace-nowrap">UTC</th>
               <th className="px-2 py-1 text-right">Hz</th><th className="px-2 py-1 text-right">SNR</th>
               <th className="px-2 py-1">{t('codec.decoded')}</th></tr></thead>
             <tbody>{displayEvents.map((e,i)=><tr key={`${e.timestampMs}-${i}`}
-              className="border-t border-default-100 cursor-pointer hover:bg-default-100"
+              className="border-t border-separator cursor-pointer hover:bg-surface-secondary"
               tabIndex={0} title={t('codec.selectDecode')}
               onDoubleClick={()=>selectReceived(e)}
               onKeyDown={event=>{if(event.key==='Enter')selectReceived(e);}}>
@@ -518,10 +519,10 @@ export function MfskLiveReceiverPanel({
               <td className="px-2 py-1 min-w-0 break-words font-mono">{e.text}</td>
             </tr>)}</tbody></table>}
       </div>
-      {status?.mode==='WSPR' && <section className="rounded-md border border-default-200 p-3">
+      {status?.mode==='WSPR' && <section className="rounded-md border border-separator p-3">
         <h3 className="text-sm font-medium mb-1">{t('codec.wsprSpots')}</h3>
-        <p className="text-xs text-default-500 mb-2">{t('codec.wsprLocalOnly')}</p>
-        {wsprSpots.length===0?<p className="text-xs text-default-500">{t('codec.wsprNoSpots')}</p>:
+        <p className="text-xs text-muted mb-2">{t('codec.wsprLocalOnly')}</p>
+        {wsprSpots.length===0?<p className="text-xs text-muted">{t('codec.wsprNoSpots')}</p>:
           <div className="max-h-56 overflow-auto">
             <table className="w-full table-fixed text-left text-xs">
               <thead><tr>
@@ -529,7 +530,7 @@ export function MfskLiveReceiverPanel({
                 <th className="p-1">Grid</th><th className="p-1">dBm</th>
                 <th className="p-1">SNR</th><th className="p-1">AF Hz</th>
               </tr></thead><tbody>{wsprSpots.map((spot,i)=><tr
-                key={`${spot.slotId}-${spot.callsign}-${i}`} className="border-t border-default-100">
+                key={`${spot.slotId}-${spot.callsign}-${i}`} className="border-t border-separator">
                 <td className="p-1">{new Date(spot.receivedAtMs).toISOString().slice(11,19)}</td>
                 <td className="p-1 font-mono">{spot.callsign}</td>
                 <td className="p-1">{spot.grid}</td><td className="p-1">{spot.powerDbm}</td>
@@ -541,9 +542,9 @@ export function MfskLiveReceiverPanel({
       </section>}
       </>}
       {surface==='operator' && <>
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-default-200 bg-content1 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-separator bg-surface p-3">
         <span className="text-sm font-semibold">{t('codec.operatorSelect')}</span>
-        <select aria-label={t('codec.operatorSelect')} className="rounded-md border border-default-300 bg-content1 px-2 py-1 text-sm"
+        <select aria-label={t('codec.operatorSelect')} className="rounded-md border border-border bg-surface px-2 py-1 text-sm"
           value={currentOperatorId??''}
           onChange={e=>setCurrentOperatorId(e.target.value)}>
           <option value="" disabled>{t('codec.operatorRequired')}</option>
@@ -551,25 +552,25 @@ export function MfskLiveReceiverPanel({
             {operator.context?.myCall || operator.id}
           </option>)}
         </select>
-        <Button size="sm" variant="flat" onPress={()=>
+        <Button size="sm" variant="secondary" onPress={()=>
           window.dispatchEvent(new CustomEvent('openSettingsModal',{detail:{tab:'operator'}}))}>
           {t('codec.manageOperators')}
         </Button>
       </div>
-      <div className="rounded-xl border border-default-200 bg-content1 p-3 space-y-3">
+      <div className="rounded-xl border border-separator bg-surface p-3 space-y-3">
         <p className="text-sm font-medium">{t('codec.txTitle')} · {mode}{mode==='Q65'? ` (${activeSubmode})`:''}</p>
-        {mode==='MSK144' && <p className="text-xs text-default-500">{t('codec.mskFixedTxAf')}</p>}
-        {mode!=='WSPR' && <Input size="sm" label={t('codec.dxCall')}
+        {mode==='MSK144' && <p className="text-xs text-muted">{t('codec.mskFixedTxAf')}</p>}
+        {mode!=='WSPR' && <LabeledInput size="sm" label={t('codec.dxCall')}
           value={dxCall} onValueChange={setDxCall} maxLength={24}/>}
-        <Input size="sm" label={t('codec.message')} value={text} onValueChange={setText}
+        <LabeledInput size="sm" label={t('codec.message')} value={text} onValueChange={setText}
           isDisabled={txPending} maxLength={64}/>
         {(mode==='Q65'||mode==='MSK144') && <div className="flex flex-wrap gap-1">
           {(['cq','report','roger','rr73'] as const).map(kind=>
-            <Button key={kind} size="sm" variant="flat" isDisabled={!ownCall||txPending||
+            <Button key={kind} size="sm" variant="secondary" isDisabled={!ownCall||txPending||
               (kind==='cq'?!ownGrid:!dxCall.trim())}
               onPress={()=>useTxTemplate(kind)}>{t(`codec.template.${kind}`)}</Button>)}
         </div>}
-        {mode!=='MSK144' && <Input size="sm" type="number"
+        {mode!=='MSK144' && <LabeledInput size="sm" type="number"
           label={t('codec.txAfFrequency')} value={txFrequency}
           onValueChange={setTxFrequency}
           onBlur={() => {
@@ -578,12 +579,11 @@ export function MfskLiveReceiverPanel({
           }}
           isDisabled={txPending}/>} 
         {(mode==='Q65'||mode==='MSK144') && <div className="flex justify-end">
-          <Button size="sm" variant="light" className="min-w-8 px-2"
-            title={txMoreOpen?t('codec.lessSettings'):t('codec.moreSettings')}
+          <Button size="sm" variant="tertiary" className="min-w-8 px-2"
             aria-label={t('codec.moreSettings')} aria-expanded={txMoreOpen}
             onPress={()=>setTxMoreOpen(value=>!value)}>⋯</Button>
         </div>}
-        {txMoreOpen && <div className="space-y-3 rounded-md bg-default-50 p-2">
+        {txMoreOpen && <div className="space-y-3 rounded-md bg-surface-secondary p-2">
         {mode==='Q65' && <label className="text-xs flex gap-2 items-center">
           <input type="checkbox" checked={q65TxFirst}
             onChange={e=>{setQ65TxFirst(e.target.checked);saveTxOption({q65TxFirst:e.target.checked});}} disabled={txPending}/>
@@ -598,7 +598,7 @@ export function MfskLiveReceiverPanel({
               setMskPeriod(value);
               saveTxOption({mskPeriodSeconds:value});
             }}
-            className="rounded-md border border-default-300 bg-content1 px-3 py-2 text-sm">
+            className="rounded-md border border-border bg-surface px-3 py-2 text-sm">
             {[5,10,15,30].map(seconds=><option key={seconds} value={seconds}>{seconds}s</option>)}
           </select>
         </div>}
@@ -609,27 +609,27 @@ export function MfskLiveReceiverPanel({
         </label>}
         </div>}
         <div className="flex gap-2 items-center flex-wrap">
-          <Button size="sm" color="warning" isLoading={txPending}
+          <Button size="sm" className="text-warning" isPending={txPending}
             isDisabled={!mayArmRf||!receiverMatches||autoStatus?.enabled||txStatus.busy||!currentOperatorId||
               !text.trim()||txPending||txStopPending}
             onPress={transmit}>{t('codec.manualTx')}</Button>
           {(mode==='Q65'||mode==='MSK144'||mode==='WSPR') && (
-            autoActive ? <Button size="sm" color="warning" variant="flat"
-              isLoading={autoPending} isDisabled={autoPending}
+            autoActive ? <Button size="sm" variant="secondary" className="text-warning"
+              isPending={autoPending} isDisabled={autoPending}
               onPress={stopAutomaticTransmission}>STOP AUTO</Button>
-            : <Button size="sm" color="primary" variant="flat"
-              isLoading={autoPending}
+            : <Button size="sm" variant="primary"
+              isPending={autoPending}
               isDisabled={!mayArmRf||!receiverMatches||!currentOperatorId||txStatus.busy||autoPending||
                 (mode==='WSPR'&&!text.trim())}
               onPress={startAutomaticTransmission}>AUTO TX</Button>
           )}
-          <Button size="sm" variant="flat" isLoading={txStopPending}
+          <Button size="sm" variant="secondary" isPending={txStopPending}
             isDisabled={(!txPending&&!txStatus.busy)||txStopPending}
             onPress={stopTransmission}>{t('codec.stopTx')}</Button>
         </div>
         {!autoActive && (mode==='Q65'||mode==='MSK144'||mode==='WSPR') &&
           <p className="text-xs text-warning-600" role="status">{t('codec.autoNeedsStart')}</p>}
-        {autoActive && autoStatus?.pending && <p className="text-xs text-default-500" role="status">
+        {autoActive && autoStatus?.pending && <p className="text-xs text-muted" role="status">
           {t('codec.autoPending')}
         </p>}
         {autoActive && autoStatus?.lastError && <p className="text-xs text-danger" role="alert">
@@ -640,31 +640,30 @@ export function MfskLiveReceiverPanel({
         </p>}
         {txNotice && <p className="text-xs" role="status">{txNotice}</p>}
       </div>
-      {(mode==='Q65'||mode==='JTTY'||mode==='MSK144') && <section className="rounded-xl border border-default-200 bg-content1 p-3 space-y-2">
+      {(mode==='Q65'||mode==='JTTY'||mode==='MSK144') && <section className="rounded-xl border border-separator bg-surface p-3 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium">{t('codec.logTitle')}</p>
-          <Button size="sm" variant="light" className="min-w-8 px-2"
-            title={logOpen?t('codec.logCollapse'):t('codec.logExpand')}
+          <Button size="sm" variant="tertiary" className="min-w-8 px-2"
             aria-label={t('codec.logExpand')} aria-expanded={logOpen}
             onPress={()=>setLogOpen(value=>!value)}>⋯</Button>
         </div>
         {logOpen && <>
-        <p className="text-xs text-default-500">{t('codec.logManualOnly')}</p>
+        <p className="text-xs text-muted">{t('codec.logManualOnly')}</p>
         <div className="grid grid-cols-2 gap-2">
-          <Input size="sm" label={t('codec.dxGrid')} value={dxGrid} onValueChange={setDxGrid} maxLength={6}/>
-          <Input size="sm" label={t('codec.sentReport')} value={txReport} onValueChange={setTxReport} maxLength={16}/>
-          <Input size="sm" label={t('codec.receivedReport')} value={rxReport} onValueChange={setRxReport} maxLength={16}/>
-          <Input size="sm" type="number" label={t('codec.logFrequencyMHz')}
+          <LabeledInput size="sm" label={t('codec.dxGrid')} value={dxGrid} onValueChange={setDxGrid} maxLength={6}/>
+          <LabeledInput size="sm" label={t('codec.sentReport')} value={txReport} onValueChange={setTxReport} maxLength={16}/>
+          <LabeledInput size="sm" label={t('codec.receivedReport')} value={rxReport} onValueChange={setRxReport} maxLength={16}/>
+          <LabeledInput size="sm" type="number" label={t('codec.logFrequencyMHz')}
             value={frequencyMHz} onValueChange={setFrequencyMHz}
             placeholder={radioMode.currentRadioFrequency ?
               (radioMode.currentRadioFrequency/1_000_000).toFixed(6):'144.360'}/>
         </div>
-        <p className="text-xs text-default-500">{t('codec.logUtc')}:
+        <p className="text-xs text-muted">{t('codec.logUtc')}:
           {' '}{new Date(contactStartMs).toISOString().replace('T',' ').slice(0,19)} UTC</p>
         <div className="flex gap-2 flex-wrap">
-          <Button size="sm" variant="flat" onPress={()=>{setContactStartMs(Date.now());setQsoNotice(null);}}>
+          <Button size="sm" variant="secondary" onPress={()=>{setContactStartMs(Date.now());setQsoNotice(null);}}>
             {t('codec.logNewContact')}</Button>
-          <Button size="sm" color="primary" isLoading={qsoBusy}
+          <Button size="sm" variant="primary" isPending={qsoBusy}
             isDisabled={!currentOperatorId||!dxCall.trim()||qsoBusy}
             onPress={recordQso}>{t('codec.logConfirm')}</Button>
         </div>
@@ -672,6 +671,6 @@ export function MfskLiveReceiverPanel({
         {qsoNotice && <p className="text-xs" role="status">{qsoNotice}</p>}
       </section>}
       </>}
-    </CardBody>
+    </Card.Content>
   </Card>;
 }

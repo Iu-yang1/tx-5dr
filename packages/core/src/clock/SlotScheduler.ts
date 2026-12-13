@@ -10,6 +10,8 @@ interface ScheduledDecodeSession {
   mode: ModeDescriptor;
   depth: number;
   decoderTuning?: DecodeRequest['decoderTuning'];
+  ft8Decoder?: DecodeRequest['ft8Decoder'];
+  decodeStreamId?: string;
   cancelled: boolean;
   completed: boolean;
 }
@@ -102,6 +104,7 @@ export class SlotScheduler {
     getDecodeDepth?: (modeName?: string) => number,
     getDecoderTuning?: (modeName: 'FT8' | 'FT4') => DecodeRequest['decoderTuning'],
     now: () => number = () => Date.now(),
+    private readonly getFt8Receiver?: () => Pick<DecodeRequest, 'ft8Decoder' | 'decodeStreamId'>,
   ) {
     this.slotClock = slotClock;
     this.decodeQueue = decodeQueue;
@@ -176,6 +179,7 @@ export class SlotScheduler {
         startMs: slotInfo.startMs, mode: { ...mode, windowTiming: [...mode.windowTiming] },
         depth: Number.isInteger(configuredDepth) && configuredDepth >= 1 && configuredDepth <= 3 ? configuredDepth : 3,
         decoderTuning: this.getDecoderTuning?.(codecMode),
+        ...(codecMode === 'FT8' ? structuredClone(this.getFt8Receiver?.() ?? {}) : {}),
         cancelled: false, completed: false,
       };
       this.sessions.set(slotInfo.id, session);
@@ -206,7 +210,12 @@ export class SlotScheduler {
       const windowStartMs = slotInfo.startMs;
       const windowDurationMs = mode.slotMs + windowOffsetMs;
       const windowCount = mode.windowTiming.length;
-      const stage = resolveDecodeStage(mode, windowDurationMs, windowIdx, windowCount);
+      const finalWindow = windowIdx >= windowCount - 1;
+      const nativeStage = resolveDecodeStage(mode, windowDurationMs, windowIdx, windowCount);
+      // ft8rs has no N49 and needs a final N50 even for custom windows.
+      const stage = session.ft8Decoder?.backend === 'ft8rs'
+        ? (finalWindow || windowDurationMs >= 14_400 ? 50 : nativeStage === 41 ? 41 : 47)
+        : nativeStage;
       const decodeDepth = session.depth;
       const decisionDeadlineMs = slotInfo.startMs + mode.slotMs + mode.transmitTiming - mode.encodeAdvance - 500;
       logger.debug(`Window capture: window=${windowIdx}, start=slotStart, duration=${windowDurationMs}ms (offset=${windowOffsetMs >= 0 ? '+' : ''}${windowOffsetMs}ms)`);
@@ -240,7 +249,8 @@ export class SlotScheduler {
         decodeDepth,
         ...(session.decoderTuning ? { decoderTuning: session.decoderTuning } : {}),
         decodeSessionId: slotInfo.id,
-        decodeFinalWindow: windowIdx >= windowCount - 1,
+        decodeFinalWindow: finalWindow,
+        ...(session.ft8Decoder ? { ft8Decoder: session.ft8Decoder, decodeStreamId: session.decodeStreamId } : {}),
         decodeStage: stage,
         slotUtcSeconds: slotInfo.utcSeconds,
         slotStartMs: slotInfo.startMs,

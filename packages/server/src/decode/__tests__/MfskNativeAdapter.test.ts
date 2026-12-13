@@ -23,6 +23,9 @@ describe('experimental native codec ABI boundary', () => {
     const flatBundle = pathToFileURL(path.join(root, 'app', 'packages', 'server', 'dist', 'chunk-123.js')).href;
     const source = pathToFileURL(path.join(root, 'packages', 'server', 'src', 'decode', 'MfskNativeAdapter.ts')).href;
     expect(resolveMfskNativeModulePath(flatBundle, addon)).toBe(addon);
+    expect(resolveMfskNativeModulePath(flatBundle)).toBe(addon);
+    const bundledPreflight = pathToFileURL(path.join(root, 'app', 'packages', 'server', 'dist', 'scripts', 'check-native-modules.js')).href;
+    expect(resolveMfskNativeModulePath(bundledPreflight)).toBe(addon);
     expect(resolveMfskNativeModulePath(source)).toBe(path.join(root, 'packages', 'mfsk-native', 'mfsk-native.node'));
     expect(() => resolveMfskNativeModulePath(flatBundle, 'relative.node')).toThrow(/absolute/);
   });

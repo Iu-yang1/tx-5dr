@@ -117,6 +117,8 @@ export enum WSMessageType {
   CLIENT_COUNT_CHANGED = 'clientCountChanged',
   CLOCK_STATUS_CHANGED = 'clockStatusChanged',
   RIGCTLD_STATUS = 'rigctldStatus',
+  /** Announcements were published, edited, withdrawn or deleted; clients fetch what they may see. */
+  ANNOUNCEMENTS_CHANGED = 'announcementsChanged',
   
   // ===== 电台操作员管理 =====
   GET_OPERATORS = 'getOperators',
@@ -185,6 +187,7 @@ export enum WSMessageType {
   START_TUNE_TONE = 'startTuneTone',
   STOP_TUNE_TONE = 'stopTuneTone',
   TUNE_TONE_STATUS_CHANGED = 'tuneToneStatusChanged',
+  TX_FAULT_CHANGED = 'txFaultChanged',
 
   // ===== 电台数值表 =====
   METER_DATA = 'meterData',
@@ -474,10 +477,12 @@ export type TuneToneStartPayload = z.infer<typeof TuneToneStartPayloadSchema>;
 /**
  * How a tune carrier is produced:
  * - `audio-tone`: TX-5DR keys PTT and transmits a sine tone at the normal drive level.
+ * - `cw-key`: the configured CW key is held down without PTT or audio.
+ * - `cw-morse`: Hamlib sends repeated T characters, with gaps between dashes.
  * - `radio-tune`: the radio software's own TUNE function generates the carrier and
  *   applies its tune power; TX-5DR only switches it on and off.
  */
-export const TuneMethodSchema = z.enum(['audio-tone', 'radio-tune']);
+export const TuneMethodSchema = z.enum(['audio-tone', 'radio-tune', 'cw-key', 'cw-morse']);
 export type TuneMethod = z.infer<typeof TuneMethodSchema>;
 
 export const TuneToneStatusSchema = z.object({
@@ -495,6 +500,33 @@ export const TuneToneStatusSchema = z.object({
 });
 export type TuneToneStatus = z.infer<typeof TuneToneStatusSchema>;
 export type TuneToneErrorStage = NonNullable<TuneToneStatus['errorStage']>;
+
+/**
+ * Evidence that a transmission broke the station's links. Ordered by when
+ * each was first observed in the current fault.
+ * - radio-connection-lost: CAT connection dropped while keyed or just after
+ * - audio-output-lost: the TX audio device disappeared while keyed
+ * - ptt-release-unconfirmed: PTT-off could not be confirmed
+ */
+export const TxFaultSignalSchema = z.enum(['radio-connection-lost', 'audio-output-lost', 'ptt-release-unconfirmed']);
+export type TxFaultSignal = z.infer<typeof TxFaultSignalSchema>;
+
+/**
+ * Transmission fault state owned by the server. While `active`, every transmit
+ * path is held until an operator acknowledges the fault; presentation and
+ * wording belong to the client.
+ */
+export const TxFaultStatusSchema = z.object({
+  active: z.boolean(),
+  /** Epoch ms of the first signal of the current fault. */
+  detectedAt: z.number().nullable(),
+  signals: z.array(TxFaultSignalSchema),
+  /** Faults (including the current one) detected in the recent window. */
+  recentOccurrences: z.number().int().nonnegative(),
+  /** Name of the TX audio device that disappeared, when known. */
+  audioDeviceName: z.string().nullable(),
+});
+export type TxFaultStatus = z.infer<typeof TxFaultStatusSchema>;
 
 export const SquelchStatusSchema = z.object({
   supported: z.boolean(),
@@ -1367,6 +1399,14 @@ export const WSServerHandshakeCompleteMessageSchema = WSBaseMessageSchema.extend
   }),
 });
 
+/**
+ * Handshake feature: the server announces every discard of its decode history
+ * with a `slotPacksReset` start/complete pair, so clients must not clear their
+ * slot history on `frequencyChanged`. Clients of servers without it keep the
+ * older clear-on-frequency-change behaviour.
+ */
+export const SLOT_PACKS_RESET_ON_CLEAR_FEATURE = 'slotPacksResetOnClear';
+
 export const WSSlotPacksResetMessageSchema = WSBaseMessageSchema.extend({
   type: z.literal(WSMessageType.SLOT_PACKS_RESET),
   data: z.object({
@@ -1606,6 +1646,8 @@ export const WSRadioDisconnectedDuringTransmissionMessageSchema = WSBaseMessageS
     reason: z.string(),
     message: z.string(),
     recommendation: z.string(),
+    /** False when the PTT-off could not be confirmed and transmit stays blocked. */
+    pttReleaseConfirmed: z.boolean().optional(),
   }),
 });
 
@@ -1731,6 +1773,16 @@ export const WSTuneToneStatusChangedMessageSchema = WSBaseMessageSchema.extend({
 });
 
 export type WSTuneToneStatusChangedMessage = z.infer<typeof WSTuneToneStatusChangedMessageSchema>;
+
+/**
+ * 发射故障状态（服务端到客户端）
+ */
+export const WSTxFaultChangedMessageSchema = WSBaseMessageSchema.extend({
+  type: z.literal(WSMessageType.TX_FAULT_CHANGED),
+  data: TxFaultStatusSchema,
+});
+
+export type WSTxFaultChangedMessage = z.infer<typeof WSTxFaultChangedMessageSchema>;
 
 /**
  * 电台数值表数据消息（服务端到客户端）
@@ -2119,6 +2171,7 @@ export const WSMessageSchema = z.discriminatedUnion('type', [
   WSStartTuneToneMessageSchema,
   WSStopTuneToneMessageSchema,
   WSTuneToneStatusChangedMessageSchema,
+  WSTxFaultChangedMessageSchema,
 
   // 电台数值表消息
   WSMeterDataMessageSchema,
@@ -2304,6 +2357,7 @@ export interface DigitalRadioEngineEvents {
   // PTT状态控制事件
   pttStatusChanged: (data: PTTStatus) => void;
   tuneToneStatusChanged: (data: TuneToneStatus) => void;
+  txFaultChanged: (data: TxFaultStatus) => void;
   imageRadioStatus: (data: ImageRadioStatus) => void;
   imageRxEvent: (data: ImageRxEvent) => void;
   sstvTxStatus: (data: SstvTxStatus) => void;
@@ -2392,6 +2446,7 @@ export interface DigitalRadioEngineEvents {
   pluginRuntimeLog: (data: PluginRuntimeLogEntry) => void;
   pluginRuntimeLogHistory: (data: PluginRuntimeLogHistoryPayload) => void;
   rigctldStatus: (data: import('./rigctld.schema.js').RigctldStatus) => void;
+  announcementsChanged: (data: import('./announcement.schema.js').AnnouncementsChangedEvent) => void;
   pluginPagePush: (data: {
     pluginName: string;
     pageId: string;

@@ -93,6 +93,14 @@ describe('native module check result handling', () => {
     expect(isDegradableNativeModuleCheckFailure(result)).toBe(true);
   });
 
+  it('keeps MFSK available when only the optional FT8RS receiver fails', () => {
+    const result = buildNativeModuleCheckExitResult({ code: 0, signal: null, lastChecking: null, modules: [
+      { name: 'mfsk-native', ok: true }, { name: '@boybook/ft8rs-node', ok: false, error: 'receiver unavailable' },
+    ] });
+    expect(isDegradableNativeModuleCheckFailure(result)).toBe(true);
+    expect(isDegradableNativeModuleCheckFailure({ ...result, modules: [{ name: 'mfsk-native', ok: false }] })).toBe(false);
+  });
+
   it('allows onnxruntime-node to degrade only on Intel macOS (darwin-x64)', () => {
     const result = buildNativeModuleCheckExitResult({
       code: 0,

@@ -24,6 +24,7 @@ export const WS_MESSAGE_EVENT_MAP: Record<string, string> = {
   [WSMessageType.CLIENT_COUNT_CHANGED]: 'clientCountChanged',
   [WSMessageType.CLOCK_STATUS_CHANGED]: 'clockStatusChanged',
   [WSMessageType.RIGCTLD_STATUS]: 'rigctldStatus',
+  [WSMessageType.ANNOUNCEMENTS_CHANGED]: 'announcementsChanged',
 
   // Image radio events
   [WSMessageType.IMAGE_RADIO_STATUS]: 'imageRadioStatus',
@@ -62,6 +63,7 @@ export const WS_MESSAGE_EVENT_MAP: Record<string, string> = {
   // PTT状态相关事件
   [WSMessageType.PTT_STATUS_CHANGED]: 'pttStatusChanged',
   [WSMessageType.TUNE_TONE_STATUS_CHANGED]: 'tuneToneStatusChanged',
+  [WSMessageType.TX_FAULT_CHANGED]: 'txFaultChanged',
 
   // 电台实际静噪状态事件
   [WSMessageType.SQUELCH_STATUS_CHANGED]: 'squelchStatusChanged',

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyPublicationRetry } from '../verify-publication-retry.mjs';
+import { readFileSync } from 'node:fs';
+import { REQUIRED_RELEASE_JOBS, verifyPublicationRetry } from '../verify-publication-retry.mjs';
 
 const run = { path: '.github/workflows/release.yml', repository: { full_name: 'boybook/tx-5dr' }, event: 'push', status: 'completed', head_branch: 'v1.0.0', head_sha: 'a'.repeat(40) };
 const names = ['verify', 'code-quality / code-quality', 'docker / build', 'android / Build Android Runtime (Linux arm64)', ...['arm64','amd64'].map(arch=>`server / Build Server Package (Linux ${arch})`),
@@ -10,7 +11,17 @@ test('allows failed publication only when every original product gate passed',()
   assert.deepEqual(verifyPublicationRetry(run,[...jobs,{name:'publish',conclusion:'failure'}],'boybook/tx-5dr'),{sha:run.head_sha,tag:'v1.0.0'});
   assert.throws(()=>verifyPublicationRetry(run,jobs.slice(1),'boybook/tx-5dr'));
   assert.throws(()=>verifyPublicationRetry(run,jobs.map((j,i)=>i?j:{...j,conclusion:'failure'}),'boybook/tx-5dr'));
+  assert.deepEqual(verifyPublicationRetry({...run,event:'workflow_dispatch'},jobs,'boybook/tx-5dr'),{sha:run.head_sha,tag:'v1.0.0'});
   assert.throws(()=>verifyPublicationRetry({...run,event:'pull_request'},jobs,'boybook/tx-5dr'));
   assert.throws(()=>verifyPublicationRetry({...run,head_branch:'main'},jobs,'boybook/tx-5dr'));
   assert.throws(()=>verifyPublicationRetry(run,jobs,'other/repository'));
+});
+
+test('retry requires exactly the desktop jobs from the full release matrix', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/app-release.yml', import.meta.url), 'utf8');
+  const jsonArrays = [...workflow.matchAll(/'((?:\[\{"os":)[^']+)'/g)].map(match => JSON.parse(match[1]));
+  const matrix = jsonArrays.reduce((largest, current) => current.length > largest.length ? current : largest, []);
+  assert.ok(matrix.length > 1, 'full desktop release matrix not found');
+  const expected = matrix.map(({ os, platform, arch, artifact_name }) => `app / build (${os}, ${platform}, ${arch}, ${artifact_name})`);
+  assert.deepEqual(REQUIRED_RELEASE_JOBS.filter(name => name.startsWith('app / ')).sort(), expected.sort());
 });

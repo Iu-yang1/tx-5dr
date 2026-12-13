@@ -166,8 +166,29 @@ export const FrameDecoderTuningSchema = z.object({
 
 export type FrameDecoderTuning = z.infer<typeof FrameDecoderTuningSchema>;
 
+/** FT8 receiver choice. Both receivers use the existing MFSK transmitter. */
+export const FT8RS_PROFILES = ['wsjtx', 'wsjtx-plus', 'jtdx', 'hybrid', 'dx'] as const;
+export const Ft8DxCallSchema = z.string().trim().toUpperCase().max(11)
+  .regex(/^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]+(?:\/[A-Z0-9]+)*$/);
+export const Ft8DecoderSchema = z.union([
+  z.object({ backend: z.literal('mfsk-native') }).strict(),
+  z.object({ backend: z.literal('ft8rs'), profile: z.enum(['wsjtx', 'wsjtx-plus', 'jtdx', 'hybrid']).default('hybrid') }).strict(),
+  z.object({ backend: z.literal('ft8rs'), profile: z.literal('dx'), dxCall: Ft8DxCallSchema }).strict(),
+]);
+export type Ft8Decoder = z.infer<typeof Ft8DecoderSchema>;
+
+/** The public UI offers two deterministic, full-band ft8rs tiers. Older
+ * profile values remain readable but resolve to the maximum tier. */
+export function resolveFt8rsPreset(receiver?: Ft8Decoder) {
+  if (receiver?.backend !== 'ft8rs') return undefined;
+  return receiver.profile === 'wsjtx'
+    ? { profile: 'wsjtx' as const, decodeDepth: 1 as const, windows: [...FT8_WINDOW_PRESETS.minimum] }
+    : { profile: 'hybrid' as const, decodeDepth: 3 as const, windows: [...FT8_WINDOW_PRESETS.balanced] };
+}
+
 /** Per-mode decode-window presets and optional custom timing windows. */
 export const DecodeWindowSettingsSchema = z.object({
+  ft8Decoder: Ft8DecoderSchema.optional(),
   /** Global WSJT-X compatible decode depth: 1=Fast, 2=Normal, 3=Deep. */
   decodeDepth: z.number().int().min(1).max(3).optional(),
   ft8: z.object({
@@ -189,6 +210,7 @@ export const DecodeWindowSettingsSchema = z.object({
 export type DecodeWindowSettings = z.infer<typeof DecodeWindowSettingsSchema>;
 
 export const DEFAULT_DECODE_WINDOW_SETTINGS: DecodeWindowSettings = {
+  ft8Decoder: { backend: 'mfsk-native' },
   decodeDepth: 3,
   ft8: {
     preset: 'maximum', decodeDepth: 3,
@@ -211,6 +233,9 @@ export function resolveWindowTiming(
   if (!settings) return null;
 
   const modeKey = modeName.toUpperCase();
+
+  const ft8rs = modeKey === 'FT8' ? resolveFt8rsPreset(settings.ft8Decoder) : undefined;
+  if (ft8rs) return ft8rs.windows;
 
   if (modeKey === 'FT8' && settings.ft8) {
     const { preset, customWindowTiming } = settings.ft8;
