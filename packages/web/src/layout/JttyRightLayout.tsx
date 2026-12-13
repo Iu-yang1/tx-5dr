@@ -31,7 +31,7 @@ export const JttyRightLayout: React.FC = () => {
     <div className="flex shrink-0 items-center justify-between gap-2 px-2 py-2 md:px-4">
       <span className="text-sm font-semibold">{t('jtty.workbench.qsoTitle')}</span>
       <div className="flex items-center gap-1">
-        <Button variant="light" size="sm" isDisabled={!currentOperatorId}
+        <Button variant="tertiary" size="sm" isDisabled={!currentOperatorId}
           onPress={() => currentOperatorId && openLogbookWindow({ operatorId: currentOperatorId })}>
           {t('jtty.workbench.logbook')}
         </Button>

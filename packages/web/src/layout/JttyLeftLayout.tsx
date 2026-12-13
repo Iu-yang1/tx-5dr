@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, CardBody } from '@heroui/react';
+import { Card } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { SpectrumDisplay } from '../components/radio/spectrum/SpectrumDisplay';
 import { RadioMetersPanel } from '../components/radio/control/RadioMetersPanel';
@@ -32,10 +32,10 @@ export const JttyLeftLayout: React.FC = () => {
       <ClockDisplay />
     </div>
     <div className="flex flex-1 min-h-0 flex-col gap-2 overflow-y-auto px-2 pb-2 md:px-5 md:pb-4">
-      <Card shadow="sm" className="shrink-0 overflow-hidden">
-        <CardBody className="p-0">
+      <Card className="shrink-0 overflow-hidden">
+        <Card.Content className="p-0">
           <SpectrumDisplay height={isMobile ? 80 : isShort ? 72 : 120} />
-        </CardBody>
+        </Card.Content>
       </Card>
       {!isShort && <RadioMetersPanel className="shrink-0" enableAlcOverLimitPrompt={false} />}
       {isMobile && <JttyMobileQsoBar />}

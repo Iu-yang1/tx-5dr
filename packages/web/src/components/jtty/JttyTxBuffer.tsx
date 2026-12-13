@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button, Input } from '@heroui/react';
+import { Button } from '@heroui/react';
+import { LabeledInput } from '../common/ForkFormFields';
 import { useTranslation } from 'react-i18next';
 import { useJtty } from '../../hooks/useJtty';
 
@@ -16,7 +17,7 @@ export function JttyTxBuffer() {
       <span role="status" className="text-xs text-default-500" data-testid="jtty-tx-phase">
         {t('jtty.workbench.phase.' + txPhase)}
       </span>
-      <Input size="sm" type="number" min={100} max={5500} step={1}
+      <LabeledInput size="sm" type="number" min={100} max={5500} step={1}
         className="w-28" aria-label={t('jtty.workbench.af')} endContent="Hz"
         value={afHz} onValueChange={setAfHz} />
     </div>
@@ -34,9 +35,9 @@ export function JttyTxBuffer() {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-[11px] text-default-500">{text.length}/64</span>
       <div className="flex gap-2">
-        <Button size="sm" color="primary" isDisabled={!canTransmit || busy || !text.trim()}
+        <Button size="sm" variant="primary" isDisabled={!canTransmit || busy || !text.trim()}
           onPress={transmit}>{t('jtty.workbench.send')}</Button>
-        <Button size="sm" color="danger" variant="flat" isDisabled={!busy}
+        <Button size="sm" variant="danger-soft" isDisabled={!busy}
           onPress={() => void stop()}>{t('jtty.workbench.stop')}</Button>
       </div>
     </div>

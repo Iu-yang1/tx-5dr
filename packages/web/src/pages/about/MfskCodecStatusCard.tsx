@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Card, CardBody, Input } from '@heroui/react';
+import { Button, Card } from '@heroui/react';
+import { LabeledInput } from '../../components/common/ForkFormFields';
 import { useTranslation } from 'react-i18next';
 import { api } from '@tx5dr/core';
 import type { DigitalCodecMode, MfskCodecProbeResponse, MfskCodecSimulationResponse, Q65Submode } from '@tx5dr/contracts';
@@ -49,8 +50,8 @@ export function MfskCodecStatusCard() {
   }, []);
 
   if (!status) return null;
-  return <Card shadow="none">
-    <CardBody className="gap-3 px-6 py-5">
+  return <Card>
+    <Card.Content className="gap-3 px-6 py-5">
       <h2 className="text-base font-semibold">{t('codec.title')}</h2>
       <p className="text-xs text-default-500">{t('codec.virtualOnly')}</p>
       {status.version && <p className="text-xs text-default-400">{status.version}</p>}
@@ -83,9 +84,9 @@ export function MfskCodecStatusCard() {
             </select>
           </>}
         </div>
-        <Input label={t('codec.message')} value={message} onValueChange={setMessage}
+        <LabeledInput label={t('codec.message')} value={message} onValueChange={setMessage}
           maxLength={64} isDisabled={busy} size="sm" />
-        <Button color="primary" size="sm" isLoading={busy}
+        <Button variant="primary" size="sm" isPending={busy}
           isDisabled={!message.trim() || busy || !status.capabilities.some(c=>c.mode===mode && c.encoderReady)}
           onPress={simulate}>
           {t('codec.run')}
@@ -103,6 +104,6 @@ export function MfskCodecStatusCard() {
         <p className="text-xs text-default-500">{t('codec.simNote')}</p>
       </div>
 
-    </CardBody>
+    </Card.Content>
   </Card>;
 }

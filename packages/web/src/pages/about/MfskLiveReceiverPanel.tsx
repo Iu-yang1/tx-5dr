@@ -4,7 +4,8 @@ import {
   extractCqCallsign,
   type NativeDigitalSelection,
 } from '../../components/radio/digital/nativeDigitalSelection';
-import { Button, Card, CardBody, Input } from '@heroui/react';
+import { Button, Card } from '@heroui/react';
+import { LabeledInput } from '../../components/common/ForkFormFields';
 import { formatDecodedAfHz, formatDecodedSnr } from '../../components/radio/digital/decodeValueFormat';
 import { DECODE_PREFERENCES_CHANGED_EVENT, loadNativeDecodePreferences, saveNativeDecodePreferences, type NativeDecodePreferences, type NativeDigitalMode } from '../../components/radio/digital/digitalDecodePreferences';
 import { useTranslation } from 'react-i18next';
@@ -427,8 +428,8 @@ export function MfskLiveReceiverPanel({
       .finally(()=>setTxStopPending(false));
   };
 
-  return <Card shadow="none" className="h-full min-h-0 overflow-hidden bg-transparent">
-    <CardBody className={surface==='receiver'
+  return <Card className="h-full min-h-0 overflow-hidden bg-transparent">
+    <Card.Content className={surface==='receiver'
       ? 'flex h-full min-h-0 flex-col gap-2 p-1'
       : 'h-full min-h-0 overflow-y-auto overscroll-contain gap-3 p-2'}>
       {surface==='receiver' && <>
@@ -440,19 +441,19 @@ export function MfskLiveReceiverPanel({
           disabled={busy}>
           {Q65SubmodeSchema.options.map(m=><option key={m} value={m}>{m}</option>)}
         </select>}
-        <Input size="sm" className="w-32" type="number"
+        <LabeledInput size="sm" className="w-32" type="number"
           label={t('codec.afFrequency')} value={frequency} onValueChange={setFrequency}
           isDisabled={busy}/>
-        <Button size="sm" color="primary" onPress={()=>run(true)}
-          isDisabled={busy||!maySwitchMode} isLoading={busy}>
+        <Button size="sm" variant="primary" onPress={()=>run(true)}
+          isDisabled={busy||!maySwitchMode} isPending={busy}>
           {status?.running?t('codec.applyRx'):t('codec.startRx')}
         </Button>
-        <Button size="sm" variant="flat" onPress={()=>run(false)}
+        <Button size="sm" variant="secondary" onPress={()=>run(false)}
           isDisabled={busy||!maySwitchMode||!status?.running}>{t('codec.stopRx')}</Button>
         <span className="text-xs text-default-500">
           {status?.ready?t('codec.liveReady'):status?.running?t('codec.liveStarting'):t('codec.liveStopped')}
         </span>
-        <Button size="sm" variant="light" className="ml-auto min-w-8 px-2"
+        <Button size="sm" variant="tertiary" className="ml-auto min-w-8 px-2"
           title={rxMoreOpen?t('codec.lessSettings'):t('codec.moreSettings')}
           aria-label={t('codec.moreSettings')} aria-expanded={rxMoreOpen}
           onPress={()=>setRxMoreOpen(value=>!value)}>⋯</Button>
@@ -465,13 +466,13 @@ export function MfskLiveReceiverPanel({
         {mode==='Q65' && <section className="rounded-md border border-default-200 p-2 space-y-2">
           <p className="text-xs font-medium">{t('codec.apTitle')}</p>
           <div className="grid grid-cols-2 gap-2">
-            <Input size="sm" maxLength={24} value={apMyCall} onValueChange={setApMyCall}
+            <LabeledInput size="sm" maxLength={24} value={apMyCall} onValueChange={setApMyCall}
               label={t('codec.apMyCall')}/>
-            <Input size="sm" maxLength={6} value={apMyGrid} onValueChange={setApMyGrid}
+            <LabeledInput size="sm" maxLength={6} value={apMyGrid} onValueChange={setApMyGrid}
               label={t('codec.apMyGrid')}/>
-            <Input size="sm" maxLength={24} value={apDxCall} onValueChange={setApDxCall}
+            <LabeledInput size="sm" maxLength={24} value={apDxCall} onValueChange={setApDxCall}
               label={t('codec.apDxCall')}/>
-            <Input size="sm" maxLength={6} value={apDxGrid} onValueChange={setApDxGrid}
+            <LabeledInput size="sm" maxLength={6} value={apDxGrid} onValueChange={setApDxGrid}
               label={t('codec.apDxGrid')}/>
           </div>
           <div className="flex flex-wrap gap-2 items-center">
@@ -484,7 +485,7 @@ export function MfskLiveReceiverPanel({
             </select>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="flat" isLoading={apApplying}
+            <Button size="sm" variant="secondary" isPending={apApplying}
               isDisabled={apApplying||!status?.ready||status.mode!=='Q65'}
               onPress={updateAp}>{t('codec.apApply')}</Button>
             <span className="text-xs text-default-500">{apNotice}</span>
@@ -551,7 +552,7 @@ export function MfskLiveReceiverPanel({
             {operator.context?.myCall || operator.id}
           </option>)}
         </select>
-        <Button size="sm" variant="flat" onPress={()=>
+        <Button size="sm" variant="secondary" onPress={()=>
           window.dispatchEvent(new CustomEvent('openSettingsModal',{detail:{tab:'operator'}}))}>
           {t('codec.manageOperators')}
         </Button>
@@ -559,17 +560,17 @@ export function MfskLiveReceiverPanel({
       <div className="rounded-xl border border-default-200 bg-content1 p-3 space-y-3">
         <p className="text-sm font-medium">{t('codec.txTitle')} · {mode}{mode==='Q65'? ` (${activeSubmode})`:''}</p>
         {mode==='MSK144' && <p className="text-xs text-default-500">{t('codec.mskFixedTxAf')}</p>}
-        {mode!=='WSPR' && <Input size="sm" label={t('codec.dxCall')}
+        {mode!=='WSPR' && <LabeledInput size="sm" label={t('codec.dxCall')}
           value={dxCall} onValueChange={setDxCall} maxLength={24}/>}
-        <Input size="sm" label={t('codec.message')} value={text} onValueChange={setText}
+        <LabeledInput size="sm" label={t('codec.message')} value={text} onValueChange={setText}
           isDisabled={txPending} maxLength={64}/>
         {(mode==='Q65'||mode==='MSK144') && <div className="flex flex-wrap gap-1">
           {(['cq','report','roger','rr73'] as const).map(kind=>
-            <Button key={kind} size="sm" variant="flat" isDisabled={!ownCall||txPending||
+            <Button key={kind} size="sm" variant="secondary" isDisabled={!ownCall||txPending||
               (kind==='cq'?!ownGrid:!dxCall.trim())}
               onPress={()=>useTxTemplate(kind)}>{t(`codec.template.${kind}`)}</Button>)}
         </div>}
-        {mode!=='MSK144' && <Input size="sm" type="number"
+        {mode!=='MSK144' && <LabeledInput size="sm" type="number"
           label={t('codec.txAfFrequency')} value={txFrequency}
           onValueChange={setTxFrequency}
           onBlur={() => {
@@ -578,7 +579,7 @@ export function MfskLiveReceiverPanel({
           }}
           isDisabled={txPending}/>} 
         {(mode==='Q65'||mode==='MSK144') && <div className="flex justify-end">
-          <Button size="sm" variant="light" className="min-w-8 px-2"
+          <Button size="sm" variant="tertiary" className="min-w-8 px-2"
             title={txMoreOpen?t('codec.lessSettings'):t('codec.moreSettings')}
             aria-label={t('codec.moreSettings')} aria-expanded={txMoreOpen}
             onPress={()=>setTxMoreOpen(value=>!value)}>⋯</Button>
@@ -609,21 +610,21 @@ export function MfskLiveReceiverPanel({
         </label>}
         </div>}
         <div className="flex gap-2 items-center flex-wrap">
-          <Button size="sm" color="warning" isLoading={txPending}
+          <Button size="sm" className="text-warning" isPending={txPending}
             isDisabled={!mayArmRf||!receiverMatches||autoStatus?.enabled||txStatus.busy||!currentOperatorId||
               !text.trim()||txPending||txStopPending}
             onPress={transmit}>{t('codec.manualTx')}</Button>
           {(mode==='Q65'||mode==='MSK144'||mode==='WSPR') && (
-            autoActive ? <Button size="sm" color="warning" variant="flat"
-              isLoading={autoPending} isDisabled={autoPending}
+            autoActive ? <Button size="sm" variant="secondary" className="text-warning"
+              isPending={autoPending} isDisabled={autoPending}
               onPress={stopAutomaticTransmission}>STOP AUTO</Button>
-            : <Button size="sm" color="primary" variant="flat"
-              isLoading={autoPending}
+            : <Button size="sm" variant="primary" variant="secondary"
+              isPending={autoPending}
               isDisabled={!mayArmRf||!receiverMatches||!currentOperatorId||txStatus.busy||autoPending||
                 (mode==='WSPR'&&!text.trim())}
               onPress={startAutomaticTransmission}>AUTO TX</Button>
           )}
-          <Button size="sm" variant="flat" isLoading={txStopPending}
+          <Button size="sm" variant="secondary" isPending={txStopPending}
             isDisabled={(!txPending&&!txStatus.busy)||txStopPending}
             onPress={stopTransmission}>{t('codec.stopTx')}</Button>
         </div>
@@ -643,7 +644,7 @@ export function MfskLiveReceiverPanel({
       {(mode==='Q65'||mode==='JTTY'||mode==='MSK144') && <section className="rounded-xl border border-default-200 bg-content1 p-3 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium">{t('codec.logTitle')}</p>
-          <Button size="sm" variant="light" className="min-w-8 px-2"
+          <Button size="sm" variant="tertiary" className="min-w-8 px-2"
             title={logOpen?t('codec.logCollapse'):t('codec.logExpand')}
             aria-label={t('codec.logExpand')} aria-expanded={logOpen}
             onPress={()=>setLogOpen(value=>!value)}>⋯</Button>
@@ -651,10 +652,10 @@ export function MfskLiveReceiverPanel({
         {logOpen && <>
         <p className="text-xs text-default-500">{t('codec.logManualOnly')}</p>
         <div className="grid grid-cols-2 gap-2">
-          <Input size="sm" label={t('codec.dxGrid')} value={dxGrid} onValueChange={setDxGrid} maxLength={6}/>
-          <Input size="sm" label={t('codec.sentReport')} value={txReport} onValueChange={setTxReport} maxLength={16}/>
-          <Input size="sm" label={t('codec.receivedReport')} value={rxReport} onValueChange={setRxReport} maxLength={16}/>
-          <Input size="sm" type="number" label={t('codec.logFrequencyMHz')}
+          <LabeledInput size="sm" label={t('codec.dxGrid')} value={dxGrid} onValueChange={setDxGrid} maxLength={6}/>
+          <LabeledInput size="sm" label={t('codec.sentReport')} value={txReport} onValueChange={setTxReport} maxLength={16}/>
+          <LabeledInput size="sm" label={t('codec.receivedReport')} value={rxReport} onValueChange={setRxReport} maxLength={16}/>
+          <LabeledInput size="sm" type="number" label={t('codec.logFrequencyMHz')}
             value={frequencyMHz} onValueChange={setFrequencyMHz}
             placeholder={radioMode.currentRadioFrequency ?
               (radioMode.currentRadioFrequency/1_000_000).toFixed(6):'144.360'}/>
@@ -662,9 +663,9 @@ export function MfskLiveReceiverPanel({
         <p className="text-xs text-default-500">{t('codec.logUtc')}:
           {' '}{new Date(contactStartMs).toISOString().replace('T',' ').slice(0,19)} UTC</p>
         <div className="flex gap-2 flex-wrap">
-          <Button size="sm" variant="flat" onPress={()=>{setContactStartMs(Date.now());setQsoNotice(null);}}>
+          <Button size="sm" variant="secondary" onPress={()=>{setContactStartMs(Date.now());setQsoNotice(null);}}>
             {t('codec.logNewContact')}</Button>
-          <Button size="sm" color="primary" isLoading={qsoBusy}
+          <Button size="sm" variant="primary" isPending={qsoBusy}
             isDisabled={!currentOperatorId||!dxCall.trim()||qsoBusy}
             onPress={recordQso}>{t('codec.logConfirm')}</Button>
         </div>
@@ -672,6 +673,6 @@ export function MfskLiveReceiverPanel({
         {qsoNotice && <p className="text-xs" role="status">{qsoNotice}</p>}
       </section>}
       </>}
-    </CardBody>
+    </Card.Content>
   </Card>;
 }

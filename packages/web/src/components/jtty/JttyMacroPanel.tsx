@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Chip } from '@heroui/react';
+import { StatusChip } from '../common/ForkFormFields';
 import { faKeyboard } from '@fortawesome/free-solid-svg-icons';
 import { useCurrentOperatorId, useOperators } from '../../store/radioStore';
 import { useJtty } from '../../hooks/useJtty';
@@ -82,7 +82,7 @@ export function JttyMacroPanel() {
 
   return <KeyboardMacroPanel
     embedded layout="grid" i18n={MACRO_I18N} icon={faKeyboard}
-    statusChip={busy ? <Chip size="sm" color="warning" variant="flat">JTTY TX</Chip> : undefined}
+    statusChip={busy ? <StatusChip size="sm" variant="secondary" className="text-warning">JTTY TX</StatusChip> : undefined}
     inputArea={<JttyTxBuffer />}
     macro={macro} shortcuts={shortcuts} placeholders={placeholders}
     isBusy={busy} activeSlotId={activeSlotId}

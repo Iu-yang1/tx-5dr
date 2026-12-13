@@ -36,7 +36,7 @@ describe('settings navigation', () => {
     const viewerGroups = getVisibleSettingsGroups(viewer).map((group) => group.id);
     expect(viewerGroups).toEqual(['interface', 'advanced']);
     expect(getVisibleSettingsGroups(viewer).find((group) => group.id === 'advanced')?.pages).toEqual(['about']);
-    expect(getVisibleSettingsGroups(admin).flatMap((group) => group.pages)).toHaveLength(21);
+    expect(getVisibleSettingsGroups(admin).flatMap((group) => group.pages)).toHaveLength(22);
   });
 
   it('separates decoding and time sync while preserving old links and permissions', () => {
@@ -56,5 +56,8 @@ describe('settings navigation', () => {
     }
     expect(settingsPageUsesFooterSave('remote_access')).toBe(true);
     expect(settingsPageUsesFooterSave('operator')).toBe(true);
+    expect(settingsPageUsesFooterSave('n1mm')).toBe(true);
+    expect(resolveSettingsTab('n1mm', admin)).toBe('n1mm');
+    expect(resolveSettingsTab('n1mm', operator)).toBe('operator');
   });
 });

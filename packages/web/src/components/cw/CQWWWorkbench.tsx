@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Chip, Input } from '@heroui/react';
+import { Button } from '@heroui/react';
+import { LabeledInput, StatusChip } from '../common/ForkFormFields';
 import { useTranslation } from 'react-i18next';
 import { api, getBandFromFrequency } from '@tx5dr/core';
 import { setRadioFrequencyWithIntent } from '../../utils/radioFrequencyIntent';
@@ -120,49 +121,49 @@ export function CQWWWorkbench() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto p-1" aria-label="CQ WW CW Workbench">
       <div className="flex flex-wrap items-center gap-1 text-xs">
-        <Chip size="sm" variant="flat" color={fresh ? 'success' : 'default'}>N1MM {fresh ? 'RX' : '—'}</Chip>
-        <Chip size="sm" variant="flat" color={snapshot?.cat?.clients ? 'success' : 'default'}>CAT {snapshot?.cat?.clients ?? 0}</Chip>
-        <Chip size="sm" variant="flat" color={snapshot?.winkey?.opened?'success':'default'}>WK {snapshot?.winkey?.busy?'TX':snapshot?.winkey?.opened?'ON':'—'}</Chip>
-        <Chip size="sm" variant="flat" color={entry?.online?'success':'default'}>ENTRY {entry?.online?'ON':'—'}</Chip>
+        <StatusChip size="sm" variant="secondary" color={fresh ? 'success' : 'default'}>N1MM {fresh ? 'RX' : '—'}</StatusChip>
+        <StatusChip size="sm" variant="secondary" color={snapshot?.cat?.clients ? 'success' : 'default'}>CAT {snapshot?.cat?.clients ?? 0}</StatusChip>
+        <StatusChip size="sm" variant="secondary" color={snapshot?.winkey?.opened?'success':'default'}>WK {snapshot?.winkey?.busy?'TX':snapshot?.winkey?.opened?'ON':'—'}</StatusChip>
+        <StatusChip size="sm" variant="secondary" color={entry?.online?'success':'default'}>ENTRY {entry?.online?'ON':'—'}</StatusChip>
         <span className="font-mono">OP: {operator || '—'}</span>
         {radio && <span className="font-mono">{radio.operator || '—'} · {(radio.frequencyHz / 1e6).toFixed(5)} MHz · {radio.running ? 'RUN' : 'S&P'}</span>}
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <Input size="sm" label={t('cw.contest.stationCall')} value={stationCall} onValueChange={value => updateCWContestProfile({ stationCall: value.toUpperCase() })} />
-        <Input size="sm" label={t('cw.contest.sentZone')} value={sentZone} onValueChange={value => updateCWContestProfile({ sentZone: value })} />
-        <Input size="sm" label={t('cw.contest.hisCall')} value={hisCallsign} onValueChange={call=>requestEntry({call:call.toUpperCase().replace(/[^A-Z0-9/]/g,'').slice(0,20),zone})} />
-        <Input size="sm" label={t('cw.contest.receivedZone')} value={zone} onValueChange={value=>requestEntry({call:hisCallsign,zone:value.replace(/\D/g,'').slice(0,2)})} />
+        <LabeledInput size="sm" label={t('cw.contest.stationCall')} value={stationCall} onValueChange={value => updateCWContestProfile({ stationCall: value.toUpperCase() })} />
+        <LabeledInput size="sm" label={t('cw.contest.sentZone')} value={sentZone} onValueChange={value => updateCWContestProfile({ sentZone: value })} />
+        <LabeledInput size="sm" label={t('cw.contest.hisCall')} value={hisCallsign} onValueChange={call=>requestEntry({call:call.toUpperCase().replace(/[^A-Z0-9/]/g,'').slice(0,20),zone})} />
+        <LabeledInput size="sm" label={t('cw.contest.receivedZone')} value={zone} onValueChange={value=>requestEntry({call:hisCallsign,zone:value.replace(/\D/g,'').slice(0,2)})} />
         <div className="flex items-center gap-1">
-          <Button size="sm" variant={run ? 'solid' : 'flat'} onPress={() => updateCWContestProfile({ run: true })}>RUN</Button>
-          <Button size="sm" variant={!run ? 'solid' : 'flat'} onPress={() => updateCWContestProfile({ run: false })}>S&amp;P</Button>
+          <Button size="sm" variant={run ? 'primary' : 'secondary'} onPress={() => updateCWContestProfile({ run: true })}>RUN</Button>
+          <Button size="sm" variant={!run ? 'primary' : 'secondary'} onPress={() => updateCWContestProfile({ run: false })}>S&amp;P</Button>
         </div>
       </div>
-      {fresh && snapshot?.lookup && Date.now() - snapshot.lookup.receivedAt < 30000 && <Button size="sm" variant="flat" onPress={() => requestEntry({call:snapshot.lookup!.call,zone:snapshot.lookup!.zone.replace(/\D/g,'').slice(0,2)})}>{t('cw.contest.useLookup')}: {snapshot.lookup.call}</Button>}
-      <div className="flex gap-1 text-xs"><Button size="sm" variant={!nativeMacros?'solid':'flat'} onPress={()=>setNativeMacros(false)}>TX-5DR</Button><Button size="sm" variant={nativeMacros?'solid':'flat'} onPress={()=>setNativeMacros(true)}>N1MM</Button></div>
+      {fresh && snapshot?.lookup && Date.now() - snapshot.lookup.receivedAt < 30000 && <Button size="sm" variant="secondary" onPress={() => requestEntry({call:snapshot.lookup!.call,zone:snapshot.lookup!.zone.replace(/\D/g,'').slice(0,2)})}>{t('cw.contest.useLookup')}: {snapshot.lookup.call}</Button>}
+      <div className="flex gap-1 text-xs"><Button size="sm" variant={!nativeMacros?'primary':'secondary'} onPress={()=>setNativeMacros(false)}>TX-5DR</Button><Button size="sm" variant={nativeMacros?'primary':'secondary'} onPress={()=>setNativeMacros(true)}>N1MM</Button></div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1">
-        {messages.map(message => <Button key={message.key} size="sm" variant="flat" className="h-auto min-h-8 min-w-0 justify-start whitespace-normal py-1 text-left text-xs"
+        {messages.map(message => <Button key={message.key} size="sm" variant="secondary" className="h-auto min-h-8 min-w-0 justify-start whitespace-normal py-1 text-left text-xs"
           isDisabled={nativeMacros?!nativeActionEnabled(message.key as N1MMEntryAction):!canSend||!message.text}
           onPress={() => nativeMacros?void action(message.key as N1MMEntryAction):sendText(message.text,operator)}>
           <span className="shrink-0 font-semibold">{message.key}</span><span className="min-w-0 break-all">{nativeMacros?'N1MM':message.text || '—'}</span>
         </Button>)}
-        <Button size="sm" color="danger" variant="flat" onPress={()=>{stopMessage();if(nativeActionEnabled('STOP'))void action('STOP');}}>STOP</Button>
+        <Button size="sm" variant="danger-soft" onPress={()=>{stopMessage();if(nativeActionEnabled('STOP'))void action('STOP');}}>STOP</Button>
       </div>
-      <div className="flex flex-wrap gap-1">{(['LOG','WIPE','MARK','STORE','SPOT','RUN','S&P'] as const).map(name=><Button key={name} size="sm" variant="flat" color={name==='LOG'?'primary':'default'} isDisabled={!nativeActionEnabled(name)} onPress={()=>void action(name)}>{name}</Button>)}</div>
-      <div className="flex flex-wrap gap-1">{(['ENTER','INSERT','ALT_ENTER','SPACE','TAB','YANK'] as const).map(name=><Button key={name} size="sm" variant="flat" isDisabled={!nativeActionEnabled(name)} onPress={()=>void action(name)}>{name==='ENTER'?'ESM Enter':name}</Button>)}</div>
+      <div className="flex flex-wrap gap-1">{(['LOG','WIPE','MARK','STORE','SPOT','RUN','S&P'] as const).map(name=><Button key={name} size="sm" variant={name==='LOG'?'primary':'secondary'} isDisabled={!nativeActionEnabled(name)} onPress={()=>void action(name)}>{name}</Button>)}</div>
+      <div className="flex flex-wrap gap-1">{(['ENTER','INSERT','ALT_ENTER','SPACE','TAB','YANK'] as const).map(name=><Button key={name} size="sm" variant="secondary" isDisabled={!nativeActionEnabled(name)} onPress={()=>void action(name)}>{name==='ENTER'?'ESM Enter':name}</Button>)}</div>
       <ContestCheckPanel query={hisCallsign} zone={zone} logCalls={snapshot?.logCandidates??[]} spotCalls={snapshot?.spots?.map(s=>s.call)??[]} onSelect={call=>requestEntry({call,zone:''})} />
       {(entryError||entry?.error||snapshot?.winkey?.error)&&<p className="text-xs text-warning">{entryError||entry?.error||snapshot?.winkey?.error}</p>}
       <p className="text-xs text-default-500">{t('cw.contest.logAuthority')}</p>
       {snapshot?.score&&<div className="rounded-md bg-content2 p-2 text-xs"><strong>{t('cw.contest.score')}: {snapshot.score.score.toLocaleString()}</strong> <span className="text-default-500">{snapshot.score.timestamp}</span><div className="flex flex-wrap gap-2">{snapshot.score.breakdown.filter(x=>x.mode==='CW'||x.mode==='ALL').map((x,i)=><span key={i}>{x.band} {x.type||x.kind}: {x.value}</span>)}</div></div>}
       {snapshot?.rate&&<div className="text-xs font-mono">Observed rate: {snapshot.rate.last10*6}/h (10m) · {snapshot.rate.last60}/h (60m)</div>}
       <div className="flex flex-wrap gap-2 text-xs">{snapshot?.observedBands?.map(b=><span key={b.band}>{b.band}: Q {b.qsos} / Z {b.zones} / DX {b.countries}</span>)}</div>
-      <div className="flex items-center gap-1 text-xs"><strong className="flex-1">Bandmap / RBN</strong>{(['all','mult','new'] as const).map(value=><Button key={value} size="sm" variant={spotFilter===value?'solid':'flat'} onPress={()=>setSpotFilter(value)}>{value.toUpperCase()}</Button>)}</div>
+      <div className="flex items-center gap-1 text-xs"><strong className="flex-1">Bandmap / RBN</strong>{(['all','mult','new'] as const).map(value=><Button key={value} size="sm" variant={spotFilter===value?'primary':'secondary'} onPress={()=>setSpotFilter(value)}>{value.toUpperCase()}</Button>)}</div>
       <div className="max-h-48 overflow-auto">{snapshot?.spots?.filter(s=>spotFilter==='all'||(spotFilter==='mult'?s.status.includes('mult'):s.status==='new qso')).map(s=><div key={s.call+':'+s.frequencyHz} title={s.comment+' / '+s.spotter} className="grid w-full grid-cols-4 gap-1 border-b border-default-100 py-1 text-left text-xs font-mono"><button type="button" onClick={()=>void qsy(s.frequencyHz)}>{(s.frequencyHz/1000).toFixed(2)}</button><button type="button" onClick={()=>requestEntry({call:s.call,zone:''})}>{s.call}</button><span className={s.status.includes('mult')?'text-success':s.status==='dupe'?'text-default-400':''}>{s.status}</span><span className="truncate">{s.spotter}</span></div>)}</div>
       <div className="flex items-center justify-between text-xs">
         <span>{t('cw.contest.observed')}: {snapshot?.observedContacts ?? 0}</span>
-        <Button size="sm" variant="flat" onPress={()=>setConfirmRebuild(v=>!v)}>Rebuild</Button>
-        {workedBands.length>0&&<Chip size="sm" color="warning" variant="flat">{t('cw.contest.workedCandidate')}: {workedBands.join(', ')}</Chip>}
+        <Button size="sm" variant="secondary" onPress={()=>setConfirmRebuild(v=>!v)}>Rebuild</Button>
+        {workedBands.length>0&&<StatusChip size="sm" variant="secondary" className="text-warning">{t('cw.contest.workedCandidate')}: {workedBands.join(', ')}</StatusChip>}
       </div>
-      {confirmRebuild && <div className="rounded-md bg-content2 p-2 text-xs"><p>Clear TX-5DR mirror only, then use N1MM Tools → Rebroadcast all Contest QSOs to other Apps. N1MM log is unchanged.</p><Button size="sm" color="warning" onPress={()=>void rebuildMirror()}>Reset mirror</Button><Button size="sm" variant="light" onPress={()=>setConfirmRebuild(false)}>Cancel</Button></div>}
+      {confirmRebuild && <div className="rounded-md bg-content2 p-2 text-xs"><p>Clear TX-5DR mirror only, then use N1MM Tools → Rebroadcast all Contest QSOs to other Apps. N1MM log is unchanged.</p><Button size="sm" className="text-warning" onPress={()=>void rebuildMirror()}>Reset mirror</Button><Button size="sm" variant="tertiary" onPress={()=>setConfirmRebuild(false)}>Cancel</Button></div>}
       {snapshot?.application && <p className="text-xs text-default-500">{snapshot.application.database} · {snapshot.application.contest} #{snapshot.application.contestNr}</p>}
       {snapshot?.mirrorResetAt && <p className="text-xs text-default-500">Mirror rebuilt from UDP since {new Date(snapshot.mirrorResetAt).toISOString()} (not a verified full copy)</p>}
       {(!snapshot?.listening || unavailable || !fresh) && <p className="text-xs text-warning">{t('cw.contest.mirrorUnavailable')}{snapshot?.error ? ': ' + snapshot.error : ''}</p>}

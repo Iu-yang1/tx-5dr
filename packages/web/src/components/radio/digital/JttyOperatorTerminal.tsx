@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Input } from '@heroui/react';
+import { Button } from '@heroui/react';
+import { LabeledInput } from '../../common/ForkFormFields';
 import { api } from '@tx5dr/core';
 import { useTranslation } from 'react-i18next';
 import { useCan } from '../../../store/authStore';
@@ -116,16 +117,16 @@ export function JttyOperatorTerminal() {
       <div className="text-xs text-default-500">
         {selected?.context?.myCall || t('codec.operatorRequired')}
       </div>
-      <Input size="sm" type="number" label={t('codec.txAfFrequency')}
+      <LabeledInput size="sm" type="number" label={t('codec.txAfFrequency')}
         value={afHz} onValueChange={setAfHz} />
       <textarea className="min-h-24 w-full resize-y rounded-lg border border-default-300 bg-content1 p-3 font-mono text-sm"
         aria-label={t('codec.message')} value={text} onChange={event => setText(event.target.value)}
         maxLength={64} disabled={txPending} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" color="primary" isLoading={txPending}
+        <Button size="sm" variant="primary" isPending={txPending}
           isDisabled={!allowed || !currentOperatorId || !text.trim() || txPending || txBusy}
           onPress={send}>{t('codec.manualTx')}</Button>
-        <Button size="sm" variant="flat" isDisabled={!txPending && !txBusy}
+        <Button size="sm" variant="secondary" isDisabled={!txPending && !txBusy}
           onPress={stop}>{t('codec.stopTx')}</Button>
       </div>
       {txNotice && <p role="status" className="text-xs text-default-500">{txNotice}</p>}
@@ -134,11 +135,11 @@ export function JttyOperatorTerminal() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-medium">{t('codec.logTitle')}</span>
         <div className="flex gap-2">
-          <Button size="sm" variant="light" isDisabled={!currentOperatorId}
+          <Button size="sm" variant="tertiary" isDisabled={!currentOperatorId}
             onPress={() => { if (currentOperatorId) openLogbookWindow({operatorId: currentOperatorId}); }}>
             {t('codec.logTitle')}
           </Button>
-          <Button size="sm" variant="flat" aria-expanded={logExpanded}
+          <Button size="sm" variant="secondary" aria-expanded={logExpanded}
             onPress={() => setLogExpanded(old => !old)}>
             {logExpanded ? t('codec.logCollapse') : t('codec.logExpand')}
           </Button>
@@ -146,12 +147,12 @@ export function JttyOperatorTerminal() {
       </div>
       {logExpanded && <>
         <div className="grid grid-cols-2 gap-2">
-          <Input size="sm" label={t('codec.dxCall')} value={target} onValueChange={setTarget} />
-          <Input size="sm" label={t('codec.dxGrid')} value={grid} onValueChange={setGrid} />
-          <Input size="sm" label={t('codec.sentReport')} value={sentReport} onValueChange={setSentReport} />
-          <Input size="sm" label={t('codec.receivedReport')} value={receivedReport} onValueChange={setReceivedReport} />
+          <LabeledInput size="sm" label={t('codec.dxCall')} value={target} onValueChange={setTarget} />
+          <LabeledInput size="sm" label={t('codec.dxGrid')} value={grid} onValueChange={setGrid} />
+          <LabeledInput size="sm" label={t('codec.sentReport')} value={sentReport} onValueChange={setSentReport} />
+          <LabeledInput size="sm" label={t('codec.receivedReport')} value={receivedReport} onValueChange={setReceivedReport} />
         </div>
-        <Button size="sm" color="primary" isLoading={logBusy}
+        <Button size="sm" variant="primary" isPending={logBusy}
           isDisabled={!allowed || !currentOperatorId || !target.trim() || logBusy}
           onPress={logQso}>{t('codec.logConfirm')}</Button>
       </>}

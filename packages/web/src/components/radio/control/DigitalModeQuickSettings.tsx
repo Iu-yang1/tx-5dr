@@ -264,14 +264,14 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
             setDraft(v => v && ({ ...v,
               windows: v.windows.map((item, index) => index === i ? number : item) }));
           }} />
-        <Button size="sm" variant="flat" color="danger" isIconOnly
+        <Button size="sm" variant="danger-soft" isIconOnly
           aria-label={t('system.removeWindow')}
           isDisabled={!canEdit || pending || draft.windows.length <= 1}
           onPress={() => { setSaved(false); setDraft(v => v && ({
             ...v, windows: v.windows.filter((_, index) => index !== i),
           })); }}>−</Button>
       </div>)}
-      <Button size="sm" variant="flat" isDisabled={!canEdit || pending || draft.windows.length >= 5}
+      <Button size="sm" variant="secondary" isDisabled={!canEdit || pending || draft.windows.length >= 5}
         onPress={() => { setSaved(false); setDraft(v => v && ({
           ...v, windows: [...v.windows, 0],
         })); }}>{t('system.addWindow')}</Button>
@@ -281,7 +281,7 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
       <span className="text-xs text-default-500">
         {t('system.decodesPerSlot', { count: effectiveWindows.length })}
       </span>
-      <Button size="sm" color="primary" isLoading={pending}
+      <Button size="sm" variant="primary" isPending={pending}
         isDisabled={!canEdit || !modified || pending} onPress={() => void apply()}>
         {t('button.save')}
       </Button>
@@ -319,8 +319,7 @@ export function DigitalModeQuickSettings({
       <p className="text-xs text-default-500 mt-1">{t('digitalQuick.description')}</p>
     </div>
     <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={t('digitalQuick.mode')}>
-      {DIGITAL_QUICK_MODES.map(name => <Button key={name} size="sm" variant="flat"
-        color={editingMode === name ? 'primary' : 'default'}
+      {DIGITAL_QUICK_MODES.map(name => <Button key={name} size="sm" variant={editingMode === name ? 'primary' : 'secondary'}
         aria-pressed={editingMode === name}
         onPress={() => setEditingMode(name)}>{name}</Button>)}
     </div>
