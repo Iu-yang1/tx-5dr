@@ -71,3 +71,20 @@ test('scoped package dependencies are audited without using ancestor node_module
   fs.cpSync(scoped, path.join(app, 'node_modules/@scope/wrapper'), { recursive: true });
   assert.throws(() => auditRuntimeDependencies(app), /@scope.*wrapper.*missing/);
 });
+
+test('staged native library aliases do not depend on the original build directory', { skip: process.platform === 'win32' }, t => {
+  const { source, app, pkg } = fixture(t);
+  const root = pkg('node_modules/native', 'native', '1.0.0');
+  const dir = path.join(root, 'build', 'Release');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'lib.so.8.0'), 'native');
+  fs.symlinkSync('lib.so.8.0', path.join(dir, 'lib.so.8'));
+  fs.symlinkSync(path.join(dir, 'lib.so.8'), path.join(dir, 'lib.so'));
+  stageRuntimeDependencies(source, app, planRuntimeDependencies(source, [['native', root]]));
+  fs.rmSync(source, { recursive: true, force: true });
+  const installed = path.join(app, 'node_modules/native/build/Release');
+  for (const name of ['lib.so', 'lib.so.8', 'lib.so.8.0']) {
+    assert.equal(fs.lstatSync(path.join(installed, name)).isSymbolicLink(), false);
+    assert.equal(fs.readFileSync(path.join(installed, name), 'utf8'), 'native');
+  }
+});

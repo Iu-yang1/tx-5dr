@@ -51,3 +51,5 @@
 - Core 测试在 SlotScheduler 构造签名增加 now 后错将接收器回调传给时间参数，且仍使用已废弃的 wsjtx-lib 接收标识；修正参数位置及 mfsk-native 标识，保持 N49 和时隙内固定断言，并验证 timestamp 数值类型。Web 依赖展示同步实际锁定的 wsjtx-lib 2.2.0，不擅自替换已验收内核。
 - 上游 0f9622e9 为 HEAD 祖先（behind 0）；66 个原始冲突路径中 48 个与双方原始 blob 不同、4 个与上游相同（含删除）、14 个仍同 fork。补齐 Tauri 安装类型传递、夜间版签名版本规范化及停机前签名预检，同时保留 fork 事务锁、公钥检查、payload 比对、loopback timeout；发布清单同步实际 Tauri 最低系统版本，恢复上游发射 hold 测试。
 - 尚未完成全部 66 路径的语义审核及正式跨平台验收；未提高 macOS 最低版本或修改 fork 发布策略。待新 HEAD CI 结果确认，不提前合并、打 tag 或发布。
+
+- 后续打包复核：fork runtime-dependency-closure 已逐项 dereference SONAME 链接；新增实际闭包 fixture，补齐 RPM Obsoletes 旧 Electron 包兼容项、正式发布重试与动态 Windows-only/full 矩阵一致性断言，启用已合入但遗漏的四项跨平台打包单元测试。macOS 14 与 Debian 12 glibc 2.36 的真实发行包兼容策略尚未核验，不以 Windows 验收替代。

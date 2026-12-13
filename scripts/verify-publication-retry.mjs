@@ -2,14 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-export function verifyPublicationRetry(run, jobs, repository) {
-  assert.equal(run.path, '.github/workflows/release.yml');
-  assert.equal(run.repository.full_name, repository);
-  assert.equal(run.event, 'push');
-  assert.equal(run.status, 'completed');
-  assert.match(run.head_branch, /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/);
-  assert.match(run.head_sha, /^[a-f0-9]{40}$/);
-  const required = [
+export const REQUIRED_RELEASE_JOBS = Object.freeze([
     'verify', 'code-quality / code-quality', 'docker / build', 'android / Build Android Runtime (Linux arm64)',
     'server / Build Server Package (Linux arm64)', 'server / Build Server Package (Linux amd64)',
     'app / build (windows-2022, win32, x64, tx-5dr-windows-x64)',
@@ -17,8 +10,17 @@ export function verifyPublicationRetry(run, jobs, repository) {
     'app / build (macos-15-intel, darwin, x64, tx-5dr-macos-x64)',
     'app / build (ubuntu-24.04, linux, x64, tx-5dr-linux-x64)',
     'app / build (ubuntu-24.04-arm, linux, arm64, tx-5dr-linux-arm64)',
-  ];
-  for (const name of required) {
+]);
+
+export function verifyPublicationRetry(run, jobs, repository) {
+  assert.equal(run.path, '.github/workflows/release.yml');
+  assert.equal(run.repository.full_name, repository);
+  assert.equal(run.event, 'push');
+  assert.equal(run.status, 'completed');
+  assert.match(run.head_branch, /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/);
+  assert.match(run.head_sha, /^[a-f0-9]{40}$/);
+
+  for (const name of REQUIRED_RELEASE_JOBS) {
     const matches = jobs.filter(job => job.name === name);
     assert.equal(matches.length, 1, `Missing or ambiguous required job: ${name}`);
     assert.equal(matches[0].conclusion, 'success', `Required job did not pass: ${name}`);
