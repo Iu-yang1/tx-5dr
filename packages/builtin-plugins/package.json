@@ -7,13 +7,13 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     }
   },
   "scripts": {
     "build": "node scripts/generate-clublog-api-key.mjs && tsc && node scripts/build-ui.mjs",
-    "dev:server": "node scripts/generate-clublog-api-key.mjs && tsc --watch",
+    "dev:server": "node scripts/generate-clublog-api-key.mjs && node ../../scripts/tsc-watch.mjs",
     "dev:ui": "node scripts/build-ui.mjs --watch",
     "lint": "node scripts/generate-clublog-api-key.mjs && eslint src/**/*.ts",
     "test": "node scripts/generate-clublog-api-key.mjs && vitest run --passWithNoTests"
@@ -28,8 +28,8 @@
     "@tx5dr/shared-config": "workspace:*",
     "@vitejs/plugin-react": "^4.7.0",
     "eslint": "^8.57.1",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.8.3",
     "vite": "^6.4.6",
     "vitest": "^4.1.12"
