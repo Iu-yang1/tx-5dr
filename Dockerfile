@@ -3,7 +3,7 @@
 # Portable, multiarch Rust toolchain for the six-mode native codec.
 FROM rust:1-slim-bookworm AS native-rust-toolchain
 
-FROM node:22-slim AS builder
+FROM node:22-trixie-slim AS builder
 COPY --from=native-rust-toolchain /usr/local/cargo /usr/local/cargo
 COPY --from=native-rust-toolchain /usr/local/rustup /usr/local/rustup
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
@@ -27,6 +27,7 @@ RUN echo "Building for platform: $(uname -m)" && \
 # 安装构建依赖
 RUN apt-get update && apt-get install -y \
     build-essential \
+    cmake \
     python3 \
     python3-dev \
     pkg-config \
@@ -44,7 +45,7 @@ RUN apt-get update && apt-get install -y \
     libxi-dev \
     libxext-dev \
     libhamlib-dev \
-    libhamlib4 \
+    libhamlib4t64 \
     git \
     wget \
     && rm -rf /var/lib/apt/lists/* \
@@ -119,20 +120,12 @@ RUN node scripts/build-mfsk-native.mjs
 RUN echo "Building application for $(uname -m)..." && \
     TX5DR_CLUBLOG_API_KEY="$TX5DR_CLUBLOG_API_KEY" yarn build --filter=@tx5dr/server... --filter=@tx5dr/web... --filter=@tx5dr/client-tools... --filter=@tx5dr/rigctld-server...
 
-# A Docker production image must not retain the compiled comparison modules
-# emitted by the common TypeScript build. Only the staging builder is pruned.
-RUN node scripts/prune-wsjtx-comparison.mjs /app
-
-# Rust replaces the old production codec; the legacy package is only a
-# development comparison dependency and must not reach the runtime image.
-# 清理不必要的文件但保留生产依赖
-RUN rm -rf node_modules/wsjtx-lib && \
-    yarn cache clean && \
-    rm -rf .yarn/cache .yarn/unplugged && \
-    rm -rf packages/*/src packages/*/test packages/mfsk-native/target packages/tauri-app/src-tauri/target && \
-    rm -rf scripts/generate-ico.js && \
-    rm -rf node_modules/.cache \
-    packages/*/node_modules/.cache
+# Stage the same audited runtime layout as Desktop, Linux and Android.
+RUN node scripts/stage-runtime-app.mjs --artifact docker --out /tx5dr-runtime
+WORKDIR /tx5dr-runtime
+RUN node packages/server/dist/scripts/check-native-modules.js \
+    && node --input-type=module -e 'import {verifyPackagedMfsk,verifyPackagedFt8rs} from "/app/scripts/tauri-fork-runtime.mjs"; console.log(verifyPackagedMfsk(process.cwd(),process.execPath)); console.log(verifyPackagedFt8rs(process.cwd(),process.execPath));'
+WORKDIR /app
 
 # 运行时使用 Debian 13，确保本机库支持 GLIBCXX_3.4.32；避免在 Bookworm 中混装 libc6。
 FROM node:22-trixie-slim
@@ -178,17 +171,11 @@ RUN apt-get update && apt-get install -y \
 # 创建应用目录
 WORKDIR /app
 
-# 从构建阶段复制构建产物和必要文件
-COPY --from=builder /app/packages ./packages/
-COPY --from=builder /app/node_modules ./node_modules/
-COPY --from=builder /app/resources/models ./resources/models/
-COPY --from=builder /app/resources/licenses ./resources/licenses/
-COPY --from=builder /app/resources/README.txt ./resources/README.txt
+# Only the audited production tree reaches the image.
+COPY --from=builder /tx5dr-runtime/ ./
+ENV TX5DR_MFSK_NATIVE_PATH=/app/packages/mfsk-native/mfsk-native.node
 RUN test -f resources/models/deepcw/model.onnx \
     && test -f resources/models/deepcw/model.onnx.json
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/yarn.lock ./yarn.lock
-COPY --from=builder /app/turbo.json ./turbo.json
 
 # Package-level dependency scan before any image can be accepted/published.
 COPY scripts/audit-wsjtx-production.mjs /tmp/tx5dr-audit-wsjtx.mjs
@@ -200,6 +187,7 @@ RUN rm -rf /tmp/tx5dr-linux/
 COPY --from=builder /app/scripts/smoke-image-radio.cjs ./scripts/smoke-image-radio.cjs
 RUN node -e "const a=require('audify'); const e=new a.OpusEncoder(48000,1,a.OpusApplication.OPUS_APPLICATION_RESTRICTED_LOWDELAY); const d=new a.OpusDecoder(48000,1); const p=e.encode(Buffer.alloc(960*2),960); d.decode(p,960); console.log('audify Opus runtime ok');" \
     && node -e "const n=require('./packages/mfsk-native/mfsk-native.node'); for(const m of ['FT8','FT4','WSPR','Q65-60B','MSK144','JTTY'])if(!n.supportedModes().includes(m))throw new Error('MFSK mode missing: '+m); console.log('native MFSK runtime ok',n.codecVersion())" \
+    && node -e "const {DecoderPool}=require('@boybook/ft8rs-node'); const pool=new DecoderPool({threads:1}); pool.close(); console.log('FT8RS runtime ok')" \
     && node -e "if(require('node:fs').existsSync('node_modules/wsjtx-lib'))throw Error('legacy wsjtx-lib in production image')" \
     && node scripts/smoke-image-radio.cjs \
     && rm -f scripts/smoke-image-radio.cjs

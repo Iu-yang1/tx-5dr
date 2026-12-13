@@ -80,6 +80,7 @@ export function requiredRuntimeFiles(layout) {
   const files = [
     'package.json',
     'packages/server/package.json',
+    'packages/mfsk-native/mfsk-native.node',
     'packages/server/dist/index.js',
     'packages/server/dist/generated/buildInfo.json',
     'packages/server/dist/scripts/check-native-modules.js',

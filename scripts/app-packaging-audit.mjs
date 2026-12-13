@@ -7,7 +7,7 @@ import { createRequire, isBuiltin } from 'node:module';
 import esbuild from 'esbuild';
 import { auditRuntimeDependencies } from './runtime-dependency-closure.mjs';
 import { RUNTIME_ARTIFACTS, readBundleManifest, requiredRuntimeFiles } from './lib/runtime-artifacts.mjs';
-export { readBundleManifest };
+export { RUNTIME_ARTIFACTS, readBundleManifest };
 
 export const DEV_ONLY_OPTIONAL_EXTERNALS = new Set([
   '@statelyai/inspect',
