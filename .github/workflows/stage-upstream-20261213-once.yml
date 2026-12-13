@@ -1,0 +1,105 @@
+name: Stage pinned upstream merge 2026-12-13
+on:
+  push:
+    branches: [integration/stage-upstream-20261213]
+permissions:
+  contents: write
+concurrency:
+  group: tx5dr-stage-upstream-20261213
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9d71da671065f3581a8d3a1aa44472cdb2e9a838
+          fetch-depth: 0
+      - name: Compute real merge, preserve fork conflict sides for staging only
+        env:
+          FORK_SHA: 9d71da671065f3581a8d3a1aa44472cdb2e9a838
+          UPSTREAM_SHA: 0f9622e97f9d8ff6985fd575f017e2b4792fc976
+          TARGET_BRANCH: integration/upstream-20261213
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          test "$(git rev-parse HEAD)" = "$FORK_SHA"
+          git fetch --no-tags https://github.com/boybook/tx-5dr.git "$UPSTREAM_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$UPSTREAM_SHA"
+          git switch -c "$TARGET_BRANCH"
+          mkdir -p "$RUNNER_TEMP/upstream-report"
+          git merge-base "$FORK_SHA" "$UPSTREAM_SHA" > "$RUNNER_TEMP/upstream-report/merge-base.txt"
+          git rev-list --left-right --count "$FORK_SHA...$UPSTREAM_SHA" > "$RUNNER_TEMP/upstream-report/divergence.txt"
+          status=0
+          git -c rerere.enabled=false merge --no-commit --no-ff "$UPSTREAM_SHA" > "$RUNNER_TEMP/upstream-report/merge.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/upstream-report/merge.log"
+          test "$status" -le 1
+          test "$(git rev-parse MERGE_HEAD)" = "$UPSTREAM_SHA"
+          git ls-files -u > "$RUNNER_TEMP/upstream-report/unmerged-index.txt"
+          git diff --name-only --diff-filter=U > "$RUNNER_TEMP/upstream-report/conflict-paths.txt"
+          git diff --cc > "$RUNNER_TEMP/upstream-report/conflicts.diff"
+          git diff --name-status "$FORK_SHA" > "$RUNNER_TEMP/upstream-report/initial-paths.txt"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, subprocess
+          def git(*args):
+              return subprocess.check_output(['git', *args])
+          fork = os.environ['FORK_SHA']
+          upstream = os.environ['UPSTREAM_SHA']
+          conflicts = [p.decode('utf-8') for p in git('diff','--name-only','--diff-filter=U','-z').split(b'\0') if p]
+          choices = []
+          for p in conflicts:
+              stages = git('ls-files','-u','--',p).decode().splitlines()
+              if any(s.split('\t', 1)[0].endswith(' 2') for s in stages):
+                  subprocess.run(['git','checkout','--ours','--',p],check=True)
+                  subprocess.run(['git','add','--',p],check=True)
+                  choices.append((p,'fork side staged; semantic reconciliation required'))
+              else:
+                  subprocess.run(['git','rm','-f','--',p],check=True)
+                  choices.append((p,'fork deletion staged; semantic reconciliation required'))
+          # Do not import workflow changes into an unreviewed candidate. The
+          # source release and version/dependency files are intentionally kept
+          # intact until an explicit compatibility and lockfile pass.
+          protected = ['.github/workflows','package.json','yarn.lock','.yarnrc.yml','scripts/host-version.mjs',
+                       'scripts/check-version-consistency.mjs','packages/server/src/generated/buildInfo.json',
+                       'packages/tauri-app/src-tauri/Cargo.toml','packages/tauri-app/src-tauri/Cargo.lock',
+                       'packages/tauri-app/src-tauri/tauri.conf.json']
+          for path in ['builtin-plugins','client-tools','contracts','core','create-tx5dr-plugin','desktop-supervisor','plugin-api','rigctld-server','server','shared-config','tauri-app','web']:
+              protected.append('packages/'+path+'/package.json')
+          protected_changed = []
+          for p in protected:
+              if git('diff','--cached','--name-only',fork,'--',p).strip():
+                  subprocess.run(['git','restore','--source',fork,'--staged','--worktree','--',p],check=True)
+                  protected_changed.append(p)
+          assert not git('ls-files','-u')
+          report = ['# Upstream merge staging — 2026-12-13','',
+              '**Not accepted for main or release.** This is a true two-parent merge candidate, not a completed semantic integration.',
+              'Unconflicted upstream changes are staged; textual conflicts retain the fork side provisionally.',
+              'Dependency/UI migration, ft8rs versus MFSK, release/version policy and every conflict must be reconciled before acceptance.',
+              '',f'- Fork: `{fork}`',f'- Upstream: `{upstream}`',
+              f'- Actual conflict paths: **{len(choices)}**','', '## Pending conflict reconciliation','']
+          report += [f'- `{p}`: {choice}' for p,choice in choices]
+          report += ['','## Intentionally deferred path groups (fork retained)',''] + [f'- `{p}`' for p in protected_changed]
+          report += ['','## Acceptance','', 'Review HeroUI v3 and React 19 migration, preserve all six native modes and fork UI, preserve #85/#86/#87 fixes, reconcile dependencies and release tooling, run aislop and full CI. No tag or publication authorized.']
+          p = Path('docs/development/upstream-20261213-staging.md')
+          p.write_text('\n'.join(report)+'\n',encoding='utf-8')
+          subprocess.run(['git','add','--',str(p)],check=True)
+          (Path(os.environ['RUNNER_TEMP'])/'upstream-report'/'report.md').write_text('\n'.join(report)+'\n',encoding='utf-8')
+          print('\n'.join(report))
+          PY
+          git diff --cached --check > "$RUNNER_TEMP/upstream-report/diff-check.txt" || true
+          git commit -m "merge(upstream): stage pinned 2026-12-13 history for semantic reconciliation"
+          test "$(git rev-parse HEAD^1)" = "$FORK_SHA"
+          test "$(git rev-parse HEAD^2)" = "$UPSTREAM_SHA"
+          git push origin "HEAD:refs/heads/$TARGET_BRANCH"
+          echo "Staged commit: $(git rev-parse HEAD)"
+          cat "$RUNNER_TEMP/upstream-report/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-20261213-merge-report
+          path: ${{ runner.temp }}/upstream-report/
+          if-no-files-found: warn
