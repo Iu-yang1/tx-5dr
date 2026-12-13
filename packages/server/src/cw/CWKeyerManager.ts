@@ -15,6 +15,7 @@ import type { CWKeyerBackend } from './CWKeyerBackend.js';
 import { getDataFilePath } from '../utils/app-paths.js';
 import { ConfigManager } from '../config/config-manager.js';
 import type { PhysicalRadioManager } from '../radio/PhysicalRadioManager.js';
+import { RadioConnectionType } from '../radio/connections/IRadioConnection.js';
 import type { PhysicalTxCoordinator } from '../transmission/PhysicalTxCoordinator.js';
 import { createLogger } from '../utils/logger.js';
 import { MessagePanelStore, type MessagePanelPreset } from '../keyboard/MessagePanelStore.js';
@@ -90,6 +91,17 @@ export interface CWSerialKeyerTestTarget {
   keyActiveLevel: 'high' | 'low';
 }
 
+export interface CWTuneKey {
+  keyDown(): Promise<void>;
+  keyUp(): Promise<void>;
+}
+
+export interface CWMorseTunePort {
+  wpm: number;
+  send(text: string): Promise<void>;
+  stop(): Promise<void>;
+}
+
 export type CWSerialKeyerTestState =
   | { kind: 'direct' }
   | { kind: 'reuse' }
@@ -157,7 +169,7 @@ export class CWKeyerManager extends EventEmitter<CWKeyerManagerEvents> {
   };
 
   constructor(
-    getRadioManager?: () => PhysicalRadioManager,
+    private readonly getRadioManager?: () => PhysicalRadioManager,
     private readonly physicalTxCoordinator?: PhysicalTxCoordinator,
   ) {
     super();
@@ -188,6 +200,7 @@ export class CWKeyerManager extends EventEmitter<CWKeyerManagerEvents> {
 
   async updateConfig(update: Partial<CWKeyerConfig>): Promise<void> {
     await this.ensureConfigLoaded();
+    this.assertNotTuning();
     const filtered = this.filterConfigUpdate(update);
     const previousBackend = this.resolveRuntimeConfig().backend;
     if (filtered.backend) {
@@ -214,6 +227,7 @@ export class CWKeyerManager extends EventEmitter<CWKeyerManagerEvents> {
    */
   async start(config: CWKeyerConfig): Promise<void> {
     await this.ensureConfigLoaded();
+    this.assertNotTuning();
     const filtered = this.filterConfigUpdate(config);
     if (!this.backendExplicit) {
       delete filtered.backend;

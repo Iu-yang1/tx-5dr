@@ -859,6 +859,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         logger.info(`Disconnecting: ${reason || 'user request'}`);
 
         this.stopFrequencyMonitoring();
+        // The CAT session that carried the TX shift is gone; a new session
+        // restores the saved RX frequency during bootstrap.
+        this.txDialOffset.reset();
 
         // 先主动清理连接资源
         if (this.connection) {
@@ -1256,12 +1259,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     }
   }
 
-  /**
-   * 是否处于虚拟频率发射期平移中。
-   * 作为频率监测/能力轮询的跳过条件，避免平移期间被误判为用户改频。
-   */
+  /** True while a virtual frequency TX dial shift is committed and not yet restored. */
   isTxDialOffsetActive(): boolean {
-    return this.txDialOffsetActive;
+    return this.txDialOffset.isEngaged();
   }
 
   /**
@@ -1280,9 +1280,10 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
   }
 
   /**
-   * 虚拟频率：发射前临时把 dial 频率反向平移 offsetHz。
-   * 直接经连接层 critical queue 写入，**不更新 lastKnownFrequency**，保证对用户透明。
-   * 与 clearTxDialOffset() 成对调用（由 TransmissionPipeline 在 PTT 起停时驱动）。
+   * Virtual frequency: shift the physical dial by offsetHz for one
+   * transmission. The write goes straight to the connection's critical queue
+   * and never touches the logical frequency. Paired with clearTxDialOffset()
+   * by the physical TX coordinator.
    */
   async setTxDialOffset(offsetHz: number): Promise<boolean> {
     if (!this.connection) {
@@ -1296,12 +1297,13 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     if (!Number.isFinite(offsetHz) || offsetHz === 0) {
       return false;
     }
-    // 幂等加锁：dial 是本次发射的物理提交，tone 期间不可移动。
-    // 中途切换/新操作员加入会二次进入 handleMixedAudioReady → 此处重入。
-    if (this.txDialOffsetActive) {
-      if (this.txDialCurrentOffsetHz !== offsetHz) {
+    // The dial is this transmission's physical commitment: re-entry while
+    // engaged (operator switch mid-tone) keeps the committed offset.
+    if (this.txDialOffset.isEngaged()) {
+      const activeOffsetHz = this.txDialOffset.getOffsetHz();
+      if (activeOffsetHz !== offsetHz) {
         logger.warn('Ignoring conflicting TX dial offset while one is already active', {
-          activeOffsetHz: this.txDialCurrentOffsetHz,
+          activeOffsetHz,
           requestedOffsetHz: offsetHz,
         });
       }
@@ -2802,6 +2804,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
 
     this.preconnectedSessionToAdopt = null;
     this.stopFrequencyMonitoring();
+    // The CAT session that carried the TX shift is gone; a new session
+    // restores the saved RX frequency during bootstrap.
+    this.txDialOffset.reset();
 
     if (this.radioActor) {
       this.radioActor.stop();
@@ -2888,16 +2893,15 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
 
     // 频率变化（来自 IRadioConnection）
     const onFrequencyChanged = (frequency: number) => {
-      if (this.txDialOffsetActive) {
-        logger.debug('Ignoring frequency event during TX dial offset', { frequency });
-        return;
-      }
       if (this.activeFrequencyOperation) {
         logger.debug('Ignoring programmatic frequency echo; operating-state coordinator owns publication', {
           frequency,
           operationId: this.activeFrequencyOperation.operationId,
           targetFrequency: this.activeFrequencyOperation.targetFrequency,
         });
+        return;
+      }
+      if (this.shouldIgnoreFrequencyObservation(frequency, this.frequencyWriteEpoch, 'connection-event')) {
         return;
       }
       const previousObservedFrequency = this.lastObservedFrequency;
@@ -3001,6 +3005,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
   private cleanupAfterDisconnect(): void {
     this.preconnectedSessionToAdopt = null;
     this.stopFrequencyMonitoring();
+    // The CAT session that carried the TX shift is gone; a new session
+    // restores the saved RX frequency during bootstrap.
+    this.txDialOffset.reset();
     this.capabilityManager.onDisconnected();
     this.cachedTunerCapabilities = null;
     this.resetCoreCapabilities();
@@ -3232,6 +3239,21 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       return;
     }
 
+    // While the virtual frequency shift is engaged the logical frequency is
+    // the RX dial; only an explicit program retune to another frequency is a
+    // real change (the shift's own RX dial restore is not).
+    const engagedRxDial = this.txDialOffset.getRxDialHz();
+    if (
+      engagedRxDial !== null
+      && (metadata.source !== 'program' || this.isSameFrequency(frequency, engagedRxDial))
+    ) {
+      logger.debug('Not publishing frequency state while the virtual frequency TX shift is engaged', {
+        frequency,
+        source: metadata.source,
+      });
+      return;
+    }
+
     const revision = this.nextFrequencyStateRevision();
     this.emit('radioFrequencyChanged', frequency, {
       revision,
@@ -3282,6 +3304,16 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
   ): boolean {
     if (!Number.isFinite(frequency) || frequency <= 0) {
       return false;
+    }
+
+    // Single gate for the virtual frequency shift: neither the shifted dial
+    // nor a late echo of it is ever a logical frequency observation.
+    if (this.txDialOffset.classify(frequency) === 'offset-echo') {
+      logger.debug('Ignoring physical dial observation of the virtual frequency TX shift', {
+        source,
+        frequency,
+      });
+      return true;
     }
 
     if (observedWriteEpoch !== this.frequencyWriteEpoch) {
@@ -3605,8 +3637,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       return;
     }
 
-    if (this.txDialOffsetActive) {
-      // 虚拟频率平移窗口：dial 已被临时改动，跳过监测以免被误判为用户改频并拉回
+    if (this.txDialOffset.isEngaged()) {
+      // Saves a radio read only; correctness comes from the observation gate,
+      // which also covers polls that were already in flight.
       return;
     }
 
@@ -3639,7 +3672,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         return; // 静默跳过，等待下次轮询（5秒后）
       }
 
-      if (this.shouldIgnoreFrequencyObservation(currentFrequency, observedWriteEpoch, 'frequency-monitor')) {
+      if (reading.ignored) {
         return;
       }
 
@@ -3704,7 +3737,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       .catch(() => undefined)
       .then(async () => {
         const connection = this.connection;
-        if (!connection || this._isPTTActive || this.txDialOffsetActive) {
+        if (!connection || this._isPTTActive || this.txDialOffset.isEngaged()) {
           return;
         }
 
