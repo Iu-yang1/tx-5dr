@@ -424,10 +424,11 @@ export class DesktopUpdateFeed {
         && (manifest.desktop_runtime === 'tauri' || resolveTauriUpdateMeta(a)?.supported));
       const bundleType = this.options.bundleType;
       const installerFamily = bundleType === undefined ? undefined : installerFamilyForBundle(bundleType);
-      const autoAsset = matchingAssets.find(a => {
-        const meta = resolveTauriUpdateMeta(a);
+      const matchesInstaller = (asset: ReleaseManifest['assets'][number]): boolean => {
+        const meta = resolveTauriUpdateMeta(asset);
         return Boolean(meta?.supported && meta.signature) && (installerFamily === undefined || (installerFamily !== null && meta?.installerFamily === installerFamily));
-      });
+      };
+      const autoAsset = matchingAssets.find(matchesInstaller);
       const autoMeta = autoAsset ? resolveTauriUpdateMeta(autoAsset) : null;
       const samePackageAsset = bundleType ? matchingAssets.find(a => a.package_type.toLowerCase() === bundleType.toLowerCase()) : undefined;
       const primaryAsset = autoAsset ?? samePackageAsset ?? matchingAssets[0] ?? null;
@@ -447,7 +448,7 @@ export class DesktopUpdateFeed {
           arch: asset.arch,
           recommended: asset === primaryAsset,
           source: picked.source,
-          autoUpdateSupported: Boolean(this.options.isPackaged && this.options.updaterKeyConfigured && meta?.supported && meta.signature),
+          autoUpdateSupported: Boolean(this.options.isPackaged && this.options.updaterKeyConfigured && matchesInstaller(asset)),
           autoUpdateTarget: meta?.target ?? null,
           installerFamily: meta?.installerFamily ?? null,
         };

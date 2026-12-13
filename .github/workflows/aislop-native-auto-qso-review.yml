@@ -84,4 +84,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes aislop@0.20.0 ci --changes --base origin/main --human
+          npx --yes aislop@0.20.0 ci --changes --base origin/main --human -d

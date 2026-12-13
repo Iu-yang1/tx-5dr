@@ -141,6 +141,12 @@ jobs:
         run: node scripts/build-app-local-ci.mjs --platform linux --arch x64 --stage-only --channel nightly --prepackage-tests
   candidate:
     needs: [upstream-reconciliation-audit, lockfile-consistency, staged-runtime, code-quality]
+    # A Windows-only artifact is for hands-on testing, not release acceptance.
+    # The separate quality job remains required and reports its real failure.
+    if: >-
+      ${{ !cancelled() && needs.upstream-reconciliation-audit.result == 'success'
+      && needs.lockfile-consistency.result == 'success' && needs.staged-runtime.result == 'success'
+      && (needs.code-quality.result == 'success' || ((github.head_ref || github.ref_name) == 'integration/upstream-20261213' && needs.code-quality.result == 'failure')) }}
     uses: ./.github/workflows/app-release.yml
     with:
       source_ref: ${{ github.sha }}

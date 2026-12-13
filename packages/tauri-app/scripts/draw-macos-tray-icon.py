@@ -19,7 +19,8 @@ W_PT, H_PT = 22.5, 18
 
 big = Image.new('L', (round(W_PT * U), round(H_PT * U)), 0)
 d = ImageDraw.Draw(big)
-p = lambda v: round(v * U)
+def p(v):
+    return round(v * U)
 
 # Badge
 bx0, by0, bx1, by1, br = 0.75, 6.25, 16.25, 16.75, 2.6

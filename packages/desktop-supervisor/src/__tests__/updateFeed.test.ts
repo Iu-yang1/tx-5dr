@@ -156,6 +156,7 @@ describe('DesktopUpdateFeed minimum system version', () => {
     return {
       schema_version: 1,
       product: 'app',
+      desktop_runtime: 'tauri',
       channel: 'release',
       tag: 'v9.9.9',
       version: '9.9.9',
@@ -252,6 +253,7 @@ describe('DesktopUpdateFeed installation type', () => {
   const linuxManifest = {
     schema_version: 1,
     product: 'app',
+    desktop_runtime: 'tauri',
     channel: 'release',
     tag: 'v9.9.9',
     version: '9.9.9',
@@ -301,6 +303,7 @@ describe('DesktopUpdateFeed installation type', () => {
     const status = await (await linuxFeed('appimage')).checkForUpdates();
     expect(status.autoUpdateSupported).toBe(true);
     expect(status.autoUpdateInstallerFamily).toBe('appimage');
+    expect(status.downloadOptions.filter(option => option.autoUpdateSupported).map(option => option.packageType)).toEqual(['AppImage']);
     expect(status.autoUpdateReason).toBeNull();
   });
 
@@ -311,6 +314,8 @@ describe('DesktopUpdateFeed installation type', () => {
     expect(status.autoUpdateSupported).toBe(false);
     expect(status.autoUpdateReason).toBe('auto_update_requires_appimage');
     expect(status.downloadOptions.find(option => option.recommended)?.packageType).toBe(type);
+    expect(status.downloadOptions).toHaveLength(3);
+    expect(status.downloadOptions.every(option => !option.autoUpdateSupported)).toBe(true);
     expect(() => feed.resolveInstallPayload({ identity: status.identity!, allowDowngrade: true }))
       .toThrow('update_not_checked');
   });

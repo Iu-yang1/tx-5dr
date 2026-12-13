@@ -2597,6 +2597,7 @@ __metadata:
     "@tx5dr/contracts": "workspace:*"
     "@tx5dr/core": "workspace:*"
     "@tx5dr/shared-config": "workspace:*"
+    "@types/geojson": "npm:^7946.0.10"
     "@types/react": "npm:^19.3.3"
     "@types/react-dom": "npm:^19.3.0"
     "@vitejs/plugin-react": "npm:^4.7.0"

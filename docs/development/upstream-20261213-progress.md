@@ -36,3 +36,11 @@
 - 修复 CW 打开时取消的竞态（在实际键控前核对当前租约阶段）；音频 PTT 未确认释放保持稳定错误契约，底层错误记日志；模拟音频停止会结束当前播放 Promise，后续调谐使用新 Promise。保留物理 TX 清理 fence。
 - PR #91 集成分支的候选包装仅构建 Windows x64 NSIS 安装程序并上传 Actions artifact；不生成便携 ZIP、macOS/Linux/Android/Docker 发行物，不发布 Release。常规发行默认矩阵不变。
 - 修复尚需在新 HEAD 上重新验证；不声明完整验收或实机验证通过。
+
+## 49070550741 失败收敛
+
+- 锁文件与上游审计、41 项打包策略测试通过。Supervisor 115/118：macOS、deb/rpm 三项 fixture 漏写实际发布清单具备的 desktop_runtime: tauri；补齐标识并按安装类型限制每个下载选项的自动更新资格，不放宽旧 Electron 或签名验证。
+- aislop 报告 Python lambda 赋值及 GeoJSON 类型依赖问题，已修正 lambda 并声明现有锁文件中的 @types/geojson；剩余质量警告仍需逐项审计。详细输出开启，质量门禁仍返回真实结果。
+- P0 原生隔离任务因 ONNX 可选 GPU 下载连接超时，采用其他 CPU CI 已使用的 ONNXRUNTIME_NODE_INSTALL=skip 及统一 Node/Yarn 安装入口。
+- 仅 PR #91 的 Windows 实机测试 artifact 可以在质量审查失败但锁文件、上游审计及 staged-runtime 全通过时生成；质量检查仍失败，不改变正式发行及合并的验收要求。
+- 本轮改动未验证，不发布 Release 或合并 main。
