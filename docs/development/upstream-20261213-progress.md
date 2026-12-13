@@ -29,3 +29,10 @@
 - 第二轮审计分支 audit/upstream-typecheck-20261213-r2 已创建，基线为 8be9bfd，新增 updateFeed 回归；尚无最终结果。
 - 本地无法解析 github.com；未执行本地完整构建、实机 PTT/RF、跨平台产物验证或 aislop 审查。
 - 保留 Draft PR #91；不发布、不合并 main。完整 CI 与发布验收须依据实际成功结果，不以源码修改替代。
+
+## PR #91 Windows 测试候选
+
+- 第二轮专项 CI 49070058943：类型与构建检查通过；动态回归 97/100，三个失败均为 TuneToneController。
+- 修复 CW 打开时取消的竞态（在实际键控前核对当前租约阶段）；音频 PTT 未确认释放保持稳定错误契约，底层错误记日志；模拟音频停止会结束当前播放 Promise，后续调谐使用新 Promise。保留物理 TX 清理 fence。
+- PR #91 集成分支的候选包装仅构建 Windows x64 NSIS 安装程序并上传 Actions artifact；不生成便携 ZIP、macOS/Linux/Android/Docker 发行物，不发布 Release。常规发行默认矩阵不变。
+- 修复尚需在新 HEAD 上重新验证；不声明完整验收或实机验证通过。

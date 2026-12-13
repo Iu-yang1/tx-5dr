@@ -46,6 +46,8 @@ function createController(options: {
   interruptPlaybackOnStop?: boolean;
 } = {}) {
   const playback = deferred<void>();
+  let currentPlayback = playback;
+  let playbackStarted = false;
   const statuses: TuneToneStatus[] = [];
   const radioManager = {
     getActiveConnection: options.cwRadio,
@@ -55,13 +57,17 @@ function createController(options: {
   const audioStreamManager = {
     isPlaying: vi.fn(() => true),
     playAudio: vi.fn((_audio: Float32Array, _rate: number, options?: PlayAudioOptions) => {
+      if (playbackStarted) currentPlayback = deferred<void>();
+      playbackStarted = true;
       options?.onPlaybackStarted?.();
-      return playback.promise;
+      return currentPlayback.promise;
     }),
     stopCurrentPlayback: vi.fn(async () => {
-      if (!options.interruptPlaybackOnStop) return 0;
-      playback.reject(new Error('playback interrupted'));
-      await playback.promise.catch(() => undefined);
+      if (!playbackStarted || options.interruptPlaybackOnStop === false) return 0;
+      // Production stop settles the playback it interrupts; a new tune gets
+      // a fresh completion promise rather than reusing the old transaction.
+      currentPlayback.reject(new Error('playback interrupted'));
+      await currentPlayback.promise.catch(() => undefined);
       return 100;
     }),
   };

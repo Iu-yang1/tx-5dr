@@ -110,7 +110,7 @@ jobs:
     secrets: inherit
   server:
     needs: [plan, verify]
-    if: needs.plan.outputs.build == 'true' || needs.plan.outputs.smoke == 'true'
+    if: (needs.plan.outputs.build == 'true' || needs.plan.outputs.smoke == 'true') && github.head_ref != 'integration/upstream-20261213'
     uses: ./.github/workflows/server-release.yml
     with:
       version: ${{ needs.plan.outputs.version }}

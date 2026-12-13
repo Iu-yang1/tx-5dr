@@ -89,7 +89,12 @@ export class CWKeyCarrier implements TuneCarrier {
   async start(leaseId: string, durationMs: number): Promise<TuneCarrierRun> {
     this.starting = this.openKey(leaseId).then(async (key) => {
       this.key = key;
-      if (!this.stopped) await key.keyDown();
+      // forceInterrupt marks the lease stopping synchronously, before its
+      // asynchronous interrupt callback runs. Never key a cancelled open.
+      const snapshot = this.coordinator.getSnapshot();
+      if (!this.stopped && snapshot.leaseId === leaseId && snapshot.phase === 'starting') {
+        await key.keyDown();
+      }
     });
     await this.starting;
     this.coordinator.markSelfKeyedLeaseActive(leaseId);
@@ -126,7 +131,9 @@ export class CWMorseCarrier implements TuneCarrier {
     // Keep roughly one second queued. A T and its character gap are both three dits.
     const periodMs = 2 * estimateCWMessageDurationMs('T', port.wpm);
     const batchSize = Math.max(1, Math.floor(1000 / periodMs));
-    if (this.stopped || Date.now() + periodMs / 2 > deadline) throw new Error('CW Morse tune unavailable');
+    const snapshot = this.coordinator.getSnapshot();
+    if (this.stopped || snapshot.leaseId !== leaseId || snapshot.phase !== 'starting'
+        || Date.now() + periodMs / 2 > deadline) throw new Error('CW Morse tune unavailable');
     this.port = port;
     let finish!: (error: string) => void;
     const ended = new Promise<string>((resolve) => { finish = resolve; });

@@ -214,6 +214,10 @@ export class TuneToneController {
     if (snapshot.leaseId === leaseId && snapshot.phase === 'unknown') {
       if (this.carrier?.method === 'cw-key') return 'CW key release unconfirmed';
       if (this.carrier?.method === 'cw-morse') return 'CW Morse stop unconfirmed';
+      if (this.carrier?.method === 'audio-tone') {
+        if (releaseError) logger.warn('Tune PTT release unconfirmed', { error: releaseError });
+        return 'PTT release unconfirmed';
+      }
       return releaseError ?? 'PTT release unconfirmed';
     }
     if (this.leaseId === leaseId) this.leaseId = null;
