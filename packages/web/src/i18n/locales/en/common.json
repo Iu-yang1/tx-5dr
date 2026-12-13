@@ -33,7 +33,9 @@
     "ft8Receiver": "FT8 receive engine",
     "ft8Profile": "ft8rs profile",
     "ft8DxCall": "DX callsign",
-    "ft8ReceiverHint": "RX engine changes at the next slot. TX and message validation always use MFSK Core. MFSK-specific RX settings are retained when using ft8rs."
+    "ft8ReceiverHint": "FT8RS uses two fixed receive tiers. TX and message validation always use MFSK Core. MFSK-specific RX parameters are retained.",
+    "ft8rsMaximum": "Maximum (default)",
+    "ft8rsMinimum": "Minimum"
   },
   "button": {
     "save": "Save",

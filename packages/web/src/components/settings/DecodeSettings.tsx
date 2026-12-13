@@ -5,7 +5,6 @@ import {
   Button,
   Chip,
   Description,
-  FieldError,
   Input,
   InputGroup,
   Label,
@@ -16,12 +15,13 @@ import {
 } from '@heroui/react';
 import { api, ApiError } from '@tx5dr/core';
 import type { DecodeWindowSettings, Ft8Decoder } from '@tx5dr/contracts';
-import { DEFAULT_DECODE_WINDOW_SETTINGS, FT4_WINDOW_PRESETS, FT8_WINDOW_PRESETS, FT8RS_PROFILES, Ft8DxCallSchema } from '@tx5dr/contracts';
+import { DEFAULT_DECODE_WINDOW_SETTINGS, FT4_WINDOW_PRESETS, FT8_WINDOW_PRESETS, resolveFt8rsPreset } from '@tx5dr/contracts';
 import { createLogger } from '../../utils/logger';
 import { openExternal } from '../../utils/openExternal';
 import { SettingsAdvancedDisclosure } from './SettingsAdvancedDisclosure';
 import { SettingsBlock, SettingsPage, SettingsRow, SettingsSection } from './SettingsLayout';
 import { useSettingsDraft } from './settingsDraft';
+import { Ft8ReceiverSettings } from './Ft8ReceiverSettings';
 import {
   SETTINGS_SUBDESC_CLASS,
   SETTINGS_SUBTITLE_CLASS,
@@ -32,18 +32,9 @@ import {
 const logger = createLogger('DecodeSettings');
 const FT8RS_URL = 'https://github.com/boybook/ft8rs';
 
-function WsjtxSelector({ label }: { label: string }) {
+function MfskSelector({ label }: { label: string }) {
   return (
-    <SettingsRow label={label} control={(
-      <Select aria-label={label} value="wsjtx-lib" className="w-40">
-        <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-        <Select.Popover>
-          <ListBox>
-            <ListBox.Item id="wsjtx-lib" textValue="wsjtx-lib">wsjtx-lib<ListBox.ItemIndicator /></ListBox.Item>
-          </ListBox>
-        </Select.Popover>
-      </Select>
-    )} />
+    <SettingsRow label={label} control={<span className="text-sm">MFSK Core</span>} />
   );
 }
 
@@ -78,12 +69,9 @@ function normalizeMaxSameTransmissionCount(value: unknown): number {
 
 // ===== Decode windows =====
 
-const profileNames = { wsjtx: 'WSJT-X', 'wsjtx-plus': 'WSJT-X+', jtdx: 'JTDX', hybrid: 'Hybrid', dx: 'DX' };
-
 interface DecodeWindowState {
   backend: Ft8Decoder['backend'];
-  profile: typeof FT8RS_PROFILES[number];
-  dxCall: string;
+  profile: 'hybrid' | 'wsjtx';
   decodeDepth: number;
   ft8Preset: string;
   ft8CustomWindows: number[];
@@ -94,7 +82,7 @@ interface DecodeWindowState {
 const MAX_CUSTOM_WINDOWS = 8;
 
 const DEFAULT_DECODE_WINDOW_STATE: DecodeWindowState = {
-  backend: 'wsjtx-lib', profile: 'wsjtx-plus', dxCall: '',
+  backend: 'mfsk-native', profile: 'hybrid',
   decodeDepth: DEFAULT_DECODE_WINDOW_SETTINGS.decodeDepth ?? 3,
   ft8Preset: DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.preset ?? 'balanced',
   ft8CustomWindows: [...FT8_WINDOW_PRESETS[DEFAULT_DECODE_WINDOW_SETTINGS.ft8?.preset ?? 'balanced']],
@@ -109,9 +97,8 @@ function buildDecodeWindowState(settings?: DecodeWindowSettings): DecodeWindowSt
   const ft4Preset = resolvedSettings.ft4?.preset ?? DEFAULT_DECODE_WINDOW_STATE.ft4Preset;
 
   return {
-    backend: decoder?.backend ?? 'wsjtx-lib',
-    profile: decoder?.backend === 'ft8rs' ? decoder.profile : 'wsjtx-plus',
-    dxCall: decoder?.backend === 'ft8rs' && decoder.profile === 'dx' ? decoder.dxCall : '',
+    backend: decoder?.backend ?? 'mfsk-native',
+    profile: resolveFt8rsPreset(decoder)?.profile ?? 'hybrid',
     decodeDepth: resolvedSettings.decodeDepth ?? DEFAULT_DECODE_WINDOW_STATE.decodeDepth,
     ft8Preset,
     ft8CustomWindows: resolvedSettings.ft8?.customWindowTiming ?? [...(FT8_WINDOW_PRESETS[ft8Preset] ?? DEFAULT_DECODE_WINDOW_STATE.ft8CustomWindows)],
@@ -123,7 +110,7 @@ function buildDecodeWindowState(settings?: DecodeWindowSettings): DecodeWindowSt
 function decodeWindowStatesEqual(left: DecodeWindowState, right: DecodeWindowState): boolean {
   return left.ft8Preset === right.ft8Preset
     && left.backend === right.backend
-    && (left.backend !== 'ft8rs' || (left.profile === right.profile && (left.profile !== 'dx' || left.dxCall === right.dxCall)))
+    && (left.backend !== 'ft8rs' || left.profile === right.profile)
     && left.decodeDepth === right.decodeDepth
     && left.ft4Preset === right.ft4Preset
     && JSON.stringify(left.ft8CustomWindows) === JSON.stringify(right.ft8CustomWindows)
@@ -409,22 +396,26 @@ export const DecodeSettings: React.FC = () => {
   });
 
   // ===== Draft: decode windows and depth =====
-  const { backend, profile, dxCall } = decodeWindowState;
-  const invalidTarget = backend === 'ft8rs' && profile === 'dx' && !Ft8DxCallSchema.safeParse(dxCall).success;
+  const { backend, profile } = decodeWindowState;
   useSettingsDraft({
     isDirty: !decodeWindowStatesEqual(decodeWindowState, originalDecodeWindowState),
-    validate: () => invalidTarget ? t('system.dxCallInvalid') : null,
     save: async () => {
       setIsSavingDecodeWindows(true);
       try {
+        const latest = await api.getDecodeWindowSettings();
+        if (!latest.success) throw new Error('Unable to reload decode settings');
+        const current = latest.data.settings as DecodeWindowSettings;
         await api.updateDecodeWindowSettings({
-          ft8Decoder: backend === 'wsjtx-lib' ? { backend } : { backend, profile, ...(profile === 'dx' && { dxCall }) },
+          ...current,
+          ft8Decoder: backend === 'mfsk-native' ? { backend } : { backend, profile },
           decodeDepth: decodeWindowState.decodeDepth,
           ft8: {
+            ...current.ft8,
             preset: decodeWindowState.ft8Preset,
             ...(decodeWindowState.ft8Preset === 'custom' ? { customWindowTiming: decodeWindowState.ft8CustomWindows } : {}),
           },
           ft4: {
+            ...current.ft4,
             preset: decodeWindowState.ft4Preset,
             ...(decodeWindowState.ft4Preset === 'custom' ? { customWindowTiming: decodeWindowState.ft4CustomWindows } : {}),
           },
@@ -464,67 +455,17 @@ export const DecodeSettings: React.FC = () => {
       </Alert>
 
       <SettingsSection title="FT8">
-        <SettingsRow
-          label={t('system.ft8Decoder')}
-          description={t('system.ft8DecoderHint')}
-          control={(
-            <Select aria-label={t('system.ft8Decoder')} value={backend} className="w-40" isDisabled={isSavingDecodeWindows}
-              onChange={key => {
-                if (key === 'wsjtx-lib' || key === 'ft8rs') setDecodeWindowState(prev => ({ ...prev, backend: key }));
-              }}>
-              <Select.Trigger>
-                <Select.Value>{() => backend === 'ft8rs' ? <Ft8rsLabel /> : 'wsjtx-lib'}</Select.Value>
-                <Select.Indicator />
-              </Select.Trigger>
-              <Select.Popover>
-                <ListBox>
-                  <ListBox.Item id="wsjtx-lib" textValue="wsjtx-lib">wsjtx-lib<ListBox.ItemIndicator /></ListBox.Item>
-                  <ListBox.Item id="ft8rs" textValue="ft8rs beta"><Ft8rsLabel /><ListBox.ItemIndicator /></ListBox.Item>
-                </ListBox>
-              </Select.Popover>
-            </Select>
-          )}
-        />
-        {backend === 'ft8rs' && (
-          <SettingsRow
-            label={t('system.ft8Profile')}
-            description={t(`system.ft8Profiles.${profile}`)}
-            control={(
-              <Select aria-label={t('system.ft8Profile')} value={profile} className="w-40" isDisabled={isSavingDecodeWindows}
-                onChange={key => {
-                  const selected = FT8RS_PROFILES.find(id => id === key);
-                  if (selected) setDecodeWindowState(prev => ({ ...prev, profile: selected }));
-                }}>
-                <Select.Trigger><Select.Value>{() => profileNames[profile]}</Select.Value><Select.Indicator /></Select.Trigger>
-                <Select.Popover placement="bottom end" className="w-80 max-w-[calc(100vw-2rem)]">
-                  <ListBox>
-                    {FT8RS_PROFILES.map(id => (
-                      <ListBox.Item key={id} id={id} textValue={profileNames[id]}>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <Label className="text-sm font-medium">{profileNames[id]}</Label>
-                          <Description className="block whitespace-normal text-xs leading-5 text-muted">{t(`system.ft8Profiles.${id}`)}</Description>
-                        </div>
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-            )}
+        <SettingsBlock>
+          <Ft8ReceiverSettings
+            value={backend === 'ft8rs' ? { backend, profile } : { backend: 'mfsk-native' }}
+            disabled={isSavingDecodeWindows}
+            onChange={value => setDecodeWindowState(prev => ({
+              ...prev, backend: value.backend, profile: resolveFt8rsPreset(value)?.profile ?? 'hybrid',
+            }))}
           />
-        )}
-        {backend === 'ft8rs' && profile === 'dx' && (
-          <SettingsRow label={t('system.dxCall')} control={(
-            <TextField className="w-40" aria-label={t('system.dxCall')} isDisabled={isSavingDecodeWindows}
-              value={dxCall} isInvalid={invalidTarget} isRequired
-              onChange={value => setDecodeWindowState(prev => ({ ...prev, dxCall: value.trim().toUpperCase() }))}>
-              <Input className="font-mono text-sm" placeholder="UA3QNA" />
-              <FieldError>{t('system.dxCallInvalid')}</FieldError>
-            </TextField>
-          )} />
-        )}
-        <WsjtxSelector label={t('system.ft8Encoder')} />
-        <SettingsAdvancedDisclosure description={t('system.ft8DecodeWindow')}>
+        </SettingsBlock>
+        <MfskSelector label={t('system.ft8Encoder')} />
+        {backend === 'mfsk-native' && <SettingsAdvancedDisclosure description={t('system.ft8DecodeWindow')}>
           <SettingsBlock>
             <DecodeWindowPresetField
               label={t('system.ft8DecodeWindow')}
@@ -551,12 +492,12 @@ export const DecodeSettings: React.FC = () => {
               />
             </SettingsBlock>
           )}
-        </SettingsAdvancedDisclosure>
+        </SettingsAdvancedDisclosure>}
       </SettingsSection>
 
       <SettingsSection title="FT4">
-        <WsjtxSelector label={t('system.ft4Decoder')} />
-        <WsjtxSelector label={t('system.ft4Encoder')} />
+        <MfskSelector label={t('system.ft4Decoder')} />
+        <MfskSelector label={t('system.ft4Encoder')} />
         <SettingsAdvancedDisclosure description={t('system.ft4DecodeWindow')}>
           <SettingsBlock>
             <DecodeWindowPresetField

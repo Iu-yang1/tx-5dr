@@ -25,6 +25,7 @@ describe('classic decoder quick settings', () => {
       tuning: { threads: 2, apMode: 'cq-only', strategy: 'sic3', syncMin: 1.5, maxCandidates: 250 },
     });
     expect(next).toEqual({
+      ft8Decoder: { backend: 'mfsk-native' },
       decodeDepth: 1,
       ft8: { decodeDepth: 2,
         tuning: { threads: 2, apMode: 'cq-only', strategy: 'sic3', syncMin: 1.5, maxCandidates: 250 },
@@ -79,3 +80,15 @@ describe('FT8 receiver selection', () => {
     })).toThrow();
   });
 });
+
+ it('does not overwrite hidden MFSK parameters when switching ft8rs tiers', () => {
+    const current = structuredClone(DEFAULT_DECODE_WINDOW_SETTINGS);
+    const draft = decodeQuickDraft('FT8', current);
+    const saved = buildQuickDecodeSettings('FT8', current, {
+      ...draft, depth: 1, preset: 'minimum', tuning: {},
+      ft8Decoder: { backend: 'ft8rs', profile: 'wsjtx' },
+    });
+    expect(saved.ft8).toEqual(current.ft8);
+    expect(saved.ft4).toEqual(current.ft4);
+    expect(saved.ft8Decoder).toEqual({ backend: 'ft8rs', profile: 'wsjtx' });
+  });

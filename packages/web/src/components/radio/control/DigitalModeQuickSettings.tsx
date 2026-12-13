@@ -10,6 +10,7 @@ import {
   type FrameDecoderTuning,
   type Ft8Decoder,
   Ft8DecoderSchema,
+  resolveFt8rsPreset,
 } from '@tx5dr/contracts';
 import { useCan } from '../../../store/authStore';
 import {
@@ -58,9 +59,11 @@ export function buildQuickDecodeSettings(
   const customWindowTiming = draft.preset === 'custom'
     ? [...draft.windows].sort((a, b) => a - b) : undefined;
   if (mode === 'FT8') {
+    const receiver = Ft8DecoderSchema.parse(draft.ft8Decoder ?? latest.ft8Decoder ?? { backend: 'mfsk-native' });
+    if (receiver.backend === 'ft8rs') return { ...latest, ft8Decoder: receiver };
     return {
       ...latest,
-      ft8Decoder: Ft8DecoderSchema.parse(draft.ft8Decoder ?? latest.ft8Decoder ?? { backend: 'mfsk-native' }),
+      ft8Decoder: receiver,
       ft8: { ...latest.ft8, decodeDepth: draft.depth, tuning: { ...draft.tuning },
         preset: draft.preset, ...(customWindowTiming ? { customWindowTiming } : {}) },
     };
@@ -104,12 +107,13 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
   useEffect(() => { void reload(); }, [reload]);
   const modified = draft && original && JSON.stringify(draft) !== JSON.stringify(original);
   const presets = mode === 'FT8' ? FT8_WINDOW_PRESETS : FT4_WINDOW_PRESETS;
-  const effectiveWindows = draft?.preset === 'custom'
-    ? draft.windows : presets[draft?.preset ?? 'maximum'] ?? presets.maximum;
+  const ft8rsPreset = mode === 'FT8' ? resolveFt8rsPreset(draft?.ft8Decoder) : undefined;
+  const effectiveWindows = ft8rsPreset?.windows ?? (draft?.preset === 'custom'
+    ? draft.windows : presets[draft?.preset ?? 'maximum'] ?? presets.maximum);
 
   const apply = async () => {
     if (!draft || !canEdit || pending) return;
-    if (draft.preset === 'custom' &&
+    if (!ft8rsPreset && draft.preset === 'custom' &&
       (!draft.windows.length || draft.windows.some(v => !Number.isInteger(v) || v < -5000 || v > 1000))) {
       setError(t('digitalQuick.invalidWindows'));
       return;
@@ -155,6 +159,7 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
       disabled={!canEdit || pending}
       onChange={ft8Decoder => { setSaved(false); setDraft(v => v && ({ ...v, ft8Decoder })); }}
     />}
+    {!ft8rsPreset && <>
     <label className="flex flex-col gap-1 text-xs text-default-600">
       {t('digitalQuick.sharedDepth')}
       <select className={inputClass} aria-label={t('digitalQuick.sharedDepth')}
@@ -271,6 +276,7 @@ function ClassicDecodeQuickEditor({ mode }: { mode: ClassicMode }) {
           ...v, windows: [...v.windows, 0],
         })); }}>{t('system.addWindow')}</Button>
     </div>}
+    </>}
     <div className="flex justify-between items-center gap-2">
       <span className="text-xs text-default-500">
         {t('system.decodesPerSlot', { count: effectiveWindows.length })}

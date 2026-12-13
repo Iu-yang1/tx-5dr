@@ -1,6 +1,6 @@
 import type { DecodeSession, DecoderPool, Message, SessionOptions } from '@boybook/ft8rs-node';
 import { DecodeSessionCancelledError, type DecodeSessionCancelReason } from '@tx5dr/core';
-import { Ft8DxCallSchema, type DecodeRequest, type DecodeResult, type FrameMessage } from '@tx5dr/contracts';
+import { resolveFt8rsPreset, type DecodeRequest, type DecodeResult, type FrameMessage } from '@tx5dr/contracts';
 import { resampleAudioProfessional } from '../utils/audioUtils.js';
 
 function frame(row: Message): FrameMessage {
@@ -20,23 +20,16 @@ function optionsFor(request: DecodeRequest, id: string): SessionOptions {
   if (receiver?.backend !== 'ft8rs' || request.slotUtcSeconds === undefined) {
     throw new Error('ft8rs requires an FT8 receiver and UTC slot');
   }
+  const preset = resolveFt8rsPreset(receiver)!;
   const options = {
     sessionId: id, slotUtcSeconds: request.slotUtcSeconds,
     streamId: request.decodeStreamId,
-    decodeDepth: (request.decodeDepth ?? 3) as 1 | 2 | 3,
+    decodeDepth: preset.decodeDepth,
     stageTimeoutMs: 20_000,
   };
-  if (receiver.profile !== 'dx') return { ...options, profile: receiver.profile };
-  const { dxCall } = receiver;
-  const ap = request.apContext;
-  if (!ap || ap.dxCall.toUpperCase() !== dxCall) return { ...options, profile: 'dx', dxCall };
-  const myCall = Ft8DxCallSchema.safeParse(ap.myCall).data;
-  return {
-    ...options, profile: 'dx', dxCall,
-    myCall: myCall !== dxCall ? myCall : undefined,
-    dxGrid: ap.dxGrid && /^[A-R]{2}\d{2}([A-X]{2})?$/i.test(ap.dxGrid) ? ap.dxGrid : undefined,
-    frequency: ap.frequencyHz >= 200 && ap.frequencyHz <= 4000 ? ap.frequencyHz : 0,
-  };
+  return preset.profile === 'hybrid'
+    ? { ...options, profile: 'hybrid', hybridSic: true }
+    : { ...options, profile: 'wsjtx' };
 }
 
 /** One in-process lane. Stage submissions may overlap; native operations never do. */
@@ -140,7 +133,7 @@ export class Ft8rsDecoder {
       }
       return {
         slotId: request.slotId, windowIdx: request.windowIdx, timestamp: request.timestamp,
-        windowOffsetMs: request.windowOffsetMs ?? 0, frames, decodeDepth: request.decodeDepth,
+        windowOffsetMs: request.windowOffsetMs ?? 0, frames, decodeDepth: resolveFt8rsPreset(request.ft8Decoder)?.decodeDepth,
         decodeStage: stage, nativeProcessingTimeMs, processingTimeMs: performance.now() - start,
       };
     } catch (error) {

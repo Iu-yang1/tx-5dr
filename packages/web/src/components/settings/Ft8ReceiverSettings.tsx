@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { FT8RS_PROFILES, type Ft8Decoder } from '@tx5dr/contracts';
+import { resolveFt8rsPreset, type Ft8Decoder } from '@tx5dr/contracts';
 
 export function Ft8ReceiverSettings({ value, disabled, onChange }: {
   value: Ft8Decoder;
@@ -13,32 +13,20 @@ export function Ft8ReceiverSettings({ value, disabled, onChange }: {
       {t('digitalQuick.ft8Receiver')}
       <select className={inputClass} disabled={disabled} value={value.backend}
         onChange={event => onChange(event.target.value === 'ft8rs'
-          ? { backend: 'ft8rs', profile: 'wsjtx-plus' }
+          ? { backend: 'ft8rs', profile: 'hybrid' }
           : { backend: 'mfsk-native' })}>
         <option value="mfsk-native">MFSK Core</option>
         <option value="ft8rs">ft8rs</option>
       </select>
     </label>
-    {value.backend === 'ft8rs' && <>
-      <label className="flex flex-col gap-1 text-sm">
-        {t('digitalQuick.ft8Profile')}
-        <select className={inputClass} disabled={disabled} value={value.profile}
-          onChange={event => {
-            const profile = FT8RS_PROFILES.find(item => item === event.target.value);
-            if (!profile) return;
-            onChange(profile === 'dx'
-              ? { backend: 'ft8rs', profile, dxCall: value.profile === 'dx' ? value.dxCall : '' }
-              : { backend: 'ft8rs', profile });
-          }}>
-          {FT8RS_PROFILES.map(profile => <option key={profile} value={profile}>{profile}</option>)}
-        </select>
-      </label>
-      {value.profile === 'dx' && <label className="flex flex-col gap-1 text-sm">
-        {t('digitalQuick.ft8DxCall')}
-        <input className={inputClass} disabled={disabled} value={value.dxCall} maxLength={11}
-          onChange={event => onChange({ ...value, dxCall: event.target.value.toUpperCase() })} />
-      </label>}
-    </>}
+    {value.backend === 'ft8rs' && <label className="flex flex-col gap-1 text-sm">
+      {t('digitalQuick.ft8Profile')}
+      <select className={inputClass} disabled={disabled} value={resolveFt8rsPreset(value)?.profile ?? 'hybrid'}
+        onChange={event => onChange({ backend: 'ft8rs', profile: event.target.value === 'wsjtx' ? 'wsjtx' : 'hybrid' })}>
+        <option value="hybrid">{t('digitalQuick.ft8rsMaximum')}</option>
+        <option value="wsjtx">{t('digitalQuick.ft8rsMinimum')}</option>
+      </select>
+    </label>}
     <p className="text-xs text-default-500">{t('digitalQuick.ft8ReceiverHint')}</p>
   </div>;
 }

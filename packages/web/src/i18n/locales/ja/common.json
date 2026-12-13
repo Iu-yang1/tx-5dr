@@ -33,7 +33,9 @@
     "ft8Receiver": "FT8 受信エンジン",
     "ft8Profile": "ft8rs プロファイル",
     "ft8DxCall": "DX コールサイン",
-    "ft8ReceiverHint": "受信エンジンは次のスロットから切り替わります。送信とメッセージ検証には常に MFSK Core を使用します。ft8rs の使用中も MFSK 専用設定を保持します。"
+    "ft8ReceiverHint": "FT8RS の受信設定は二段階です。送信とメッセージ検証には常に MFSK Core を使用し、MFSK 専用受信設定は保持します。",
+    "ft8rsMaximum": "最高（既定）",
+    "ft8rsMinimum": "最低"
   },
   "button": {
     "save": "保存",

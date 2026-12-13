@@ -33,7 +33,9 @@
     "ft8Receiver": "FT8 接收内核",
     "ft8Profile": "ft8rs 解码配置",
     "ft8DxCall": "DX 呼号",
-    "ft8ReceiverHint": "接收内核从下一时隙生效，发射及消息校验始终使用 MFSK Core。使用 ft8rs 时保留 MFSK 专用接收参数。"
+    "ft8ReceiverHint": "FT8RS 仅使用两档固定接收参数。发射及消息校验始终使用 MFSK Core；MFSK 专属接收参数保持不变。",
+    "ft8rsMaximum": "最高（默认）",
+    "ft8rsMinimum": "最低"
   },
   "button": {
     "save": "保存",

@@ -61,6 +61,18 @@ describe('in-process FT8 scheduling', () => {
   }
   afterEach(async () => { await queue.destroy(); vi.useRealTimers(); vi.clearAllMocks(); });
 
+  it('applies maximum and minimum ft8rs tiers to native session options independently of MFSK depth', async () => {
+    await setup(rust);
+    await queue.push({ ...request('max-tier', rust), decodeDepth: 1 });
+    expect(native.begin).toHaveBeenLastCalledWith(expect.objectContaining({
+      profile: 'hybrid', decodeDepth: 3, hybridSic: true,
+    }));
+    await queue.push({ ...request('min-tier', { mode: 'FT8', ft8Decoder: { backend: 'ft8rs', profile: 'wsjtx' } }), decodeDepth: 3 });
+    expect(native.begin).toHaveBeenLastCalledWith(expect.objectContaining({
+      profile: 'wsjtx', decodeDepth: 1,
+    }));
+  });
+
   it('reports integer dB in streamed and completed frames without changing the message or offsets', async () => {
     const { session } = await setup();
     const samples = [13.23626708984375, -8.316587448120117, -14.522851943969727, -7.87877082824707, -16.5, -0.2];
