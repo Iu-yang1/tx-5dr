@@ -99,7 +99,7 @@
   },
   {
     "name": "wsjtx-lib",
-    "version": "2.2.1",
+    "version": "2.2.0",
     "license": "GPL-3.0",
     "url": "https://github.com/boybook/wsjtx_lib_nodejs",
     "category": "backend"

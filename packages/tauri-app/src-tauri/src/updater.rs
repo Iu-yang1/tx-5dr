@@ -28,22 +28,15 @@ pub async fn download_update(app: &AppHandle, request: Value) -> Result<Value, S
         .and_then(Value::as_str)
         .ok_or_else(|| "missing_update_identity".to_string())?
         .to_string();
-    let version = payload
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or("0.0.0")
-        .to_string();
     let url_str = payload
         .get("url")
         .and_then(Value::as_str)
-        .ok_or_else(|| "missing_update_url".to_string())?
-        .to_string();
-    validate_download_url(&url_str)?;
-    let signature = payload
+        .ok_or_else(|| "missing_update_url".to_string())?;
+    validate_download_url(url_str)?;
+    payload
         .get("signature")
         .and_then(Value::as_str)
-        .ok_or_else(|| "missing_updater_signature".to_string())?
-        .to_string();
+        .ok_or_else(|| "missing_updater_signature".to_string())?;
 
     let _ = state
         .supervisor
@@ -58,31 +51,7 @@ pub async fn download_update(app: &AppHandle, request: Value) -> Result<Value, S
         )
         .await;
 
-    // Build an in-memory Tauri updater manifest for the single verified asset so
-    // Tauri's native Minisign verifier & platform installer handle bytes & verification.
-    let target = current_tauri_target();
-    let dynamic_manifest = json!({
-        "version": version,
-        "notes": payload.get("notes").cloned().unwrap_or(Value::Null),
-        "pub_date": payload.get("pubDate").cloned().unwrap_or(Value::Null),
-        "platforms": {
-            target: {
-                "signature": signature,
-                "url": url_str,
-            }
-        }
-    });
-
-    // Serve the pinned 1-shot manifest over loopback so tauri-plugin-updater validates
-    // and downloads the exact user-selected asset URL and Minisign signature.
-    let manifest_url = serve_ephemeral_manifest(dynamic_manifest).await?;
-
-    let mut builder = app.updater_builder().version_comparator(|_, _| true);
-    if let Ok(parsed) = manifest_url.parse() {
-        builder = builder.endpoints(vec![parsed]).map_err(|e| e.to_string())?;
-    }
-    let updater = builder.build().map_err(|e| e.to_string())?;
-    let maybe_update = updater.check().await.map_err(|e| e.to_string())?;
+    let maybe_update = pinned_update(app, &payload).await?;
     let Some(update) = maybe_update else {
         let status = state
             .supervisor
@@ -205,37 +174,16 @@ pub async fn install_and_restart(app: &AppHandle, request: Value) -> Result<Valu
         return Err("update_payload_changed".into());
     }
     let bytes = cached.bytes.ok_or_else(|| "update_bytes_missing".to_string())?;
-    let version = payload.get("version").and_then(Value::as_str).unwrap_or("0.0.0");
-    let url_str = payload.get("url").and_then(Value::as_str).unwrap_or("");
-    validate_download_url(url_str)?;
-    let signature = payload.get("signature").and_then(Value::as_str).unwrap_or("");
-
-    let target = current_tauri_target();
-    let manifest_url = serve_ephemeral_manifest(json!({
-        "version": version,
-        "notes": payload.get("notes").cloned().unwrap_or(Value::Null),
-        "pub_date": payload.get("pubDate").cloned().unwrap_or(Value::Null),
-        "platforms": {
-            target: {
-                "signature": signature,
-                "url": url_str,
-            }
-        }
-    }))
-    .await?;
-
-    let mut builder = app.updater_builder().version_comparator(|_, _| true);
-    if let Ok(parsed) = manifest_url.parse() {
-        builder = builder.endpoints(vec![parsed]).map_err(|e| e.to_string())?;
-    }
-    let updater = builder.build().map_err(|e| e.to_string())?;
-    let update = updater
-        .check()
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "update_unavailable_on_install".to_string())?;
-
     let _ = state.supervisor.post_json("/updater/runtime-state", json!({ "phase": "installing" })).await;
+    let update = match preflight_install(app, &payload, &bytes).await {
+        Ok(update) => update,
+        Err(error) => {
+            let _ = state.supervisor.post_json("/updater/runtime-state", json!({
+                "phase": "error", "errorMessage": error
+            })).await;
+            return Err(error);
+        }
+    };
     let mut prepare_request = request;
     prepare_request["expectedPayload"] = payload;
     if let Err(error) = state.supervisor.post_json("/updater/prepare-install", prepare_request).await {
@@ -255,6 +203,84 @@ pub async fn install_and_restart(app: &AppHandle, request: Value) -> Result<Valu
         eprintln!("Native update installation failed: {error}");
     }
     app.restart();
+}
+
+/// Builds the pinned `Update` for an install payload and verifies the cached
+/// package bytes against it.
+async fn preflight_install(
+    app: &AppHandle,
+    payload: &Value,
+    bytes: &[u8],
+) -> Result<tauri_plugin_updater::Update, String> {
+    let update = pinned_update(app, payload)
+        .await?
+        .ok_or_else(|| "update_unavailable_on_install".to_string())?;
+    update.verify(bytes).map_err(|e| e.to_string())?;
+    Ok(update)
+}
+
+/// Resolves the user-selected asset through tauri-plugin-updater using a
+/// one-shot loopback manifest, so Tauri's Minisign verifier and platform
+/// installer handle exactly that URL and signature.
+///
+/// The artifact is signed for the bundle version, which has no SemVer build
+/// metadata (see `bundle_version`); announcing the canonical `+g<commit>`
+/// version would fail the plugin's signed-version check at download and again
+/// at install.
+async fn pinned_update(
+    app: &AppHandle,
+    payload: &Value,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let version = payload
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("0.0.0");
+    let url_str = payload
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing_update_url".to_string())?;
+    validate_download_url(url_str)?;
+    let signature = payload
+        .get("signature")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing_updater_signature".to_string())?;
+
+    let manifest_url = serve_ephemeral_manifest(pinned_manifest(
+        version,
+        url_str,
+        signature,
+        payload.get("notes").cloned().unwrap_or(Value::Null),
+        payload.get("pubDate").cloned().unwrap_or(Value::Null),
+    ))
+    .await?;
+
+    let mut builder = app.updater_builder().version_comparator(|_, _| true);
+    if let Ok(parsed) = manifest_url.parse() {
+        builder = builder.endpoints(vec![parsed]).map_err(|e| e.to_string())?;
+    }
+    let updater = builder.build().map_err(|e| e.to_string())?;
+    updater.check().await.map_err(|e| e.to_string())
+}
+
+fn pinned_manifest(
+    version: &str,
+    url: &str,
+    signature: &str,
+    notes: Value,
+    pub_date: Value,
+) -> Value {
+    let target = current_tauri_target();
+    json!({
+        "version": bundle_version(version),
+        "notes": notes,
+        "pub_date": pub_date,
+        "platforms": {
+            target: {
+                "signature": signature,
+                "url": url,
+            }
+        }
+    })
 }
 
 fn current_tauri_target() -> &'static str {
@@ -305,6 +331,16 @@ async fn serve_ephemeral_manifest(manifest: Value) -> Result<String, String> {
     Ok(format!("http://127.0.0.1:{port}/latest.json"))
 }
 
+/// Strips SemVer build metadata (`+g<commit>`) from a canonical TX-5DR version.
+///
+/// Must match `normalizeBundleSemver` in `scripts/prepare-app-release.mjs`: the
+/// bundle (and therefore the version recorded in the Minisign trusted comment)
+/// is built without build metadata, and tauri-plugin-updater compares the
+/// signed and announced versions with SemVer equality, which includes it.
+fn bundle_version(version: &str) -> &str {
+    version.split_once('+').map_or(version, |(base, _)| base)
+}
+
 fn validate_download_url(raw: &str) -> Result<(), String> {
     let parsed = url::Url::parse(raw).map_err(|_| "invalid_update_url".to_string())?;
     if parsed.scheme() == "https" {
@@ -324,7 +360,17 @@ fn validate_download_url(raw: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_download_url;
+    use super::{bundle_version, pinned_manifest, validate_download_url};
+    use serde_json::Value;
+
+    #[test]
+    fn pinned_manifest_uses_signed_bundle_version() {
+        let manifest = pinned_manifest("1.0.11-nightly.202612101617+g8661272", "https://downloads.tx5dr.example/app.tar.gz", "sig", Value::Null, Value::Null);
+        assert_eq!(manifest["version"], "1.0.11-nightly.202612101617");
+        let platform = manifest["platforms"].as_object().unwrap().values().next().unwrap();
+        assert_eq!(platform["signature"], "sig");
+        assert_eq!(bundle_version("1.0.11"), "1.0.11");
+    }
 
     #[test]
     fn allows_https_download_urls() {

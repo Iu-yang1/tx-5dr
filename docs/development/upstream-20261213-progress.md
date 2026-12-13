@@ -44,3 +44,10 @@
 - P0 原生隔离任务因 ONNX 可选 GPU 下载连接超时，采用其他 CPU CI 已使用的 ONNXRUNTIME_NODE_INSTALL=skip 及统一 Node/Yarn 安装入口。
 - 仅 PR #91 的 Windows 实机测试 artifact 可以在质量审查失败但锁文件、上游审计及 staged-runtime 全通过时生成；质量检查仍失败，不改变正式发行及合并的验收要求。
 - 本轮改动未验证，不发布 Release 或合并 main。
+
+## 最终发布前复核（5d061f6 基线）
+
+- 用户实机确认基本功能与解码切换正常；Windows x64 安装包、aislop、六模式、原生隔离、CAT、专项回归、原生预设七项 CI 通过；完整动态与正式发行验收仍有两项相同测试失败（Core 246/247、Web 1490/1491）。
+- Core 测试在 SlotScheduler 构造签名增加 now 后错将接收器回调传给时间参数，且仍使用已废弃的 wsjtx-lib 接收标识；修正参数位置及 mfsk-native 标识，保持 N49 和时隙内固定断言，并验证 timestamp 数值类型。Web 依赖展示同步实际锁定的 wsjtx-lib 2.2.0，不擅自替换已验收内核。
+- 上游 0f9622e9 为 HEAD 祖先（behind 0）；66 个原始冲突路径中 48 个与双方原始 blob 不同、4 个与上游相同（含删除）、14 个仍同 fork。补齐 Tauri 安装类型传递、夜间版签名版本规范化及停机前签名预检，同时保留 fork 事务锁、公钥检查、payload 比对、loopback timeout；发布清单同步实际 Tauri 最低系统版本，恢复上游发射 hold 测试。
+- 尚未完成全部 66 路径的语义审核及正式跨平台验收；未提高 macOS 最低版本或修改 fork 发布策略。待新 HEAD CI 结果确认，不提前合并、打 tag 或发布。

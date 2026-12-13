@@ -120,18 +120,19 @@ test('receiver changes take effect on the next slot and only ft8rs collapses N49
   const scheduler = new SlotScheduler(clock as unknown as SlotClock,
     { push: r => { requests.push(r); }, size: () => 0, cancelSession() {} },
     { getBuffer: async () => new ArrayBuffer(32) }, undefined, undefined, undefined, undefined, undefined,
-    () => ({ ft8Decoder: receiver }));
+    undefined, () => ({ ft8Decoder: receiver }));
   scheduler.start();
   for (let i = 0; i < 5; i++) {
     clock.emit('subWindow', { id: 'one', startMs: 15000, utcSeconds: 15 }, i);
-    receiver = { backend: 'wsjtx-lib' };
+    receiver = { backend: 'mfsk-native' };
   }
   clock.emit('subWindow', { id: 'two', startMs: 30000, utcSeconds: 30 }, 2);
   await wait(5);
   scheduler.stop();
   assert.deepStrictEqual(requests.map(r => r.decodeStage), [41, 47, 47, 50, 50, 49]);
   assert.ok(requests.slice(0, 5).every(r => r.ft8Decoder?.backend === 'ft8rs'));
-  assert.equal(requests[5].ft8Decoder?.backend, 'wsjtx-lib');
+  assert.equal(requests[5].ft8Decoder?.backend, 'mfsk-native');
+  assert.ok(requests.every(r => typeof r.timestamp === 'number'));
 });
 
 test('SlotScheduler tags FT4 decode requests with FT4 mode', async () => {
