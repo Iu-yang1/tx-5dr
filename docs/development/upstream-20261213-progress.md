@@ -53,3 +53,9 @@
 - 尚未完成全部 66 路径的语义审核及正式跨平台验收；未提高 macOS 最低版本或修改 fork 发布策略。待新 HEAD CI 结果确认，不提前合并、打 tag 或发布。
 
 - 后续打包复核：fork runtime-dependency-closure 已逐项 dereference SONAME 链接；新增实际闭包 fixture，补齐 RPM Obsoletes 旧 Electron 包兼容项、正式发布重试与动态 Windows-only/full 矩阵一致性断言，启用已合入但遗漏的四项跨平台打包单元测试。macOS 14 与 Debian 12 glibc 2.36 的真实发行包兼容策略尚未核验，不以 Windows 验收替代。
+
+## v1.0.12 发行准备
+
+- 已核验 ab53e06 的 9 个有效 PR CI 全部通过；用户确认 Windows 基本功能和解码切换正常，并明确授权最终 UI 优化后合并、发布 v1.0.12。
+- f00a3c3：统一 JTTY、原生解码设置及 MFSK 工作台 UI，保留数据与发射逻辑；最终 UI 还需新 CI 验证。
+- 仅同步 Host 1.0.12，保持 SDK 2.8.0；一次性 main push 工作流创建不可移动的 v1.0.12 tag，并显式 dispatch 原有正式发行协调器。保留全部正式验证/产品构建/发布门禁。

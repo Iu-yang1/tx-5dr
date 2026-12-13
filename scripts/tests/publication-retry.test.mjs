@@ -11,6 +11,7 @@ test('allows failed publication only when every original product gate passed',()
   assert.deepEqual(verifyPublicationRetry(run,[...jobs,{name:'publish',conclusion:'failure'}],'boybook/tx-5dr'),{sha:run.head_sha,tag:'v1.0.0'});
   assert.throws(()=>verifyPublicationRetry(run,jobs.slice(1),'boybook/tx-5dr'));
   assert.throws(()=>verifyPublicationRetry(run,jobs.map((j,i)=>i?j:{...j,conclusion:'failure'}),'boybook/tx-5dr'));
+  assert.deepEqual(verifyPublicationRetry({...run,event:'workflow_dispatch'},jobs,'boybook/tx-5dr'),{sha:run.head_sha,tag:'v1.0.0'});
   assert.throws(()=>verifyPublicationRetry({...run,event:'pull_request'},jobs,'boybook/tx-5dr'));
   assert.throws(()=>verifyPublicationRetry({...run,head_branch:'main'},jobs,'boybook/tx-5dr'));
   assert.throws(()=>verifyPublicationRetry(run,jobs,'other/repository'));

@@ -15,7 +15,7 @@ export const REQUIRED_RELEASE_JOBS = Object.freeze([
 export function verifyPublicationRetry(run, jobs, repository) {
   assert.equal(run.path, '.github/workflows/release.yml');
   assert.equal(run.repository.full_name, repository);
-  assert.equal(run.event, 'push');
+  assert.ok(['push', 'workflow_dispatch'].includes(run.event), 'Expected a formal release run');
   assert.equal(run.status, 'completed');
   assert.match(run.head_branch, /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/);
   assert.match(run.head_sha, /^[a-f0-9]{40}$/);
