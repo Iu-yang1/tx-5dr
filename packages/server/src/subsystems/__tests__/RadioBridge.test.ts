@@ -255,7 +255,7 @@ describe('RadioBridge', () => {
     radioManager.emit('reconnecting', 1, 0, 2000);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(forceStopPTT).toHaveBeenCalledTimes(1);
-    expect(interruptions).toEqual([expect.objectContaining({ pttReleaseConfirmed: false })]);
+    expect(interruptions).toEqual([expect.objectContaining({ pttReleaseConfirmed: false, message: expect.stringContaining('unconfirmed') })]);
     // The fault is reported before recovery intents are saved, so it can cancel them.
     expect(reportRadioConnectionLost.mock.invocationCallOrder[0])
       .toBeLessThan(stopAllOperators.mock.invocationCallOrder[0]);

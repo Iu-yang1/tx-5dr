@@ -19,10 +19,12 @@ interface HarnessOptions {
   push?: (request: DecodeRequest) => Promise<void> | void;
   transmitting?: (slotInfo: SlotInfo) => boolean;
   now?: () => number;
+  mode?: ModeDescriptor;
+  receiver?: () => Pick<DecodeRequest, 'ft8Decoder' | 'decodeStreamId'>;
 }
 
 function harness(options: HarnessOptions = {}) {
-  const clock = new SlotClock({ name: 'test', now: () => Date.now() }, MODES.FT8);
+  const clock = new SlotClock({ name: 'test', now: () => Date.now() }, options.mode ?? MODES.FT8);
   const requests: DecodeRequest[] = [];
   const cancelled: Array<{ id: string; reason: string }> = [];
   const audio = options.audio ?? { getBuffer: async () => new ArrayBuffer(64), getSampleRate: () => 12000 };
@@ -32,7 +34,7 @@ function harness(options: HarnessOptions = {}) {
     cancelSession: (id, reason) => cancelled.push({ id, reason }),
   }, audio, {
     hasActiveTransmissionsInCurrentCycle: info => options.transmitting?.(info) ?? false,
-  }, () => false, undefined, undefined, undefined, options.now);
+  }, () => false, undefined, undefined, undefined, options.now, options.receiver);
   scheduler.start();
   return { clock, scheduler, requests, cancelled };
 }
@@ -207,4 +209,32 @@ test('late slot trigger compensates encode, transmit and sub-window delays by ph
     clock.stop();
     mock.timers.reset();
   }
+});
+
+test('FT8RS stage mapping pins the selected receiver and stream for a complete slot', async () => {
+  let receiver: DecodeRequest['ft8Decoder'] = { backend: 'ft8rs', profile: 'hybrid' };
+  let stream = 'FT8:1296174000';
+  const h = harness({ receiver: () => ({ ft8Decoder: receiver, decodeStreamId: stream }) });
+  try {
+    h.clock.emit('subWindow', slotInfo(1), 0); await flush();
+    receiver = { backend: 'mfsk-native' }; stream = 'FT8:144174000';
+    h.clock.emit('subWindow', slotInfo(1), 1); await flush();
+    h.clock.emit('subWindow', slotInfo(1), 2); await flush();
+    assert.deepEqual(h.requests.map(r => r.decodeStage), [41, 47, 50]);
+    assert.deepEqual(h.requests.map(r => r.ft8Decoder?.backend), ['ft8rs', 'ft8rs', 'ft8rs']);
+    assert.ok(h.requests.every(r => r.decodeStreamId === 'FT8:1296174000'));
+    h.clock.emit('subWindow', slotInfo(2), 0); await flush();
+    assert.equal(h.requests.at(-1)?.ft8Decoder?.backend, 'mfsk-native');
+  } finally { h.scheduler.stop(); }
+});
+
+test('FT8RS minimum tier schedules only the final stage', async () => {
+  const mode = { ...MODES.FT8, windowTiming: [0] };
+  const h = harness({ mode, receiver: () => ({ ft8Decoder: { backend: 'ft8rs', profile: 'wsjtx' } }) });
+  try {
+    h.clock.emit('subWindow', slotInfo(1, mode), 0); await flush();
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].decodeStage, 50);
+    assert.equal(h.requests[0].decodeFinalWindow, true);
+  } finally { h.scheduler.stop(); }
 });

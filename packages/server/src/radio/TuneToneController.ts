@@ -60,7 +60,18 @@ export class TuneToneController {
 
   constructor(private readonly deps: TuneToneControllerDeps) {}
 
+  /** The reconnect path can release a failed tune independently of this controller. */
+  private reconcileInactiveLease(): void {
+    if (this.active || !this.leaseId) return;
+    const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
+    if (snapshot.leaseId !== this.leaseId || snapshot.source !== 'tune-tone') {
+      this.leaseId = null;
+      this.carrier = null;
+    }
+  }
+
   getStatus(error?: string, errorStage?: TuneToneErrorStage): TuneToneStatus {
+    this.reconcileInactiveLease();
     const carrier = this.active || this.leaseId ? this.carrier : null;
     const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
     const releasePending = !this.active && snapshot.source === 'tune-tone' && snapshot.phase === 'unknown';
@@ -87,6 +98,7 @@ export class TuneToneController {
     if (!this.deps.radioManager.isConnected()) {
       throw new Error('radio not connected');
     }
+    this.reconcileInactiveLease();
     if (this.leaseId || this.deps.isTransmitBusy()) {
       throw new Error('transmitter is busy');
     }
@@ -154,6 +166,7 @@ export class TuneToneController {
 
   /** Ends the tune. `error` is why it ended by itself while on the air. */
   async stop(reason = 'manual', error?: string): Promise<void> {
+    this.reconcileInactiveLease();
     const snapshot = this.deps.physicalTxCoordinator.getSnapshot();
     if (snapshot.source === 'tune-tone' && snapshot.phase === 'unknown') this.leaseId = snapshot.leaseId;
     if (!this.active && !this.leaseId) {

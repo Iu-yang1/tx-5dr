@@ -159,7 +159,7 @@ export class RadioBridge {
     // 监听电台断开连接
     this.lm.listen(radioManager, 'disconnected', (...args: unknown[]) => {
       const reason = args[0] as string | undefined;
-      void this.handleRadioDisconnected(reason).catch((error) => {
+      this.recoveryStop = this.recoveryStop.then(() => this.handleRadioDisconnected(reason)).catch((error) => {
         logger.error('Failed to handle radio disconnected event:', error);
       });
     });
@@ -290,8 +290,8 @@ export class RadioBridge {
     logger.info('Radio connected');
     this.clearLeaseRecoveryRetry();
     this.leaseRecoveryAttempt = 0;
-    this.transmissionInterruptionReported = false;
     await this.recoveryStop;
+    this.transmissionInterruptionReported = false;
 
     const { engineEmitter, radioManager } = this.deps;
     // A disconnect can happen after the old CAT session has already gone
@@ -614,13 +614,16 @@ export class RadioBridge {
 
     logger.warn('Radio connection lost during transmission, stopping PTT immediately', { reason });
     await pipeline.forceStopPTT();
-    const pttReleaseConfirmed = !pipeline.getIsPTTActive();
+    const phase = this.deps.physicalTxCoordinator?.getSnapshot?.()?.phase;
+    const pttReleaseConfirmed = !pipeline.getIsPTTActive() && (!phase || phase === 'idle');
 
     if (!this.transmissionInterruptionReported) {
       this.transmissionInterruptionReported = true;
       this.deps.engineEmitter.emit('radioDisconnectedDuringTransmission', {
         reason,
-        message: 'Radio connection was lost during transmission, possibly because RF feedback disrupted the USB link. Transmission has been stopped automatically.',
+        message: pttReleaseConfirmed
+          ? 'Radio connection was lost during transmission, possibly because RF feedback disrupted the USB link. Transmission has been stopped automatically.'
+          : 'Radio connection was lost during transmission. Automatic stop was requested, but physical PTT release is unconfirmed. Verify the radio is no longer transmitting.',
         recommendation: 'Check the antenna match and feedline (common-mode current), add ferrite chokes, keep the USB cable away from the feedline or reduce TX power before transmitting again.',
         pttReleaseConfirmed,
       });

@@ -180,6 +180,21 @@ describe('TuneToneController', () => {
     expect(statuses[statuses.length - 1].releasePending).toBeUndefined();
   });
 
+  it('can tune again after reconnect resolves the previous unknown lease externally', async () => {
+    const { controller, radioManager, physicalTxCoordinator } = createController();
+    await controller.start({ toneHz: 1600 });
+    radioManager.setPTT.mockRejectedValueOnce(new Error('USB write failed'));
+    await controller.stop('manual');
+    expect(controller.getStatus().releasePending).toBe(true);
+    await physicalTxCoordinator.retryUnknownStop('radio reconnected');
+    expect(physicalTxCoordinator.getSnapshot().phase).toBe('idle');
+    expect(controller.getStatus()).toMatchObject({ active: false, toneHz: null });
+    expect(controller.getStatus().releasePending).toBeUndefined();
+    await controller.start({ toneHz: 1700 });
+    expect(controller.getStatus()).toMatchObject({ active: true, toneHz: 1700 });
+    await controller.stop('manual');
+  });
+
   it('releases PTT if tune tone playback is interrupted externally', async () => {
     const { controller, radioManager, statuses, playback } = createController();
 

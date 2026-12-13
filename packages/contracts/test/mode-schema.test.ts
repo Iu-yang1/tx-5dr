@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MODES, FT4_WINDOW_PRESETS, FT8_WINDOW_PRESETS, DEFAULT_DECODE_WINDOW_SETTINGS, DecodeWindowSettingsSchema } from '../src/schema/mode.schema';
+import { MODES, FT4_WINDOW_PRESETS, FT8_WINDOW_PRESETS, DEFAULT_DECODE_WINDOW_SETTINGS, DecodeWindowSettingsSchema, resolveFt8rsPreset, resolveWindowTiming } from '../src/schema/mode.schema';
 
 describe('MODES.FT4 timing constants', () => {
   it('aligns FT4 transmitTiming with WSJT-X standard (T+0.5s signal start)', () => {
@@ -89,4 +89,15 @@ it('maximum windows cover the native FT8 checkpoints and full FT4 signal', () =>
 it('defaults both frame modes to maximum search and full AP', () => {
   expect(DEFAULT_DECODE_WINDOW_SETTINGS.ft8).toMatchObject({ preset:'maximum',decodeDepth:3,tuning:{threads:4,apMode:'full',strategy:'early'} });
   expect(DEFAULT_DECODE_WINDOW_SETTINGS.ft4).toMatchObject({ preset:'maximum',decodeDepth:3,tuning:{threads:4,apMode:'full',strategy:'sic3'} });
+});
+
+it('selects FT8RS tiers independently of MFSK mode depth and timing', () => {
+  const max = { backend: 'ft8rs', profile: 'hybrid' } as const;
+  const min = { backend: 'ft8rs', profile: 'wsjtx' } as const;
+  expect(resolveFt8rsPreset(max)).toMatchObject({ decodeDepth: 3, profile: 'hybrid', windows: FT8_WINDOW_PRESETS.balanced });
+  expect(resolveFt8rsPreset(min)).toMatchObject({ decodeDepth: 1, profile: 'wsjtx', windows: FT8_WINDOW_PRESETS.minimum });
+  const settings = { ...DEFAULT_DECODE_WINDOW_SETTINGS, ft8Decoder: min };
+  expect(resolveWindowTiming('FT8', settings)).toEqual(FT8_WINDOW_PRESETS.minimum);
+  expect(resolveWindowTiming('FT4', settings)).toEqual(FT4_WINDOW_PRESETS.maximum);
+  expect(resolveWindowTiming('FT8', DEFAULT_DECODE_WINDOW_SETTINGS)).toEqual(FT8_WINDOW_PRESETS.maximum);
 });
