@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -89,6 +90,8 @@ export interface DesktopUpdateStatus extends UpdateSelection {
   autoUpdateTarget: string | null;
   autoUpdateInstallerFamily: string | null;
   autoUpdateReason: string | null;
+  requiredSystemVersion: string | null;
+  currentSystemVersion: string | null;
   downloadProgress: DesktopDownloadProgress | null;
   downloaded: boolean;
   pendingInstallIdentity: string | null;
@@ -115,6 +118,30 @@ interface PendingUpdateInstall {
   writtenAt: string;
 }
 
+const VERSION_PATTERN = /^\d+(\.\d+){0,2}$/;
+
+/** Numeric comparison of dotted versions; null when either is not a plain version. */
+export function compareSystemVersions(a: string, b: string): number | null {
+  if (!VERSION_PATTERN.test(a) || !VERSION_PATTERN.test(b)) return null;
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  return 0;
+}
+
+/** macOS product version (e.g. "14.6.1"), or null when it cannot be read. */
+function detectMacosVersion(): string | null {
+  try {
+    const version = execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return VERSION_PATTERN.test(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
 function currentPlatformName(platform: NodeJS.Platform = process.platform): string {
   if (platform === 'darwin') return 'macos';
   if (platform === 'win32') return 'windows';
@@ -136,6 +163,27 @@ function pickAssetUrl(
   if (ossUrl) return { url: ossUrl, source: 'oss' };
   if (ghUrl) return { url: ghUrl, source: 'github' };
   return { url: asset.url, source: preferredSource };
+}
+
+/**
+ * Installer family (as written into `tauri_update.installerFamily`) that can
+ * replace an installation of this bundle type, or null when none can: deb, rpm,
+ * msi and the Windows portable zip are updated by installing a new package.
+ */
+function installerFamilyForBundle(bundleType: string | null): string | null {
+  switch (bundleType) {
+    case 'nsis': return 'nsis';
+    case 'app': return 'mac-tar';
+    case 'appimage': return 'appimage';
+    default: return null;
+  }
+}
+
+function manualInstallReason(platform: string, installerFamily: string | null | undefined, autoAssetPublished: boolean): string {
+  if (!autoAssetPublished || installerFamily === undefined) return 'no_auto_update_asset';
+  if (platform === 'linux') return 'auto_update_requires_appimage';
+  if (platform === 'windows') return 'auto_update_requires_nsis_installer';
+  return 'auto_update_asset_unavailable';
 }
 
 function resolveTauriUpdateMeta(asset: ReleaseManifest['assets'][number]): {
@@ -187,6 +235,7 @@ export class DesktopUpdateFeed {
   private latestManifest: ReleaseManifest | null = null;
   private latestPrepared: TauriUpdatePayload | null = null;
   private readonly pendingFilePath: string;
+  private readonly systemVersion: string | null;
   private readonly listeners = new Set<(status: DesktopUpdateStatus) => void>();
 
   constructor(
@@ -199,9 +248,12 @@ export class DesktopUpdateFeed {
       baseUrl?: string;
       platform?: NodeJS.Platform;
       arch?: string;
+      systemVersion?: string | null;
+      bundleType?: string | null;
     },
   ) {
     this.pendingFilePath = path.join(options.configDir ?? getAppConfigDir(), PENDING_UPDATE_FILE);
+    this.systemVersion = options.systemVersion !== undefined ? options.systemVersion : (options.platform ?? process.platform) === 'darwin' && process.platform === 'darwin' ? detectMacosVersion() : null;
     const pending = this.readPendingInstall();
     let lastInstallFailed = false;
     if (pending) {
@@ -246,6 +298,8 @@ export class DesktopUpdateFeed {
       autoUpdateTarget: null,
       autoUpdateInstallerFamily: null,
       autoUpdateReason: !options.isPackaged ? 'unpackaged_build' : !options.updaterKeyConfigured ? 'missing_updater_public_key' : null,
+      requiredSystemVersion: null,
+      currentSystemVersion: this.systemVersion,
       downloadProgress: null,
       downloaded: false,
       pendingInstallIdentity: null,
@@ -368,16 +422,21 @@ export class DesktopUpdateFeed {
       const matchingAssets = manifest.assets.filter(a => a.platform === platform && a.arch === arch
         && manifest.desktop_runtime !== 'electron'
         && (manifest.desktop_runtime === 'tauri' || resolveTauriUpdateMeta(a)?.supported));
+      const bundleType = this.options.bundleType;
+      const installerFamily = bundleType === undefined ? undefined : installerFamilyForBundle(bundleType);
       const autoAsset = matchingAssets.find(a => {
         const meta = resolveTauriUpdateMeta(a);
-        return Boolean(meta?.supported && meta.signature);
+        return Boolean(meta?.supported && meta.signature) && (installerFamily === undefined || (installerFamily !== null && meta?.installerFamily === installerFamily));
       });
       const autoMeta = autoAsset ? resolveTauriUpdateMeta(autoAsset) : null;
-      const primaryAsset = autoAsset ?? matchingAssets[0] ?? null;
+      const samePackageAsset = bundleType ? matchingAssets.find(a => a.package_type.toLowerCase() === bundleType.toLowerCase()) : undefined;
+      const primaryAsset = autoAsset ?? samePackageAsset ?? matchingAssets[0] ?? null;
       const operation = primaryAsset ? candidateOperation : 'none';
       const updateAvailable = operation !== 'none';
 
-      const downloadOptions: DesktopDownloadOption[] = matchingAssets.map((asset) => {
+      const requiredSystemVersion = primaryAsset?.minimum_system_version ?? null;
+      const systemTooOld = Boolean(updateAvailable && requiredSystemVersion && this.systemVersion && compareSystemVersions(this.systemVersion, requiredSystemVersion) === -1);
+      const downloadOptions: DesktopDownloadOption[] = systemTooOld ? [] : matchingAssets.map((asset) => {
         const picked = pickAssetUrl(asset, source);
         const meta = resolveTauriUpdateMeta(asset);
         return {
@@ -394,11 +453,12 @@ export class DesktopUpdateFeed {
         };
       });
 
-      const pickedPrimary = primaryAsset ? pickAssetUrl(primaryAsset, source) : null;
+      const pickedPrimary = primaryAsset && !systemTooOld ? pickAssetUrl(primaryAsset, source) : null;
       const autoUpdateSignature = autoMeta?.signature ?? null;
 
       const autoSupported = Boolean(
         this.options.isPackaged
+        && !systemTooOld
         && this.options.updaterKeyConfigured
         && autoAsset
         && autoMeta?.supported
@@ -445,16 +505,18 @@ export class DesktopUpdateFeed {
         metadataSource: source,
         downloadSource: pickedPrimary?.source ?? source,
         identity,
-        phase: updateAvailable ? 'available' : 'idle',
+        phase: systemTooOld ? 'unsupported' : updateAvailable ? 'available' : 'idle',
         autoUpdateSupported: autoSupported,
         autoUpdateTarget: autoMeta?.target ?? null,
         autoUpdateInstallerFamily: autoMeta?.installerFamily ?? null,
-        autoUpdateReason: !this.options.isPackaged
+        requiredSystemVersion,
+        currentSystemVersion: this.systemVersion,
+        autoUpdateReason: systemTooOld ? 'system_version_unsupported' : !this.options.isPackaged
           ? 'unpackaged_build'
           : !this.options.updaterKeyConfigured
             ? 'missing_updater_public_key'
           : !autoAsset
-            ? 'no_auto_update_asset'
+            ? manualInstallReason(platform, installerFamily, matchingAssets.some(a => Boolean(resolveTauriUpdateMeta(a)?.supported)))
             : !autoUpdateSignature
               ? 'missing_updater_signature'
               : null,
@@ -492,6 +554,7 @@ export class DesktopUpdateFeed {
 
   resolveInstallPayload(requestInput: unknown): TauriUpdatePayload {
     const request = UpdateInstallRequestSchema.parse(requestInput);
+    if (this.status.autoUpdateReason === 'system_version_unsupported') throw new Error('system_version_unsupported');
     if (!this.latestPrepared || !this.latestManifest) {
       throw new Error('update_not_checked');
     }
