@@ -82,7 +82,7 @@ export function JttyMacroPanel() {
 
   return <KeyboardMacroPanel
     embedded layout="grid" i18n={MACRO_I18N} icon={faKeyboard}
-    statusChip={busy ? <StatusChip size="sm" variant="secondary" className="text-warning">JTTY TX</StatusChip> : undefined}
+    statusChip={busy ? <StatusChip size="sm" color="warning">JTTY TX</StatusChip> : undefined}
     inputArea={<JttyTxBuffer />}
     macro={macro} shortcuts={shortcuts} placeholders={placeholders}
     isBusy={busy} activeSlotId={activeSlotId}

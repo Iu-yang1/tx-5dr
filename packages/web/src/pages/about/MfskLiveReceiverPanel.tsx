@@ -618,7 +618,7 @@ export function MfskLiveReceiverPanel({
             autoActive ? <Button size="sm" variant="secondary" className="text-warning"
               isPending={autoPending} isDisabled={autoPending}
               onPress={stopAutomaticTransmission}>STOP AUTO</Button>
-            : <Button size="sm" variant="primary" variant="secondary"
+            : <Button size="sm" variant="primary"
               isPending={autoPending}
               isDisabled={!mayArmRf||!receiverMatches||!currentOperatorId||txStatus.busy||autoPending||
                 (mode==='WSPR'&&!text.trim())}

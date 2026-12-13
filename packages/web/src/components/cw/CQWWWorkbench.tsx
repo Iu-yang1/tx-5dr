@@ -161,7 +161,7 @@ export function CQWWWorkbench() {
       <div className="flex items-center justify-between text-xs">
         <span>{t('cw.contest.observed')}: {snapshot?.observedContacts ?? 0}</span>
         <Button size="sm" variant="secondary" onPress={()=>setConfirmRebuild(v=>!v)}>Rebuild</Button>
-        {workedBands.length>0&&<StatusChip size="sm" variant="secondary" className="text-warning">{t('cw.contest.workedCandidate')}: {workedBands.join(', ')}</StatusChip>}
+        {workedBands.length>0&&<StatusChip size="sm" color="warning">{t('cw.contest.workedCandidate')}: {workedBands.join(', ')}</StatusChip>}
       </div>
       {confirmRebuild && <div className="rounded-md bg-content2 p-2 text-xs"><p>Clear TX-5DR mirror only, then use N1MM Tools → Rebroadcast all Contest QSOs to other Apps. N1MM log is unchanged.</p><Button size="sm" className="text-warning" onPress={()=>void rebuildMirror()}>Reset mirror</Button><Button size="sm" variant="tertiary" onPress={()=>setConfirmRebuild(false)}>Cancel</Button></div>}
       {snapshot?.application && <p className="text-xs text-default-500">{snapshot.application.database} · {snapshot.application.contest} #{snapshot.application.contestNr}</p>}
