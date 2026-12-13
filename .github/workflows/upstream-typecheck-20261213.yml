@@ -1,0 +1,65 @@
+name: Upstream reconciliation targeted verification
+on:
+  push:
+    branches: [audit/upstream-typecheck-20261213]
+    paths: ['.github/workflows/upstream-typecheck-20261213.yml']
+permissions:
+  contents: read
+jobs:
+  syntax-and-types:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Legacy UI references
+        run: |
+          set -e
+          ! git grep -nE "from ['\"]@heroui/toast['\"]" -- packages/web/src
+          ! git grep -nE "from ['\"][^'\"]*(SystemSettings|SelectedPluginOperatorSettingsPanel)['\"]" -- packages/web/src
+          for s in scripts/stage-runtime-app.mjs scripts/app-packaging-audit.mjs scripts/runtime-dependency-closure.mjs scripts/smoke-packaged-server.mjs; do node --check "$s"; done
+          for s in scripts/package-linux.sh scripts/package-android-runtime.sh; do bash -n "$s"; done
+      - name: Install immutable dependency graph without native build scripts
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: yarn install --immutable --mode=skip-build
+      - name: Build contracts and core
+        run: |
+          yarn workspace @tx5dr/contracts build
+          yarn workspace @tx5dr/core build
+      - name: Check FT8RS tier contracts
+        if: always() && hashFiles('packages/contracts/dist/index.js') != ''
+        run: yarn workspace @tx5dr/contracts exec vitest run test/mode-schema.test.ts
+      - name: Check scheduler contracts
+        if: always() && hashFiles('packages/core/dist/index.js') != ''
+        run: yarn workspace @tx5dr/core exec tsx --test test/slot-scheduler-decode-requests.test.ts
+      - name: Web TypeScript check
+        if: always() && hashFiles('packages/core/dist/index.js') != ''
+        run: yarn workspace @tx5dr/web exec tsc --noEmit --pretty false
+      - name: Packaging fixture checks
+        if: always() && hashFiles('node_modules/esbuild/package.json') != ''
+        run: node --test scripts/tests/app-packaging-audit.test.mjs scripts/tests/tauri-fork-runtime.test.mjs
+  radio-regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Native system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libpulse-dev libhamlib-dev libhamlib4 libopus-dev libudev-dev libusb-1.0-0-dev portaudio19-dev cmake build-essential python3-dev pkg-config
+      - name: Install immutable graph
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: yarn install --immutable
+      - name: Build server and host dependencies
+        run: yarn exec turbo run build --filter=@tx5dr/server --filter=@tx5dr/desktop-supervisor
+      - name: Radio regressions
+        run: yarn workspace @tx5dr/server exec vitest run src/radio/__tests__/TuneToneController.test.ts src/subsystems/__tests__/RadioBridge.test.ts src/transmission/__tests__/PhysicalTxCoordinator.test.ts src/transmission/__tests__/TxFaultMonitor.test.ts src/decode/__tests__/Ft8rsScheduling.test.ts src/decode/__tests__/MfskNativeAdapter.test.ts src/slot/__tests__/SlotPackManager.cancelled-session.test.ts --maxWorkers=2
+      - name: Supervisor regression
+        run: yarn workspace @tx5dr/desktop-supervisor exec vitest run src/__tests__/nativeRuntime.test.ts --maxWorkers=1
