@@ -26,6 +26,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
+import { planRuntimeDependencies, stageRuntimeDependencies } from './runtime-dependency-closure.mjs';
+import { productionCodecIsolation, stageForkRuntime, verifyForkRuntimeFiles, verifyNoComparisonCodec } from './tauri-fork-runtime.mjs';
 import {
   DEV_ONLY_OPTIONAL_EXTERNALS,
   auditPackagedApp,
@@ -242,13 +244,14 @@ async function resolveRuntimeExternals(platform, arch, runtimeWorkspaces) {
   const checkNativePath = path.join(PROJECT_ROOT, 'packages', 'server', 'dist', 'scripts', 'check-native-modules.js');
   const checkNativeMod = await import(pathToFileURL(checkNativePath).href);
   const preflightNativeModules = Array.isArray(checkNativeMod.NATIVE_MODULES)
-    ? checkNativeMod.NATIVE_MODULES
+    ? checkNativeMod.NATIVE_MODULES.filter(name => name !== 'mfsk-native')
     : [];
 
   const graph = new Map(); // realDir -> { name, realDir, directNative, children: Set<realDir> }
   const nameToDirs = new Map();
 
   function visit(pkgName, fromDir) {
+    if (pkgName === 'wsjtx-lib') throw new Error('Comparison-only wsjtx-lib must not be a runtime dependency');
     if (pkgName.startsWith('@tx5dr/')) return null;
     if (isForeignNapiPlatformPackage(pkgName, platform, arch)) return null;
     const dir = resolvePackageDir(pkgName, fromDir);
@@ -323,13 +326,11 @@ async function resolveRuntimeExternals(platform, arch, runtimeWorkspaces) {
 
   // Compute full transitive dependency closure of external npm packages
   const allowlistDirs = new Set();
-  const allowlistTopLevelNames = new Set();
 
   function addClosure(realDir) {
     if (allowlistDirs.has(realDir)) return;
     allowlistDirs.add(realDir);
     const node = graph.get(realDir);
-    allowlistTopLevelNames.add(node.name);
     for (const child of node.children) {
       addClosure(child);
     }
@@ -343,11 +344,17 @@ async function resolveRuntimeExternals(platform, arch, runtimeWorkspaces) {
     }
   }
 
+  const include = name => !name.startsWith('@tx5dr/') && !isForeignNapiPlatformPackage(name, platform, arch);
+  const roots = planRuntimeDependencies(PROJECT_ROOT, [...allowlistDirs].map(dir => [graph.get(dir).name, dir]), include);
   return {
-    externalNpmNames: [...allowlistTopLevelNames].sort(),
+    externalNpmNames: [...roots.keys()].sort(),
+    bundleExternalNames: [...roots].filter(([name, source]) => {
+      if (seedExternalNames.has(name) && !EXPLICIT_EXTERNAL_PACKAGES.has(name)) return true;
+      const instances = nameToDirs.get(name);
+      return instances?.size === 1 && instances.has(fs.realpathSync(source));
+    }).map(([name]) => name).sort(),
     seedExternalNames: [...seedExternalNames].sort(),
-    allowlistDirs,
-    graph,
+    roots, include,
   };
 }
 
@@ -362,7 +369,7 @@ function discoverServerWorkerEntries() {
       if (entry.isDirectory()) {
         if (entry.name === '__tests__' || entry.name === 'fixtures') continue;
         walk(fullPath);
-      } else if (entry.name.endsWith('-worker-entry.ts')) {
+      } else if (/-worker-entry\.ts$/.test(entry.name) || /^mfsk-(live|sim|tx)-worker\.ts$/.test(entry.name)) {
         const relTs = path.relative(serverSrc, fullPath);
         const relJs = relTs.replace(/\.ts$/, '.js');
         const distPath = path.join(serverDist, relJs);
@@ -398,6 +405,7 @@ async function bundleRuntimeWorkspaces(appRoot, externalNpmNames, layout) {
     metafile: true,
     logLevel: 'warning',
     logOverride: { 'package.json': 'silent' },
+    plugins: [productionCodecIsolation()],
   };
   fs.mkdirSync(path.join(appRoot, 'packages'), { recursive: true });
   fs.copyFileSync(path.join(PROJECT_ROOT, 'package.json'), path.join(appRoot, 'package.json'));
@@ -666,31 +674,8 @@ function copyAllowlistedNodeModules(appRoot, externalsInfo, platform, arch, layo
     `Staging allowlisted external node_modules (${externalsInfo.externalNpmNames.length} packages; `
     + `seed externals: ${externalsInfo.seedExternalNames.join(', ')})...`,
   );
-  const srcNm = path.join(PROJECT_ROOT, 'node_modules');
   const dstNm = path.join(appRoot, 'node_modules');
-  fs.mkdirSync(dstNm, { recursive: true });
-
-  // Copy top-level allowlisted packages from root node_modules (preserving any
-  // nested package-local node_modules so version-conflict pins remain intact).
-  for (const pkgName of externalsInfo.externalNpmNames) {
-    const srcPkg = path.join(srcNm, ...pkgName.split('/'));
-    if (!fs.existsSync(srcPkg)) continue;
-    const dstPkg = path.join(dstNm, ...pkgName.split('/'));
-    fs.mkdirSync(path.dirname(dstPkg), { recursive: true });
-    copyRuntimeTree(srcPkg, dstPkg);
-  }
-
-  // Also ensure any allowlisted package that existed ONLY inside a workspace's
-  // nested node_modules (not hoisted to root node_modules) is copied too.
-  for (const realDir of externalsInfo.allowlistDirs) {
-    const node = externalsInfo.graph.get(realDir);
-    if (!node) continue;
-    const dstPkg = path.join(dstNm, ...node.name.split('/'));
-    if (!fs.existsSync(dstPkg)) {
-      fs.mkdirSync(path.dirname(dstPkg), { recursive: true });
-      copyRuntimeTree(realDir, dstPkg);
-    }
-  }
+  stageRuntimeDependencies(PROJECT_ROOT, appRoot, externalsInfo.roots, externalsInfo.include);
 
   // Clean native C++ build sources, test/docs, maps, and foreign prebuilds.
   for (const target of [
@@ -905,10 +890,13 @@ export async function stageRuntimeApp({ artifact, appRoot, platform = process.pl
 
   const workspaces = [...SERVER_RUNTIME_WORKSPACES, ...layout.components];
   const externalsInfo = await resolveRuntimeExternals(platform, arch, workspaces);
-  const { metafiles, serverWorkers } = await bundleRuntimeWorkspaces(appRoot, externalsInfo.externalNpmNames, layout);
+  const { metafiles, serverWorkers } = await bundleRuntimeWorkspaces(appRoot, externalsInfo.bundleExternalNames, layout);
   copyWebBundle(appRoot, layout);
   copyRuntimeResources(appRoot, layout);
   copyAllowlistedNodeModules(appRoot, externalsInfo, platform, arch, layout);
+  stageForkRuntime(PROJECT_ROOT, appRoot);
+  verifyForkRuntimeFiles(appRoot);
+  verifyNoComparisonCodec(appRoot);
   assertNoRuntimeLinks(appRoot);
   const manifest = writeBundleManifest(appRoot, { artifact, layout, platform, arch, externalsInfo });
 
