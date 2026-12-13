@@ -1,0 +1,39 @@
+name: Upstream integration source audit
+on:
+  push:
+    branches: [audit/upstream-reconciliation-20261213]
+    paths: ['.github/workflows/upstream-source-audit-20261213.yml']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Source inventory and obsolete references
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          echo '--- OLD SETTINGS REFERENCES ---'
+          git grep -nE 'SystemSettings|HelpImproveSettings|SelectedPluginOperatorSettingsPanel|PluginSettingsTab' -- packages/web/src ':!**/SystemSettings.tsx' ':!**/HelpImproveSettings.tsx' ':!**/SelectedPluginOperatorSettingsPanel.tsx' || true
+          echo '--- LEGACY UI IMPORTS ---'
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          legacy = {'CardBody','CardHeader','CardFooter','SelectItem','PopoverTrigger','PopoverContent','ModalContent','ModalHeader','ModalBody','ModalFooter','Tab','Textarea','useDisclosure','DropdownItem','DropdownMenu','DropdownTrigger','Progress','Divider','AccordionItem','RadioGroup','SliderValue','TooltipProps'}
+          for root in [Path('packages/web/src'),Path('packages/builtin-plugins/src'),Path('packages/plugin-api')]:
+              for p in root.rglob('*'):
+                  if p.suffix not in ('.ts','.tsx') or 'dist' in p.parts or 'node_modules' in p.parts: continue
+                  s=p.read_text(encoding='utf-8')
+                  for m in re.finditer(r'import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+[\'"](@heroui/[^\'"]+)[\'"]',s,re.S):
+                      names=set(re.findall(r'\b\w+\b',m.group(1)))
+                      if (names&legacy) or m.group(2) != '@heroui/react':
+                          print(f'{p}: {m.group(2)} {sorted(names&legacy) if m.group(2) == "@heroui/react" else sorted(names)}')
+          PY
+          echo '--- SHELL SYNTAX ---'
+          bash -n scripts/package-linux.sh scripts/package-android-runtime.sh
+          echo '--- NODE SYNTAX ---'
+          for script in scripts/stage-runtime-app.mjs scripts/app-packaging-audit.mjs scripts/runtime-dependency-closure.mjs scripts/smoke-packaged-server.mjs scripts/tauri-fork-runtime.mjs; do node --check "$script"; done
