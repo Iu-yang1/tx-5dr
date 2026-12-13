@@ -16,11 +16,11 @@ const logger = createLogger('DecodeWorkQueue');
 
 type DecodeWorkQueueLifecycleState = 'stopped' | 'starting' | 'running' | 'stopping' | 'destroyed';
 type Receiver = Pick<DecodeRequest, 'mode' | 'ft8Decoder'>;
-type Backend = 'ft8rs' | 'wsjtx-lib';
+type Backend = 'ft8rs' | 'mfsk-native';
 type DirectDecoder = Pick<Ft8rsDecoder, 'decode' | 'size' | 'cancelSession' | 'destroy'>;
 
 function backendFor(receiver: Receiver): Backend {
-  return receiver.mode === 'FT8' && receiver.ft8Decoder?.backend === 'ft8rs' ? 'ft8rs' : 'wsjtx-lib';
+  return receiver.mode === 'FT8' && receiver.ft8Decoder?.backend === 'ft8rs' ? 'ft8rs' : 'mfsk-native';
 }
 
 export interface DecodeWorkQueueEvents {
@@ -52,12 +52,12 @@ export class WSJTXDecodeWorkQueue extends EventEmitter<DecodeWorkQueueEvents> im
   private pool: WSJTXDecodeProcessPool | null = null;
   private direct: DirectDecoder | null = null;
   private readonly getReceiver?: () => Receiver;
-  private preferred: Backend = 'wsjtx-lib';
+  private preferred: Backend = 'mfsk-native';
   private mode?: Receiver['mode'];
   private readonly retiring = new Set<Promise<void>>();
   private readonly reserved = new Map<string, { backend: Backend; expiry?: NodeJS.Timeout }>();
   private generation = 0;
-  private legacyRequests = 0;
+  private poolRequests = 0;
   private lifecycleState: DecodeWorkQueueLifecycleState = 'stopped';
   private startPromise: Promise<void> | null = null;
   private stopPromise: Promise<void> | null = null;
@@ -100,7 +100,7 @@ export class WSJTXDecodeWorkQueue extends EventEmitter<DecodeWorkQueueEvents> im
 
   private releaseUnused(): void {
     const held = new Set(Array.from(this.reserved.values(), value => value.backend));
-    if (this.pool && this.preferred !== 'wsjtx-lib' && !held.has('wsjtx-lib') && !this.legacyRequests) {
+    if (this.pool && this.preferred !== 'mfsk-native' && !held.has('mfsk-native') && !this.poolRequests) {
       const pool = this.pool;
       this.pool = null;
       pool.off('healthStatusChanged', this.healthStatusListener);
@@ -129,7 +129,7 @@ export class WSJTXDecodeWorkQueue extends EventEmitter<DecodeWorkQueueEvents> im
       this.generation++;
       for (const id of this.reserved.keys()) this.cancelSession(id, 'scheduler-reset');
     }
-    if (this.preferred === 'wsjtx-lib') this.ensurePool();
+    if (this.preferred === 'mfsk-native') this.ensurePool();
     else this.direct ??= new Ft8rsDecoder();
     this.releaseUnused();
   }
@@ -227,16 +227,24 @@ export class WSJTXDecodeWorkQueue extends EventEmitter<DecodeWorkQueueEvents> im
     if (this.getReceiver && (!sessionId || !this.reserved.has(sessionId))) this.syncReceiver();
     if (this.getReceiver && request.mode !== this.mode) throw new DecodeSessionCancelledError('scheduler-reset');
     const generation = this.generation;
-    const native = backendFor(request) === 'ft8rs' && !request.lateRetry && !request.nagain && !request.emeDelayMs;
-    const backend = native ? 'ft8rs' : 'wsjtx-lib';
-    const direct = native ? (this.direct ??= new Ft8rsDecoder()) : null;
-    const pool = direct ? null : this.ensurePool();
-    if (pool) this.legacyRequests++;
+    // The optional upstream receiver only implements ordinary FT8 receive.
+    // Explicit retry/EME operations retain the existing MFSK path.
+    const backend: Backend = backendFor(request) === 'ft8rs' && !request.lateRetry && !request.nagain && !request.emeDelayMs
+      ? 'ft8rs' : 'mfsk-native';
+    const native = backend === 'ft8rs';
     const staged = sessionId && request.decodeStage !== undefined && !request.lateRetry;
     if (staged) {
+      const previous = this.reserved.get(sessionId);
+      if (previous && previous.backend !== backend) {
+        this.cancelSession(sessionId, 'scheduler-reset');
+        throw new DecodeSessionCancelledError('scheduler-reset');
+      }
       this.releaseSession(sessionId);
       this.reserved.set(sessionId, { backend });
     }
+    const direct = native ? (this.direct ??= new Ft8rsDecoder()) : null;
+    const pool = direct ? null : this.ensurePool();
+    if (pool) this.poolRequests++;
     const delivery = sessionId ? this.deliveries.get(sessionId) ?? { count: 0, cancelReason: undefined } : undefined;
     if (sessionId && delivery) {
       delivery.count++;
@@ -279,7 +287,7 @@ export class WSJTXDecodeWorkQueue extends EventEmitter<DecodeWorkQueueEvents> im
       this.emit('decodeError', err, request);
       throw err;
     } finally {
-      if (pool) this.legacyRequests--;
+      if (pool) this.poolRequests--;
       if (staged && request.decodeFinalWindow) this.releaseSession(sessionId);
       if (sessionId && delivery && --delivery.count === 0 && this.deliveries.get(sessionId) === delivery) {
         this.deliveries.delete(sessionId);

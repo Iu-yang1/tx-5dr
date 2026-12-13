@@ -362,7 +362,13 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.audioStreamManager = new AudioStreamManager({ now: () => this.clockSource.now() });
     this.mfskLiveRxService = new MfskLiveRxService(this.audioStreamManager, () => this.clockSource.now());
     this.physicalTxAudioBackend = this.audioStreamManager;
-    this.realDecodeQueue = new WSJTXDecodeWorkQueue({ now: () => this.clockSource.now() });
+    this.realDecodeQueue = new WSJTXDecodeWorkQueue({
+      now: () => this.clockSource.now(),
+      getReceiver: () => ({
+        mode: this.currentMode.name === 'FT4' ? 'FT4' : 'FT8',
+        ft8Decoder: ConfigManager.getInstance().getDecodeWindowSettings()?.ft8Decoder,
+      }),
+    });
     const decodeWorkerEvents = this as unknown as DecodeWorkerEngineEmitter;
     this.realDecodeQueue.on('decodeWorkerUnavailable', (status) => {
       decodeWorkerEvents.emit('decodeWorkerUnavailable', status);
@@ -1177,8 +1183,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     const ft8 = this.realDecodeQueue.getDecodeWorkerTelemetrySnapshot();
     if (ft8) {
       pools.push({
-        id: 'wsjtx-decode',
-        name: 'FT8/FT4 Decode Workers',
+        id: ft8.summary.status === 'ready' && ft8.summary.workerCount === 0 ? 'ft8rs-decode' : 'wsjtx-decode',
+        name: ft8.summary.status === 'ready' && ft8.summary.workerCount === 0 ? 'FT8 · ft8rs (in-process)' : 'FT8/FT4 Decode Workers',
         kind: 'decode',
         summary: ft8.summary,
         workers: ft8.workers,
@@ -1645,6 +1651,11 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         return name === 'FT4' ? settings?.ft4?.tuning : settings?.ft8?.tuning;
       },
       () => this.clockSource.now(),
+      () => {
+        const ft8Decoder = ConfigManager.getInstance().getDecodeWindowSettings()?.ft8Decoder;
+        const frequency = this.slotPackManager.getFrequencyContext()?.frequency;
+        return { ft8Decoder, decodeStreamId: frequency ? `FT8:${frequency}` : undefined };
+      },
     );
 
     const spectrumSettings = ConfigManager.getInstance().getSpectrumSettings();
@@ -3548,6 +3559,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   }
 
   private syncCurrentModeToRuntimeComponents(reason: string): void {
+    this.realDecodeQueue?.syncReceiver();
     if (this.slotClock) {
       this.slotClock.setMode(this.currentMode);
     }
@@ -3586,6 +3598,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     if (before === this.currentMode.windowTiming.join(',')) {
       // Decode depth and advanced DSP parameters are read on the next UTC
       // slot; avoid emitting a spurious operating-mode transition.
+      this.realDecodeQueue?.syncReceiver();
       return;
     }
     this.syncCurrentModeToRuntimeComponents('decode-window-update');

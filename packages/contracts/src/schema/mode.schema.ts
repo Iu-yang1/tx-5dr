@@ -166,8 +166,20 @@ export const FrameDecoderTuningSchema = z.object({
 
 export type FrameDecoderTuning = z.infer<typeof FrameDecoderTuningSchema>;
 
+/** FT8 receiver choice. Both receivers use the existing MFSK transmitter. */
+export const FT8RS_PROFILES = ['wsjtx', 'wsjtx-plus', 'jtdx', 'hybrid', 'dx'] as const;
+export const Ft8DxCallSchema = z.string().trim().toUpperCase().max(11)
+  .regex(/^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]+(?:\/[A-Z0-9]+)*$/);
+export const Ft8DecoderSchema = z.union([
+  z.object({ backend: z.literal('mfsk-native') }).strict(),
+  z.object({ backend: z.literal('ft8rs'), profile: z.enum(['wsjtx', 'wsjtx-plus', 'jtdx', 'hybrid']) }).strict(),
+  z.object({ backend: z.literal('ft8rs'), profile: z.literal('dx'), dxCall: Ft8DxCallSchema }).strict(),
+]);
+export type Ft8Decoder = z.infer<typeof Ft8DecoderSchema>;
+
 /** Per-mode decode-window presets and optional custom timing windows. */
 export const DecodeWindowSettingsSchema = z.object({
+  ft8Decoder: Ft8DecoderSchema.optional(),
   /** Global WSJT-X compatible decode depth: 1=Fast, 2=Normal, 3=Deep. */
   decodeDepth: z.number().int().min(1).max(3).optional(),
   ft8: z.object({
@@ -189,6 +201,7 @@ export const DecodeWindowSettingsSchema = z.object({
 export type DecodeWindowSettings = z.infer<typeof DecodeWindowSettingsSchema>;
 
 export const DEFAULT_DECODE_WINDOW_SETTINGS: DecodeWindowSettings = {
+  ft8Decoder: { backend: 'mfsk-native' },
   decodeDepth: 3,
   ft8: {
     preset: 'maximum', decodeDepth: 3,

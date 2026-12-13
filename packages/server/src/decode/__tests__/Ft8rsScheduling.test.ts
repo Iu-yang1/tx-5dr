@@ -32,7 +32,7 @@ class Worker extends EventEmitter implements DecodeWorkerProcess {
 
 type Route = Pick<DecodeRequest, 'mode' | 'ft8Decoder'>;
 const rust: Route = { mode: 'FT8', ft8Decoder: { backend: 'ft8rs', profile: 'hybrid' } };
-const legacy: Route = { mode: 'FT8', ft8Decoder: { backend: 'wsjtx-lib' } };
+const mfsk: Route = { mode: 'FT8', ft8Decoder: { backend: 'mfsk-native' } };
 const ft4: Route = { ...rust, mode: 'FT4' };
 function request(id: string, route: Route, stage: 41 | 47 | 50 = 50): DecodeRequest {
   return { ...route, timestamp: 0, slotUtcSeconds: 15, slotId: id, decodeSessionId: id, windowIdx: 0,
@@ -124,14 +124,14 @@ describe('in-process FT8 scheduling', () => {
   });
 
   it('holds the original FT8 backend through its final window, then releases it', async () => {
-    const { workers, select } = await setup(legacy);
-    await queue.push(request('old', legacy, 41));
+    const { workers, select } = await setup(mfsk);
+    await queue.push(request('old', mfsk, 41));
     select(rust);
     expect(workers[0].killed).toBe(false);
-    await queue.push(request('old', legacy));
+    await queue.push(request('old', mfsk));
     expect(workers[0].killed).toBe(true);
     await queue.push(request('new', rust, 41));
-    select(legacy);
+    select(mfsk);
     expect(workers).toHaveLength(2);
     expect(native.close).not.toHaveBeenCalled();
     await queue.push(request('new', rust));
@@ -142,7 +142,7 @@ describe('in-process FT8 scheduling', () => {
     expect(workers.every(w => w.killed)).toBe(true);
   });
 
-  it('releases temporary legacy workers after an isolated retry', async () => {
+  it('releases temporary mfsk workers after an isolated retry', async () => {
     const { workers } = await setup();
     await queue.push({ ...request('retry', rust), lateRetry: true });
     expect(workers).toHaveLength(1);
@@ -154,7 +154,7 @@ describe('in-process FT8 scheduling', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const { session, select } = await setup();
     await queue.push(request('lost', rust, 41));
-    select(legacy);
+    select(mfsk);
     await vi.advanceTimersByTimeAsync(20001);
     expect(session.cancel).toHaveBeenCalledOnce();
     expect(native.close).toHaveBeenCalledOnce();
