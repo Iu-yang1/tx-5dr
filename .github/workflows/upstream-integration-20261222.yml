@@ -67,7 +67,10 @@ jobs:
           subprocess.check_call(['git','add','--',*paths])
           PY
           node scripts/check-version-consistency.mjs
-          git diff --cached --check
+          # Unified diff context lines deliberately contain one leading space.
+          patch=.yarn/patches/audify-npm-1.10.1-076cc4cf40.patch
+          test "$(git rev-parse ":$patch")" = "$(git rev-parse "9177a60035fa891c38a6dc756ae7643a1527315c:$patch")"
+          git diff --cached --check -- . ":(exclude)$patch"
           test -z "$(git ls-files -u)"
           git commit -m "Merge upstream 9177a60 and prepare TX-5DR v1.0.13"
           git merge-base --is-ancestor fbd10266e7d5314a895bd509ddd5b85dcf702a24 HEAD
