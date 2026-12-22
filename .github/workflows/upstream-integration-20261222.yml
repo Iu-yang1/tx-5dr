@@ -13,7 +13,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 220
     env:
       GH_TOKEN: ${{ github.token }}
       CANDIDATE: e121a9ed5500aeead4c00f230cb65f494c09b295
@@ -21,27 +21,35 @@ jobs:
       TAG: v1.0.13
       PR: '92'
     steps:
-      - name: Dispatch exact-candidate all-product verification
+      - name: Resume the existing full verification without duplicating product builds
         shell: bash
+        env:
+          FULL_RUN: '51037007370'
+          XCODE_JOB: '157575887809'
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/integration/upstream-20261222" --jq .object.sha)" = "$CANDIDATE"
-          # Cancel only superseded release coordinator runs on this integration branch.
-          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=integration%2Fupstream-20261222&per_page=100" --jq ".workflow_runs[] | select(.name == \"Verify and release TX-5DR\" and .head_sha != \"$CANDIDATE\" and .status != \"completed\") | .id"); do
-            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel"
+          echo "FULL_RUN=$FULL_RUN" >> "$GITHUB_ENV"
+          for check in $(seq 1 60); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FULL_RUN")
+            test "$(jq -r .head_sha <<< "$run")" = "$CANDIDATE"
+            test "$(jq -r .event <<< "$run")" = workflow_dispatch
+            test "$(jq -r .head_branch <<< "$run")" = integration/upstream-20261222
+            if [ "$(jq -r .run_attempt <<< "$run")" -gt 1 ]; then exit 0; fi
+            if [ "$(jq -r .status <<< "$run")" = completed ]; then
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FULL_RUN/jobs?per_page=100")
+              jq -e --argjson job "$XCODE_JOB" '[.jobs[]|select(.id==$job and .name=="activity" and .conclusion=="cancelled" and (.steps|length)==0)]|length==1' <<< "$jobs" >/dev/null
+              jq -e '[.jobs[]|select(.conclusion=="failure" or .conclusion=="timed_out")]|length==0' <<< "$jobs" >/dev/null
+              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$XCODE_JOB/rerun"
+              exit 0
+            fi
+            sleep 60
           done
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref integration/upstream-20261222 -f ref="$CANDIDATE" -f publish=false
-          for attempt in $(seq 1 30); do
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$CANDIDATE&event=workflow_dispatch&per_page=100" --jq '[.workflow_runs[] | select(.name=="Verify and release TX-5DR" and .head_branch=="integration/upstream-20261222")] | sort_by(.id) | last | .id // empty')
-            if [ -n "$id" ]; then echo "FULL_RUN=$id" >> "$GITHUB_ENV"; exit 0; fi
-            sleep 10
-          done
-          echo "Candidate workflow dispatch not found" >&2; exit 1
+          echo "Preflight still running; leaving it untouched" >&2; exit 1
       - name: Await all source, native and full candidate packaging checks
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 90); do
+          for attempt in $(seq 1 150); do
             pending=0
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/integration/upstream-20261222" --jq .object.sha)" = "$CANDIDATE"
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$BASE"
@@ -57,7 +65,11 @@ jobs:
                 exit 1
               fi
             done
-            if [ "$pending" = 0 ]; then exit 0; fi
+            if [ "$pending" = 0 ]; then
+              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FULL_RUN/jobs?per_page=100")
+              jq -e '([.jobs[]|select(.name=="activity" and .conclusion=="success")]|length)==1 and ([.jobs[]|select(.name|startswith("app /"))|select(.conclusion=="success")]|length)>=5' <<< "$jobs" >/dev/null
+              exit 0
+            fi
             sleep 60
           done
           echo "Required checks still pending; no merge or publication performed." >&2
