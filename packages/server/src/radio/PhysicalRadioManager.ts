@@ -2672,7 +2672,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
    * 执行连接（状态机回调）
    */
   private async doConnect(config: HamlibConfig): Promise<void> {
+    const actor = this.radioActor;
     await this.runSessionMutation('connect', async () => {
+      if (actor && (this.radioActor !== actor || actor.getSnapshot().status === 'stopped')) return;
       logger.info(`Executing connection: ${config.type}`);
       this.resetConnectionSessionState();
       await this.prepareConnectionSession(config);
@@ -2681,6 +2683,9 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       await this.openConnectionSession(connection, config);
       await this.releasePTTAfterConnect(connection);
       await this.bootstrapConnectedSession(connection);
+      // A timed-out caller has already stopped this actor. Do not start polling
+      // or adopt the session; its serialized cleanup is queued behind this task.
+      if (actor && (this.radioActor !== actor || actor.getSnapshot().status === 'stopped')) return;
       this.activateConnectedSession(connection);
 
       logger.info('Connection established');
@@ -3562,11 +3567,13 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         // Stop publishing state immediately; the in-flight CAT operation must
         // drain through the same session mutation queue before closing its rig.
         actor.stop();
-        await this.runSessionMutation('connection timeout cleanup', async () => {
+        // Reject the caller now; a slow bootstrap must not extend the timeout.
+        // Do not close the CAT transport until the active mutation drains.
+        void this.runSessionMutation('connection timeout cleanup', async () => {
           if (this.radioActor === actor) {
             await this.internalDisconnect('connection timeout');
           }
-        });
+        }).catch(cleanupError => logger.error(`Connection timeout cleanup failed: ${asError(cleanupError).message}`));
       }
       throw error;
     }

@@ -1875,6 +1875,7 @@ describe('PhysicalRadioManager', () => {
         await vi.waitFor(() => expect(connection.disconnect).toHaveBeenCalled());
 
         expect(connected).not.toHaveBeenCalled();
+        expect(connection.startBackgroundTasks).not.toHaveBeenCalled();
         expect(manager.isConnected()).toBe(false);
         expect(testManager.connection).toBeNull();
       } finally {
@@ -2057,8 +2058,8 @@ describe('PhysicalRadioManager', () => {
   describe('fake frequency public RX dial isolation', () => {
     it('keeps the logical RX dial visible without polling the shifted TX dial', async () => {
       const getFrequency = vi.fn().mockResolvedValue(7_074_436);
-      const setFrequency = vi.fn().mockResolvedValue(undefined);
-      asTestManager(manager).connection = { getFrequency, setFrequency, setKnownFrequency: vi.fn() };
+      const writeAndReadDial = vi.fn(async (target: number) => target);
+      asTestManager(manager).connection = { getFrequency, writeAndReadDial, setKnownFrequency: vi.fn() };
       asTestManager(manager).lastKnownFrequency = 7_074_000;
       const observed: number[] = [];
       manager.on('radioFrequencyChanged', (frequency) => observed.push(frequency));
@@ -2076,7 +2077,7 @@ describe('PhysicalRadioManager', () => {
       const getFrequency = vi.fn().mockReturnValue(read.promise);
       asTestManager(manager).connection = {
         getFrequency,
-        setFrequency: vi.fn().mockResolvedValue(undefined),
+        writeAndReadDial: vi.fn(async (target: number) => target),
         setKnownFrequency: vi.fn(),
       };
       asTestManager(manager).lastKnownFrequency = 7_074_000;
@@ -2098,7 +2099,7 @@ describe('PhysicalRadioManager', () => {
       asTestManager(manager).connection = {
         getType: vi.fn().mockReturnValue(RadioConnectionType.HAMLIB),
         getFrequency: vi.fn().mockReturnValue(read.promise),
-        setFrequency: vi.fn().mockResolvedValue(undefined),
+        writeAndReadDial: vi.fn(async (target: number) => target),
         setKnownFrequency: vi.fn(),
         isCriticalOperationActive: vi.fn().mockReturnValue(false),
       };
@@ -2119,10 +2120,10 @@ describe('PhysicalRadioManager', () => {
     });
 
     it('fences an ambiguous CAT offset failure until the saved RX dial is restored', async () => {
-      const setFrequency = vi.fn()
+      const writeAndReadDial = vi.fn()
         .mockRejectedValueOnce(new Error('CAT write timed out after sending'))
-        .mockResolvedValueOnce(undefined);
-      asTestManager(manager).connection = { setFrequency, setKnownFrequency: vi.fn() };
+        .mockResolvedValueOnce(7_074_000);
+      asTestManager(manager).connection = { writeAndReadDial, setKnownFrequency: vi.fn() };
       asTestManager(manager).lastKnownFrequency = 7_074_000;
 
       await expect(manager.setTxDialOffset(436)).resolves.toBe(false);
@@ -2130,8 +2131,8 @@ describe('PhysicalRadioManager', () => {
       await expect(manager.getFrequency()).resolves.toBe(7_074_000);
       await manager.clearTxDialOffset();
 
-      expect(setFrequency).toHaveBeenNthCalledWith(1, 7_074_436);
-      expect(setFrequency).toHaveBeenNthCalledWith(2, 7_074_000);
+      expect(writeAndReadDial).toHaveBeenNthCalledWith(1, 7_074_436);
+      expect(writeAndReadDial).toHaveBeenNthCalledWith(2, 7_074_000);
       expect(manager.isTxDialOffsetActive()).toBe(false);
     });
 
@@ -2140,7 +2141,7 @@ describe('PhysicalRadioManager', () => {
       const getFrequency = vi.fn().mockReturnValueOnce(read.promise).mockResolvedValue(7_074_000);
       asTestManager(manager).connection = {
         getFrequency,
-        setFrequency: vi.fn().mockResolvedValue(undefined),
+        writeAndReadDial: vi.fn(async (target: number) => target),
         setKnownFrequency: vi.fn(),
       };
       asTestManager(manager).lastKnownFrequency = 7_074_000;

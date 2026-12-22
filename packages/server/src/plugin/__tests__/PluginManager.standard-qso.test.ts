@@ -2351,13 +2351,13 @@ describe('PluginManager standard-qso late re-decision', () => {
       },
     ]));
 
-    // The manually selected RR73 now creates a real completion effect.
-    // Handing off in the same RX batch would overwrite its lifecycle before
-    // the Host has confirmed that the logbook write is durable.
+    // Completion is already durable, so same-batch takeover is safe.
     const status = pluginManager.getOperatorRuntimeStatus(operator.config.id);
-    expect(status.currentSlot).toBe('TX6');
-    expect(status.context?.targetCallsign).toBeUndefined();
-    expect(operator.isTransmitting).toBe(false);
+    expect(status.currentSlot).toBe('TX3');
+    expect(status.context?.targetCallsign).toBe('JA1AAA');
+    expect(status.context?.reportReceived).toBe(-12);
+    expect(operator.isTransmitting).toBe(true);
+    expect(getCurrentTransmission(pluginManager, operator.config.id)).toBe('JA1AAA BG7XTV R-18');
     expect(records).toHaveLength(1);
 
     await pluginManager.shutdown();
