@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 100
     env:
       GH_TOKEN: ${{ github.token }}
-      CANDIDATE: 26876cba3d3da6e161c0b9f7636ff9f2c4348641
+      CANDIDATE: e121a9ed5500aeead4c00f230cb65f494c09b295
       BASE: fbd10266e7d5314a895bd509ddd5b85dcf702a24
       TAG: v1.0.13
       PR: '92'
@@ -45,7 +45,7 @@ jobs:
             pending=0
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/integration/upstream-20261222" --jq .object.sha)" = "$CANDIDATE"
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$BASE"
-            for id in 51023460098 51023460214 51023460271 51023460104 51023460266 51023460116 51023460125 51023460005 51023460018 "$FULL_RUN"; do
+            for id in 51036928144 51036928240 51036928351 51036928151 51036928150 51036928173 51036928178 51036928283 51036928369 "$FULL_RUN"; do
               data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
               test "$(jq -r .head_sha <<< "$data")" = "$CANDIDATE"
               status=$(jq -r .status <<< "$data"); result=$(jq -r .conclusion <<< "$data")
