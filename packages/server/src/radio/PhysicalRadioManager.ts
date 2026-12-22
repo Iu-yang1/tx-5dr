@@ -59,10 +59,10 @@ import {
 } from '../state-machines/radioStateMachine.js';
 import { RadioState, type RadioInput } from '../state-machines/types.js';
 import { ConfigManager } from '../config/config-manager.js';
-import { buildFrequencyOperatingStateRequest } from './frequencyRadioMode.js';
+import { buildFrequencyOperatingStateRequest, resolveCWReception } from './frequencyRadioMode.js';
 import { isCapabilityTemporarilyDisabled } from './capabilities/definitions.js';
-import { formatFrequencyMHz } from '../utils/frequencyMHz.js';
 import { TxDialOffsetState } from './TxDialOffsetState.js';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('PhysicalRadioManager');
 const DEFAULT_CONNECTION_TIMEOUT_MS = 120_000;
@@ -87,10 +87,22 @@ const FAST_FREQUENCY_POLL_WINDOW_MS = 5000;
 const FREQUENCY_WRITE_SETTLE_MS = 2000;
 const FREQUENCY_MATCH_TOLERANCE_HZ = 10;
 const FREQUENCY_READBACK_DELAYS_MS = [0, 100, 250, 500, 1000] as const;
+/**
+ * Consecutive background-poll read failures tolerated before the link is
+ * declared unhealthy. A single CAT timeout or RFI glitch should not tear down
+ * the session; a dead link still escalates after ~2 normal poll intervals.
+ */
+const FREQUENCY_POLL_FAILURE_THRESHOLD = 3;
 
 /** Hamlib valid frequency range: 1 kHz to 10 GHz */
 const HAMLIB_MIN_FREQUENCY_HZ = 1000;
 const HAMLIB_MAX_FREQUENCY_HZ = 10_000_000_000;
+/**
+ * Backstop for a full connect (open + bootstrap + capability probe). A failed
+ * attempt rejects as soon as the state machine returns to DISCONNECTED, so this
+ * only bounds an attempt that is still making progress; slow CAT links (old
+ * CI-V rigs, rigctl hubs) have been measured above 60 s on a cold start.
+ */
 const RECOVERABLE_TCI_WRITE_TIMEOUT_PATTERNS = [
   'timed out waiting for tci state',
   'timed out waiting for tci reply',
@@ -446,6 +458,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
   private frequencyMonitoringGeneration = 0;
   private activeFrequencyPollGeneration: number | null = null;
   private fastFrequencyPollingUntil = 0;
+  private consecutiveFrequencyPollFailures = 0;
   private lastKnownFrequency: number | null = null;
   private lastObservedFrequency: number | null = null;
   private pendingFrequencyTarget: number | null = null;
@@ -858,18 +871,10 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         const fastShutdown = isProcessShuttingDown();
         logger.info(`Disconnecting: ${reason || 'user request'}`);
 
-        this.stopFrequencyMonitoring();
-        // The CAT session that carried the TX shift is gone; a new session
-        // restores the saved RX frequency during bootstrap.
-        this.txDialOffset.reset();
-
-        // 先主动清理连接资源
-        if (this.connection) {
-          try { await this.connection.disconnect(reason); } catch {}
-          this.cleanupConnectionListeners();
-          this.connection = null;
-          this.connectionGeneration += 1;
-        }
+        // 先拆除整个会话（频率监控、能力轮询/绑定、连接）。状态机的 DISCONNECT
+        // 迁移不会回调 doDisconnect，且 isDisconnecting 期间 handleStateChange
+        // 也不会走 cleanupAfterDisconnect，所以这里是用户断开的唯一清理点。
+        await this.doDisconnect(reason);
 
         // 然后通知状态机
         if (this.radioActor) {
@@ -1264,19 +1269,11 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     return this.txDialOffset.isEngaged();
   }
 
-  /**
-   * 电台 rig split 是否已开启（用于虚拟频率互斥判断）。
-   * 读取能力状态缓存，缺失时按未开启处理（best-effort，绝不抛错）。
-   */
-  isSplitEnabled(): boolean {
-    try {
-      const state = this.capabilityManager
-        .getCapabilityStates()
-        .find((capability) => capability.id === 'split_enabled');
-      return state?.value === true;
-    } catch {
-      return false;
-    }
+  // Encoding hint: disable Fake It when Split is enabled or dial state is unconfirmed.
+  canPlanTxDialOffset(): boolean {
+    const split = this.getCapabilityState('split_enabled');
+    return !!this.connection?.writeAndReadDial && split?.value !== true
+      && !this.pendingFrequencyTarget && this.lastFrequencyConfirmation === 'confirmed';
   }
 
   /**
@@ -1286,8 +1283,8 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
    * by the physical TX coordinator.
    */
   async setTxDialOffset(offsetHz: number): Promise<boolean> {
-    if (!this.connection) {
-      logger.warn('Cannot apply TX dial offset: radio not connected');
+    if (!this.connection?.writeAndReadDial) {
+      logger.warn('Cannot apply TX dial offset without verified dial control');
       return false;
     }
     if (this.isCoreCapabilityUnsupported('writeFrequency')) {
@@ -1307,7 +1304,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
           requestedOffsetHz: offsetHz,
         });
       }
-      return true;
+      return this.txDialOffset.isApplied() && activeOffsetHz === offsetHz;
     }
     const rxDial = this.lastKnownFrequency;
     if (rxDial === null || rxDial <= 0) {
@@ -1315,12 +1312,17 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       return false;
     }
     const target = rxDial + offsetHz;
-    // 先置守卫，使频率监测在 PTT 真正激活前的窗口也跳过
-    this.txDialOffset.engage(rxDial, offsetHz);
+    // Engage before the write and advance the write epoch: a frequency read
+    // already queued behind this critical write must not be taken as a retune.
+    const shift = this.txDialOffset.engage(rxDial, offsetHz);
+    this.frequencyWriteEpoch += 1;
     this.txDialOffsetRevision++;
-    this.frequencyWriteEpoch++;
     try {
-      await this.connection.setFrequency(target);
+      const observed = await this.connection.writeAndReadDial(target);
+      if (!this.isSameFrequency(observed, target)) {
+        return false;
+      }
+      if (!this.txDialOffset.markApplied(shift)) return false;
       logger.debug('TX dial offset applied', {
         rxDialHz: rxDial,
         offsetHz,
@@ -1351,10 +1353,11 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       // frequency state, not a successful restoration.
       throw new Error('Cannot restore TX dial offset: RX dial frequency unknown');
     }
+    this.txDialOffset.beginRestore();
     try {
-      // 保持守卫直到硬件确认恢复成功，避免频率监测或新发射进入不确定窗口。
-      const ok = await this.setFrequency(restore);
-      if (!ok) {
+      const connection = this.connection;
+      const observed = await connection?.writeAndReadDial?.(restore);
+      if (connection !== this.connection || !this.isSameFrequency(observed, restore)) {
         throw new Error(`Failed to restore RX dial after TX dial offset: ${restore} Hz`);
       } else {
         this.txDialOffset.release();
@@ -1483,9 +1486,6 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         ...result,
         frequencyConfirmed,
         ...(observedFrequency !== undefined ? { observedFrequency } : {}),
-        // Adapters without a physical mode readback keep their historical
-        // success semantics; an explicit false from a capable adapter wins.
-        modeConfirmed: result.modeConfirmed ?? result.modeApplied,
         operationId,
       };
       return enrichedResult;
@@ -1656,7 +1656,16 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
     return frequency;
   }
 
-  private async readFrequency(options: { updateKnownFrequency: boolean }): Promise<{ frequency: number; ignored: boolean }> {
+  /**
+   * Read the physical dial once. `ignored` marks a reading that the single
+   * observation gate (shouldIgnoreFrequencyObservation) rejected: it must not
+   * move the logical frequency or be published.
+   */
+  private async readFrequency(options: {
+    updateKnownFrequency: boolean;
+    /** Background poll: tolerate a few transient failures before escalating. */
+    poll?: boolean;
+  }): Promise<{ frequency: number; ignored: boolean }> {
     if (!this.connection) {
       logger.error('Radio not connected, cannot get frequency');
       return { frequency: 0, ignored: false };
@@ -1671,6 +1680,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       const observedWriteEpoch = this.frequencyWriteEpoch;
       const observedOffsetRevision = this.txDialOffsetRevision;
       const frequency = await this.connection.getFrequency();
+      this.consecutiveFrequencyPollFailures = 0;
       this.markCoreCapabilitySupported('readFrequency');
       const stableRxObservation = !this.txDialOffset.isEngaged()
         && this.txDialOffsetRevision === observedOffsetRevision;
@@ -1695,10 +1705,39 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         logger.warn(`Frequency read is unavailable for this radio: ${(error as Error).message}`);
         return { frequency: 0, ignored: false };
       }
+      if (options.poll && this.shouldTolerateFrequencyPollFailure(error as Error)) {
+        logger.warn('Frequency poll failed; waiting for next poll before declaring the link unhealthy', {
+          error: (error as Error).message,
+          consecutiveFailures: this.consecutiveFrequencyPollFailures,
+          threshold: FREQUENCY_POLL_FAILURE_THRESHOLD,
+        });
+        return { frequency: 0, ignored: false };
+      }
+      this.consecutiveFrequencyPollFailures = 0;
       logger.error(`Failed to get frequency: ${(error as Error).message}`);
       this.handleConnectionError(error as Error);
       return { frequency: 0, ignored: false };
     }
+  }
+
+  /**
+   * Counts a background-poll read failure and reports whether it stays below
+   * the escalation threshold. Only Hamlib CAT reads are tolerated: ICOM WLAN
+   * already retries a null read internally for seconds and TCI reads cached
+   * state, so both keep escalating immediately, as do fatal host errors.
+   */
+  private shouldTolerateFrequencyPollFailure(error: Error): boolean {
+    if (this.connection?.getType() !== RadioConnectionType.HAMLIB) {
+      return false;
+    }
+    if (error instanceof RadioError) {
+      const context = error.context;
+      if (context?.hamlibHostFatal === true || context?.restartRequired === true) {
+        return false;
+      }
+    }
+    this.consecutiveFrequencyPollFailures += 1;
+    return this.consecutiveFrequencyPollFailures < FREQUENCY_POLL_FAILURE_THRESHOLD;
   }
 
   /**
@@ -1926,6 +1965,77 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
    */
   async refreshCapabilities(): Promise<void> {
     await this.capabilityManager.refreshAll();
+  }
+
+  /**
+   * Read live Split state directly from the connected radio.
+   * Returns `{ supported: false, enabled: false }` when the rig does not support Split,
+   * or `null` when a live read fails due to a transient error.
+   */
+  async readLiveSplitState(): Promise<{ supported: boolean; enabled: boolean; txFrequency?: number } | null> {
+    if (!this.connection || !this.isConnected()) {
+      return null;
+    }
+    if (!this.connection.getSplitEnabled) {
+      return { supported: false, enabled: false };
+    }
+    try {
+      const enabled = await this.connection.getSplitEnabled();
+      let txFrequency: number | undefined;
+      if (enabled && this.connection.getSplitFrequency) {
+        try {
+          const rawTx = await this.connection.getSplitFrequency();
+          if (typeof rawTx === 'number' && Number.isFinite(rawTx) && rawTx > 0) {
+            txFrequency = rawTx;
+          }
+        } catch (error) {
+          logger.debug('Live Split TX frequency read skipped', {
+            error: (error as Error).message,
+          });
+        }
+      }
+      return {
+        supported: true,
+        enabled,
+        ...(txFrequency !== undefined ? { txFrequency } : {}),
+      };
+    } catch (error) {
+      if (isRecoverableOptionalRadioError(error)) {
+        return { supported: false, enabled: false };
+      }
+      logger.warn('Failed to read live Split state', {
+        error: (error as Error).message,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Enable or disable hardware Split on the connected radio and refresh the
+   * cached `split_enabled` capability so UI and Fake It see the change immediately.
+   */
+  async setSplitEnabled(enabled: boolean): Promise<boolean> {
+    if (!this.connection || !this.isConnected() || !this.connection.setSplitEnabled) {
+      return false;
+    }
+    try {
+      await this.connection.setSplitEnabled(enabled);
+      await this.refreshSplitCapability();
+      return true;
+    } catch (error) {
+      if (isRecoverableOptionalRadioError(error)) {
+        logger.debug('Split write unsupported by radio', {
+          enabled,
+          error: (error as Error).message,
+        });
+      } else {
+        logger.warn('Failed to set radio Split state', {
+          enabled,
+          error: (error as Error).message,
+        });
+      }
+      return false;
+    }
   }
 
   /**
@@ -2768,7 +2878,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
   }
 
   /**
-   * 执行断开（状态机回调，内部不触发事件）
+   * 拆除当前会话（disconnect / internalDisconnect 共用，内部不触发事件）
    */
   private async doDisconnect(reason?: string): Promise<void> {
     logger.info(`Executing disconnect: ${reason || ''}`);
@@ -3056,6 +3166,10 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         return null;
       }
 
+      if (saved.engineMode === 'digital') {
+        await this.disableSplitIfEnabledForBootstrap();
+      }
+
       const result = await this.applyOperatingStateInternal(saved.request);
       if ((saved.request.frequency !== undefined && !result.frequencyApplied) || result.frequencyConfirmed === false) {
         logger.warn('Bootstrap operating state failed', {
@@ -3083,6 +3197,27 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
         `${(error as Error).message}`
       );
       return null;
+    }
+  }
+
+  private async disableSplitIfEnabledForBootstrap(): Promise<void> {
+    const connection = this.connection;
+    if (!connection?.getSplitEnabled || !connection.setSplitEnabled) {
+      return;
+    }
+    try {
+      const enabled = await connection.getSplitEnabled();
+      if (!enabled) {
+        return;
+      }
+      await connection.setSplitEnabled(false);
+      logger.info('Disabled radio Split during digital bootstrap');
+    } catch (error) {
+      if (!isRecoverableOptionalRadioError(error)) {
+        logger.warn('Failed to disable radio Split during digital bootstrap', {
+          error: (error as Error).message,
+        });
+      }
     }
   }
 
@@ -3117,7 +3252,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       if (!this.validateSavedStartupFrequency(frequency, 'cw')) {
         return null;
       }
-      const radioMode = lastCW?.radioMode || 'CW';
+      const { mode: radioMode, options } = resolveCWReception(this.configManager.getCWDecoderConfig?.(), lastCW?.radioMode);
       return {
         engineMode,
         frequency,
@@ -3125,7 +3260,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
           ...(lastCW?.frequency ? { frequency } : {}),
           mode: radioMode,
           bandwidth: 'nochange',
-          options: { intent: 'cw' },
+          options,
           tolerateModeFailure: true,
         },
       };
@@ -3458,7 +3593,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
           this.pendingConnectionError = undefined;
           resolve();
         } else if (snapshot.value === RadioState.DISCONNECTED) {
-          // 连接失败回到 DISCONNECTED，立即 reject（不等 30 秒超时）
+          // 连接失败回到 DISCONNECTED，立即 reject（不等兜底超时）
           // 注意：DISCONNECTED entry action 会清除 context.error，
           // 所以使用 pendingConnectionError（由 onError 回调在清除前保存）
           clearTimeout(timeoutId);
@@ -3542,6 +3677,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
 
     this.frequencyMonitoringActive = true;
     this.frequencyMonitoringGeneration += 1;
+    this.consecutiveFrequencyPollFailures = 0;
     this.scheduleNextFrequencyPoll();
   }
 
@@ -3657,7 +3793,7 @@ export class PhysicalRadioManager extends EventEmitter<PhysicalRadioManagerEvent
       const previousObservedFrequency = this.lastObservedFrequency;
       const pendingTarget = this.pendingFrequencyTarget;
       const observedOffsetRevision = this.txDialOffsetRevision;
-      const reading = await this.readFrequency({ updateKnownFrequency: false });
+      const reading = await this.readFrequency({ updateKnownFrequency: false, poll: true });
       const currentFrequency = reading.frequency;
       if (this.txDialOffset.isEngaged() || this.txDialOffsetRevision !== observedOffsetRevision) {
         // An old poll may have observed the temporary TX dial after it started.

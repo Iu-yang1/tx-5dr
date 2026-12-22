@@ -13,6 +13,7 @@ import {
   type ModeDescriptor,
   type SlotInfo,
   type SlotPack,
+  DEFAULT_IDLE_FREQUENCY_RANGE,
   type SlotPackFrequencyContext,
   type DigitalRadioEngineEvents,
   type DecodeWorkerTelemetrySnapshot,
@@ -64,6 +65,7 @@ import { SlotPackManager } from './slot/SlotPackManager.js';
 import { IncompleteQsoService } from './log/IncompleteQsoService.js';
 import { ConfigManager } from './config/config-manager.js';
 import { SpectrumScheduler } from './audio/SpectrumScheduler.js';
+import { IdleFrequency } from './audio/IdleFrequency.js';
 import { AudioMixer } from './audio/AudioMixer.js';
 import { RadioOperatorManager } from './operator/RadioOperatorManager.js';
 import { printAppPaths } from './utils/debug-paths.js';
@@ -75,8 +77,11 @@ import {
   type ToneSquelchConfig,
 } from './radio/PhysicalRadioManager.js';
 import { FrequencyManager } from './radio/FrequencyManager.js';
+import { isUserSplitMode, ModeSplitCoordinator } from './radio/ModeSplitCoordinator.js';
 import {
   buildFrequencyOperatingStateRequest,
+  resolveCWReception,
+  resolveModeConfirmation,
   resolveFrequencyRadioMode,
 } from './radio/frequencyRadioMode.js';
 import { DigitalFrameCoordinator } from './transmission/DigitalFrameCoordinator.js';
@@ -91,7 +96,7 @@ import { TxFaultMonitor } from './transmission/TxFaultMonitor.js';
 import { initializePSKReporterService } from './services/PSKReporterService.js';
 import { createLogger } from './utils/logger.js';
 import { bootstrapCoordinator } from './services/BootstrapCoordinator.js';
-import { formatFrequencyMHz } from './utils/frequencyMHz.js';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('DigitalRadioEngine');
 
@@ -283,6 +288,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   private realEncodeQueue: WSJTXEncodeWorkQueue;
   private slotPackManager: SlotPackManager;
   private spectrumScheduler: SpectrumScheduler;
+  private readonly idleFrequency = new IdleFrequency();
   private audioMixer: AudioMixer;
   private radioManager: PhysicalRadioManager;
   private frequencyManager: FrequencyManager;
@@ -314,6 +320,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   private cwDecoderManager: CWDecoderManager | null = null;
   private cwDecoderStartedEngine = false;
   private modeSwitchTail: Promise<void> = Promise.resolve();
+  private pendingModeSwitches = 0;
   private operatingStateWarningActive = false;
 
   // 子系统
@@ -325,6 +332,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   private n1mmWinKeyer: WinKeyerBridge;
   private squelchStatusMonitor: SquelchStatusMonitor;
   private physicalPttMonitor: PhysicalPttMonitor;
+  private modeSplitCoordinator: ModeSplitCoordinator;
   private transmissionPipeline: TransmissionPipeline;
   private clockCoordinator!: ClockCoordinator;  // 在 initialize() 中初始化
   private engineLifecycle!: EngineLifecycle;     // 在构造函数末尾初始化
@@ -402,7 +410,16 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     const initialFrequency = ConfigManager.getInstance().getLastSelectedFrequency();
     this.slotPackManager.setFrequencyContext(initialFrequency);
     this.on('frequencyChanged', (data) => {
+      if (data.frequency !== this.slotPackManager.getFrequencyContext()?.frequency) this.idleFrequency.reset();
       this.slotPackManager.setFrequencyContext(data);
+    });
+    this.slotPackManager.on('slotPacksCleared', () => this.idleFrequency.reset());
+    this.on('modeChanged', () => this.idleFrequency.reset());
+    this.audioStreamManager.on('started', () => this.idleFrequency.reset());
+    this.audioStreamManager.on('stopped', () => this.idleFrequency.reset());
+    this.audioStreamManager.on('audioData', () => {
+      if (!this.slotClock?.isRunning || !['FT8', 'FT4'].includes(this.currentMode.name)) return;
+      void this.idleFrequency.observe(this.audioStreamManager.getAudioProvider(), this.currentMode, this.isTransmitBusy());
     });
     this.audioMixer = new AudioMixer({ mixingWindowMs: 100, now: () => this.clockSource.now() });
     this.radioManager = new PhysicalRadioManager({
@@ -434,6 +451,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     });
     this.txFaultMonitor = new TxFaultMonitor({
       coordinator: this.physicalTxCoordinator,
+      canReleaseAudioHold: (name, generation) => this.radioManager.isConnected() && !this.physicalPttActive
+        && this.audioSidecar.isConnected() && this.audioStreamManager.hasRecoveredOutput(name, generation),
       stopTransmitAutomation: () => {
         this._operatorManager?.stopAllOperators();
         this.nativeAutoTxScheduler?.disable();
@@ -520,7 +539,9 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
           .catch(error=>logger.error('Failed to interrupt native digital TX after RX loss',error));
       }
     });
-
+    this.on('audioSidecarStatusChanged', (status) => {
+      this.txFaultMonitor.reportAudioStatus(status.status);
+    });
     this.frequencyManager = new FrequencyManager(ConfigManager.getInstance().getCustomFrequencyPresets());
     this.resourceManager = new ResourceManager();
     this._callsignTracker = new CallsignContextTracker();
@@ -558,7 +579,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
             return false;
           }
           const enabled = !!this.radioManager?.getConfig()?.fakeFrequency?.enabled;
-          if (!enabled || this.radioManager?.isSplitEnabled?.()) {
+          if (!enabled || !this.radioManager.canPlanTxDialOffset()) {
             return false;
           }
           // 多op发射时禁用虚拟频差
@@ -632,14 +653,15 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       getRadioPowerState: (profileId) => this.getLatestRadioPowerState(profileId),
       setRadioPower: (state, options) => this.setPluginRadioPower(state, options),
       getLatestSlotPack: () => this.slotPackManager.getLatestSlotPack(),
+      getIdleFrequencyRange: id => ConfigManager.getInstance().getOperatorConfig(id)?.idleFrequencyRange,
       findBestTransmitFrequency: (slotId, minFreq, maxFreq, guardBandwidth, additionalOccupiedFrequenciesHz) => (
-        this.slotPackManager.findBestTransmitFrequency(
-          slotId,
+        this.slotClock?.isRunning ? this.idleFrequency.recommend(
+          this.slotPackManager.getSlotPack(slotId), this.currentMode, this.clockSource.now(),
           minFreq,
           maxFreq,
           guardBandwidth,
           additionalOccupiedFrequenciesHz,
-        )
+        ) : undefined
       ),
       setOperatorAudioFrequency: async (operatorId, frequency, commandToken) => {
         await this._operatorManager.updateOperatorContext(operatorId, { frequency }, {
@@ -777,6 +799,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.spectrumScheduler.applyPreset(spectrumSettings.preset, 0, spectrumSettings.customSettings);
     // IF-mode audio waterfall uses Blackman-Harris + baseline flatten (decode path unchanged).
     this.audioStreamManager.on('inputSignalTypeChanged', (inputSignalType) => {
+      this.idleFrequency.reset();
       this.spectrumScheduler.setInputSignalType(inputSignalType);
     });
     this.spectrumScheduler.setInputSignalType(this.audioStreamManager.getInputSignalType());
@@ -850,16 +873,47 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         || this.voiceKeyerPttActive,
       emitStatus: (active) => this.handlePhysicalPttChanged(active),
     });
+    this.modeSplitCoordinator = new ModeSplitCoordinator({
+      getEngineMode: () => this.engineMode,
+      isRadioConnected: () => this.radioManager.isConnected(),
+      isTransmitting: () => this.radioManager.isPTTActive()
+        || this.physicalTxCoordinator.getSnapshot().phase !== 'idle'
+        || this.voiceManualPttActive
+        || this.voiceKeyerPttActive,
+      getConnectionGeneration: () => this.radioManager.getConnectionGeneration?.() ?? 0,
+      getCachedSplitState: () => this.radioManager.getCapabilityState('split_enabled'),
+      readLiveSplitState: () => this.radioManager.readLiveSplitState(),
+      setSplitEnabled: (enabled) => this.radioManager.setSplitEnabled(enabled),
+      setSplitFrequency: (txFrequency) => this.radioManager.setSplitFrequency(txFrequency),
+    });
+    this.radioManager.on('disconnected', () => {
+      this.modeSplitCoordinator.reset('radio-disconnected');
+    });
+    this.on('radioCapabilityList', (data) => {
+      this.modeSplitCoordinator.handleCapabilityList(data);
+    });
+    this.on('radioCapabilityChanged', (state) => {
+      this.modeSplitCoordinator.handleCapabilityState(state);
+    });
+    this.on('pttStatusChanged', (status) => {
+      this.modeSplitCoordinator.handlePttStateChanged(Boolean(status?.isTransmitting));
+    });
     this.tuneToneController = new TuneToneController({
       radioManager: this.radioManager,
       physicalTxCoordinator: this.physicalTxCoordinator,
-      isTransmitBusy: () => this.isTransmitBusyForTuneTone(),
+      isTransmitBusy: () => this.isTransmitBusy(),
       getOperatorToneHz: (operatorId) => this.resolveTuneToneFrequency(operatorId),
       getRadioTune: () => getRadioTunePort(this.radioManager.getActiveConnection()),
       getCWKeyer: () => this.engineMode === 'cw' ? this.getCWKeyerManager() : null,
       emitStatus: (status) => this.emit('tuneToneStatusChanged', status),
     });
     this.on('modeChanged', () => this.tuneToneController.refreshStatus());
+    const refreshKeyerAndTuneStatus = () => {
+      this.cwKeyerManager?.refreshRuntimeState();
+      this.tuneToneController.refreshStatus();
+    };
+    this.on('profileChanged', refreshKeyerAndTuneStatus);
+    this.on('profileListUpdated', refreshKeyerAndTuneStatus);
     this.on('radioStatusChanged', () => {
       this.squelchStatusMonitor.reevaluate();
       this.physicalPttMonitor.reevaluate();
@@ -1304,13 +1358,19 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     return this.engineMode;
   }
 
+  public async ensureDigitalSimplexForTuning(): Promise<void> {
+    if (this.engineMode === 'digital') {
+      await this.modeSplitCoordinator?.ensureDigitalSimplex('digital-frequency-tune');
+    }
+  }
+
   public getCurrentRadioMode(): string | null {
     const configManager = ConfigManager.getInstance();
     if (this.engineMode === 'voice') {
       return configManager.getLastVoiceFrequency()?.radioMode ?? null;
     }
     if (this.engineMode === 'cw') {
-      return configManager.getLastCWFrequency()?.radioMode ?? 'CW';
+      return resolveCWReception(configManager.getCWDecoderConfig?.(), configManager.getLastCWFrequency()?.radioMode).mode;
     }
     if (this.engineMode === 'image') {
       return configManager.getLastImageFrequency()?.radioMode ?? null;
@@ -1354,6 +1414,9 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       this.cwKeyerManager = new CWKeyerManager(
         () => this.radioManager,
         this.physicalTxCoordinator,
+        () => this.engineMode === 'cw' && !this.isModeSwitchPending()
+          && this.engineLifecycle.getIsRunning()
+          && this.audioStreamManager.getAudioPlaybackReadiness('cw').ready,
       );
       this.cwKeyerManager.on('cwKeyerStatusChanged', (status) => {
         this.handleCWKeyerStatusChanged(status);
@@ -1485,6 +1548,37 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
   }
 
   public async updateCWDecoderConfig(update: Partial<CWDecoderConfig>) {
+    if (!update.rxSideband && update.cwDataMode === undefined) return this.saveCWDecoderConfig(update);
+    if (this.isModeSwitchPending()) throw new Error('Radio mode switch pending');
+    const apply = async () => {
+      const config = ConfigManager.getInstance();
+      const current = config.getCWDecoderConfig();
+      const next = { ...current, ...update };
+      if (this.engineMode !== 'cw' || ((current.rxSideband ?? 'native') === (next.rxSideband ?? 'native')
+        && Boolean(current.cwDataMode) === Boolean(next.cwDataMode))) {
+        return this.saveCWDecoderConfig(update);
+      }
+      return this.physicalTxCoordinator.runIdleMaintenance({ reason: 'CW reception change', busyPolicy: 'reject' }, async () => {
+        if (this.radioManager.isConnected()) {
+          const generation = this.radioManager.getConnectionGeneration();
+          const reception = resolveCWReception(next, config.getLastCWFrequency()?.radioMode);
+          const result = await this.applyModeOperatingState({
+            ...reception, bandwidth: 'nochange', tolerateModeFailure: false,
+          }, generation);
+          if (resolveModeConfirmation(result, reception.mode) === 'unconfirmed'
+            || this.radioManager.getConnectionGeneration() !== generation || !this.radioManager.isConnected()) {
+            throw new Error(`Radio did not apply ${reception.mode}`);
+          }
+        }
+        return this.saveCWDecoderConfig(update);
+      });
+    };
+    const queued = this.modeSwitchTail.then(apply);
+    this.modeSwitchTail = queued.then(() => undefined, () => undefined);
+    return queued;
+  }
+
+  private async saveCWDecoderConfig(update: Partial<CWDecoderConfig>) {
     const saved = await ConfigManager.getInstance().updateCWDecoderConfig(update);
     const runtimeEnabled = this.cwDecoderManager?.getStatus().enabled ?? false;
     await this.getCWDecoderManager().updateConfig(this.toServerCWDecoderConfig({ ...saved, enabled: runtimeEnabled }));
@@ -1675,7 +1769,10 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       () => {
         const ft8Decoder = ConfigManager.getInstance().getDecodeWindowSettings()?.ft8Decoder;
         const frequency = this.slotPackManager.getFrequencyContext()?.frequency;
-        return { ft8Decoder, decodeStreamId: frequency ? `FT8:${frequency}` : undefined };
+        return {
+          ft8Decoder, decodeStreamId: frequency ? `FT8:${frequency}` : undefined,
+          ft8HashHints: ft8Decoder?.backend === 'ft8rs' ? this._operatorManager.getFt8HashHints() : undefined,
+        };
       },
     );
 
@@ -2199,6 +2296,10 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     }
   }
 
+  isModeSwitchPending(): boolean {
+    return this.pendingModeSwitches > 0;
+  }
+
   async setMode(mode: ModeDescriptor | string): Promise<void> {
     const runSwitch = async () => {
       const virtualProfile = ConfigManager.getInstance().getActiveVirtualRadioProfile();
@@ -2330,9 +2431,14 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       });
     };
 
+    this.pendingModeSwitches++;
     const queuedSwitch = this.modeSwitchTail.then(runSwitch, runSwitch);
     this.modeSwitchTail = queuedSwitch.catch(() => undefined);
-    await queuedSwitch;
+    try {
+      await queuedSwitch;
+    } finally {
+      this.pendingModeSwitches--;
+    }
   }
 
   private async runWithModeChangeGate(operation: () => Promise<void>): Promise<void> {
@@ -2526,6 +2632,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     let frequencyConfirmed = !radioConnected;
     let appliedOperatingState: Awaited<ReturnType<PhysicalRadioManager['applyOperatingState']>> | null = null;
     if (radioConnected) {
+      await this.modeSplitCoordinator?.ensureDigitalSimplex('digital-preset-frequency');
       const request = buildFrequencyOperatingStateRequest({
         frequency: preset.frequency,
         radioMode: preset.radioMode,
@@ -2613,7 +2720,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       requestedFrequency: preset.frequency,
       ...(appliedOperatingState?.operationId ? { operationId: appliedOperatingState.operationId } : {}),
       modeConfirmation: radioConnected
-        ? this.resolveModeConfirmation(appliedOperatingState ?? undefined, effectiveRadioMode)
+        ? resolveModeConfirmation(appliedOperatingState ?? undefined, effectiveRadioMode)
         : 'unknown',
     });
     return syncResult;
@@ -2657,7 +2764,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
           ...(result.observedFrequency !== undefined ? { observedFrequency: result.observedFrequency } : {}),
           requestedFrequency: currentFrequency,
           ...(result.operationId ? { operationId: result.operationId } : {}),
-          modeConfirmation: this.resolveModeConfirmation(result, request.mode),
+          modeConfirmation: resolveModeConfirmation(result, request.mode),
         });
         if (result.frequencyConfirmed !== false) {
           await configManager.updateLastSelectedFrequency({
@@ -2864,6 +2971,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
 
     let targetModeStaged = false;
     try {
+      await this.modeSplitCoordinator?.beforeModeSwitch(previousEngineMode, targetEngineMode);
       this.assertModeSwitchProfile(configManager, expectedProfileId);
       this.engineMode = targetEngineMode;
       this.currentMode = targetMode;
@@ -2906,6 +3014,8 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         await configManager.setLastDigitalModeName(targetMode.name);
       }
 
+      await this.modeSplitCoordinator?.completeModeSwitch(targetEngineMode);
+
       this.emitModeAndStatusSnapshot();
       if (shouldResumeAfterSwitch) {
         this.emitStatusSnapshot();
@@ -2930,8 +3040,13 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
           error,
           previousCWDecoderRuntime,
         );
+        if (isUserSplitMode(previousEngineMode)) {
+          await this.modeSplitCoordinator?.restoreModeSplit(previousEngineMode);
+        }
       }
       throw error;
+    } finally {
+      this.modeSplitCoordinator?.endModeSwitch();
     }
   }
 
@@ -3054,7 +3169,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         ...(applyResult.observedFrequency !== undefined ? { observedFrequency: applyResult.observedFrequency } : {}),
         requestedFrequency: targetFrequency,
         ...(applyResult.operationId ? { operationId: applyResult.operationId } : {}),
-        modeConfirmation: this.resolveModeConfirmation(applyResult, saved?.radioMode),
+        modeConfirmation: resolveModeConfirmation(applyResult, saved?.radioMode),
       });
       if (!saved && applyResult.frequencyConfirmed !== false) {
         await configManager.updateLastImageFrequency({
@@ -3182,7 +3297,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         ...(applyResult.observedFrequency !== undefined ? { observedFrequency: applyResult.observedFrequency } : {}),
         requestedFrequency: targetFrequency,
         ...(applyResult.operationId ? { operationId: applyResult.operationId } : {}),
-        modeConfirmation: this.resolveModeConfirmation(applyResult, lastVoice?.radioMode),
+        modeConfirmation: resolveModeConfirmation(applyResult, lastVoice?.radioMode),
       });
       if (!lastVoice && applyResult.frequencyConfirmed !== false) {
         await configManager.updateLastVoiceFrequency({
@@ -3240,7 +3355,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         ...(applyResult.observedFrequency !== undefined ? { observedFrequency: applyResult.observedFrequency } : {}),
         requestedFrequency: targetFrequency,
         ...(applyResult.operationId ? { operationId: applyResult.operationId } : {}),
-        modeConfirmation: this.resolveModeConfirmation(applyResult, targetRadioMode),
+        modeConfirmation: resolveModeConfirmation(applyResult, targetRadioMode),
       });
       if (!saved && applyResult.modeApplied) {
         await configManager.updateLastRTTYFrequency({ frequency: targetFrequency, radioMode: targetRadioMode, band, description });
@@ -3268,21 +3383,19 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
 
     const lastCW = configManager.getLastCWFrequency();
     let targetFrequency: number;
-    let targetRadioMode: string | undefined;
+    const { mode: targetRadioMode, options } = resolveCWReception(configManager.getCWDecoderConfig?.(), lastCW?.radioMode);
 
     if (lastCW?.frequency) {
       targetFrequency = lastCW.frequency;
-      targetRadioMode = lastCW.radioMode || 'CW';
     } else {
-      // First time switching to CW: use current radio frequency and force CW mode
+      // First use: retain the dial and change only the demodulator.
       const currentFreq = await this.radioManager.getFrequency();
       if (!currentFreq || currentFreq <= 0) {
         logger.warn('Cannot restore CW operating state: no saved frequency and failed to read current frequency');
         return { status: 'failed', detail: 'current radio frequency is unavailable' };
       }
       targetFrequency = currentFreq;
-      targetRadioMode = 'CW';
-      logger.info(`No saved CW frequency, switching radio to CW mode on current frequency: ${formatFrequencyMHz(currentFreq)} MHz`);
+      logger.info(`No saved CW frequency, switching radio to ${targetRadioMode} on current frequency: ${formatFrequencyMHz(currentFreq)} MHz`);
     }
 
     try {
@@ -3290,7 +3403,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         ...(lastCW?.frequency ? { frequency: targetFrequency } : {}),
         mode: targetRadioMode,
         bandwidth: targetRadioMode ? 'nochange' : undefined,
-        options: targetRadioMode ? { intent: 'cw' } : undefined,
+        options,
         tolerateModeFailure: true,
       }, expectedConnectionGeneration);
 
@@ -3319,7 +3432,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
         ...(applyResult.observedFrequency !== undefined ? { observedFrequency: applyResult.observedFrequency } : {}),
         requestedFrequency: targetFrequency,
         ...(applyResult.operationId ? { operationId: applyResult.operationId } : {}),
-        modeConfirmation: this.resolveModeConfirmation(applyResult, targetRadioMode),
+        modeConfirmation: resolveModeConfirmation(applyResult, targetRadioMode),
       });
       if (!lastCW && applyResult.modeApplied) {
         await configManager.updateLastCWFrequency({
@@ -3364,7 +3477,7 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
       : null;
   }
 
-  private isTransmitBusyForTuneTone(): boolean {
+  private isTransmitBusy(): boolean {
     return this.transmissionPipeline.getIsPTTActive()
       || this.unifiedVoicePttActive
       || this.physicalPttActive;
@@ -3548,16 +3661,6 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
     this.emitStatusSnapshot();
   }
 
-  private resolveModeConfirmation(
-    result: { modeApplied: boolean; modeConfirmed?: boolean; modeError?: Error } | null | undefined,
-    requestedMode?: string,
-  ): 'confirmed' | 'unconfirmed' | 'unknown' {
-    if (!requestedMode) return 'unknown';
-    return result?.modeApplied && result.modeConfirmed !== false && !result.modeError
-      ? 'confirmed'
-      : 'unconfirmed';
-  }
-
   private emitProgramFrequencyState(payload: {
     frequency: number;
     mode: string;
@@ -3675,6 +3778,26 @@ export class DigitalRadioEngine extends EventEmitter<DigitalRadioEngineEvents> {
 
   public getSquelchStatus(): SquelchStatus {
     return this.squelchStatusMonitor.getSnapshot();
+  }
+
+  public async pickIdleFrequency(id: string): Promise<number | null> {
+    const operator = this.operatorManager.getOperatorById(id);
+    const config = ConfigManager.getInstance().getOperatorConfig(id);
+    if (!operator || !config || !this.slotClock?.isRunning) return null;
+    const { minHz, maxHz } = config.idleFrequencyRange ?? DEFAULT_IDLE_FREQUENCY_RANGE;
+    const now = this.clockSource.now();
+    const { slotMs } = this.currentMode;
+    const end = Math.floor(now / slotMs) * slotMs;
+    const packs = this.slotPackManager.getActiveSlotPacks(end - 2 * slotMs + 1, end - 1);
+    const latestRx = packs.filter(pack => !pack.frames.some(frame => frame.snr === -999))
+      .sort((a, b) => b.startMs - a.startMs)[0];
+    const reserved = this.operatorManager.getAllOperators().filter(other => other !== operator)
+      .map(other => other.config.frequency);
+    const frequency = this.idleFrequency.recommend(latestRx ?? null, this.currentMode, now,
+      minHz, maxHz, 100, reserved, operator.getTransmitCycles());
+    if (frequency === undefined) return null;
+    await this.operatorManager.updateOperatorContext(id, { frequency }, { source: 'manual' });
+    return frequency;
   }
 
   public getCurrentSlotInfo(): SlotInfo | null {

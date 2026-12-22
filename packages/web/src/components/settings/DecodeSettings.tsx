@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Alert,
@@ -12,7 +12,10 @@ import {
   Select,
   Switch,
   TextField,
+  Tooltip,
 } from '@heroui/react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faCircleQuestion } from '@fortawesome/free-solid-svg-icons';
 import { api, ApiError } from '@tx5dr/core';
 import type { DecodeWindowSettings, Ft8Decoder } from '@tx5dr/contracts';
 import { DEFAULT_DECODE_WINDOW_SETTINGS, FT4_WINDOW_PRESETS, FT8_WINDOW_PRESETS, resolveFt8rsPreset } from '@tx5dr/contracts';
@@ -39,15 +42,38 @@ function MfskSelector({ label }: { label: string }) {
   );
 }
 
-function Ft8rsLabel() {
+function DecoderHelp() {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const helpId = useId();
   return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap">
-      ft8rs
-      <Chip size="sm" color="warning" variant="soft" title={t('system.ft8rsExperimental')}>
-        <Chip.Label>beta</Chip.Label>
-      </Chip>
-    </span>
+    <>
+      <div className="flex items-center gap-1">
+        <span className={SETTINGS_SUBTITLE_CLASS}>{t('system.ft8Profile')}</span>
+        <Tooltip delay={250} isDisabled={expanded}>
+          <Tooltip.Trigger<'button'>
+            render={props => <button {...props} type="button" />}
+            aria-label={t('system.ft8EngineHelp')} aria-expanded={expanded} aria-controls={helpId}
+            className="inline-flex size-7 cursor-help items-center justify-center rounded-full text-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent"
+            onClick={() => setExpanded(open => !open)} onKeyDown={event => {
+              if (event.key === 'Escape' && expanded) {
+                event.stopPropagation();
+                setExpanded(false);
+              }
+            }}>
+            <FontAwesomeIcon icon={faCircleQuestion} />
+          </Tooltip.Trigger>
+          <Tooltip.Content placement="top">
+            <div className="max-w-[min(20rem,80vw)] text-xs leading-5">{t('system.ft8rsIntro')}</div>
+          </Tooltip.Content>
+        </Tooltip>
+      </div>
+      <div id={helpId} hidden={!expanded} className="mb-2 text-xs leading-5 text-muted">
+        {t('system.ft8rsIntro')}{' '}
+        <a href={FT8RS_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2"
+          onClick={event => { event.preventDefault(); openExternal(FT8RS_URL); }}>ft8rs · GitHub</a>
+      </div>
+    </>
   );
 }
 
@@ -443,20 +469,9 @@ export const DecodeSettings: React.FC = () => {
         </Alert>
       )}
 
-      <Alert status="accent" className="text-xs">
-        <Alert.Indicator />
-        <Alert.Content>
-          <Alert.Title><Ft8rsLabel /></Alert.Title>
-          <Alert.Description>
-            {t('system.ft8rsIntro')}{' '}
-            <a href={FT8RS_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2"
-              onClick={event => { event.preventDefault(); openExternal(FT8RS_URL); }}>GitHub</a>
-          </Alert.Description>
-        </Alert.Content>
-      </Alert>
-
       <SettingsSection title="FT8">
         <SettingsBlock>
+          <DecoderHelp />
           <Ft8ReceiverSettings
             value={backend === 'ft8rs' ? { backend, profile } : { backend: 'mfsk-native' }}
             disabled={isSavingDecodeWindows}

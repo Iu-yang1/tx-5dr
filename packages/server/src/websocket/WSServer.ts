@@ -52,7 +52,7 @@ import { buildRadioStatusPayload } from '../radio/buildRadioStatusPayload.js';
 import { OperatorScopedSlotPackProjectionService } from './OperatorScopedSlotPackProjectionService.js';
 import { projectPluginSnapshot, projectPluginStatus } from '../plugin/plugin-status-projection.js';
 import { canReadFullProfiles, redactHamlibConfigForRead, redactProfileForRead, redactProfilesForRead } from '../security/profileRedaction.js';
-import { formatFrequencyMHz } from '../utils/frequencyMHz.js';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('WSServer');
 const DECODE_WORKER_UNAVAILABLE_USER_MESSAGE_KEY = 'errors:code.DECODE_WORKER_UNAVAILABLE.userMessage';
@@ -85,6 +85,10 @@ export class WSConnection extends WSMessageHandler {
   private id: string;
   private clientInstanceId: string | null = null;
   private enabledOperatorIds: Set<string> = new Set(); // 客户端启用的操作员ID列表
+  // Handshake requested every operator (enabledOperatorIds: null). The enabled set is then
+  // re-resolved by WSServer whenever the operator list changes, so operators created later
+  // reach this connection. An explicit list (handshake array or setClientEnabledOperators) clears it.
+  private followsAllOperators = false;
   private selectedOperatorId: string | null = null;
   private handshakeCompleted: boolean = false; // 握手是否完成
 
@@ -197,6 +201,7 @@ export class WSConnection extends WSMessageHandler {
    */
   setEnabledOperators(operatorIds: string[]): void {
     this.enabledOperatorIds = new Set(operatorIds);
+    this.followsAllOperators = false;
     logger.debug(`connection ${this.id} set enabled operators: [${operatorIds.join(', ')}]`);
   }
 
@@ -206,6 +211,19 @@ export class WSConnection extends WSMessageHandler {
   isOperatorEnabled(operatorId: string): boolean {
     // 直接检查操作员是否在启用列表中（握手时已经处理了null转换）
     return this.enabledOperatorIds.has(operatorId);
+  }
+
+  isFollowingAllOperators(): boolean {
+    return this.followsAllOperators;
+  }
+
+  /**
+   * Replace the resolved operator set of a connection that follows all operators.
+   * Callers pass IDs already filtered by the connection's authorization.
+   */
+  refreshFollowedOperators(operatorIds: string[]): void {
+    if (!this.followsAllOperators) return;
+    this.enabledOperatorIds = new Set(operatorIds);
   }
 
   /**
@@ -226,8 +244,9 @@ export class WSConnection extends WSMessageHandler {
   /**
    * 完成握手
    */
-  completeHandshake(enabledOperatorIds: string[]): void {
+  completeHandshake(enabledOperatorIds: string[], options: { followsAllOperators?: boolean } = {}): void {
     this.enabledOperatorIds = new Set(enabledOperatorIds);
+    this.followsAllOperators = options.followsAllOperators === true;
     this.handshakeCompleted = true;
     logger.debug(`connection ${this.id} handshake complete, enabled operators: [${enabledOperatorIds.join(', ')}]`);
   }
@@ -417,6 +436,8 @@ export class WSServer extends WSMessageHandler {
   private sstvTxOwners = new Map<string, { sessionId: string; operatorId: string }>();
   private spectrumProjectionCache = new Map<string, SpectrumFrame>();
   private spectrumProjectionFrame: SpectrumFrame | null = null;
+  /** Per-connection record of the last spectrum session state delivered. */
+  private spectrumSessionDeliveries = new WeakMap<WSConnection, { requested: number; sent: number; json: string | null }>();
   private commandHandlers: Partial<Record<WSMessageType, (data: unknown, connectionId: string, requestId?: string) => Promise<void> | void>>;
 
   static getInstance(): WSServer | null {
@@ -665,6 +686,11 @@ export class WSServer extends WSMessageHandler {
 
       const activeConnections = this.getActiveConnections().filter(conn => conn.isHandshakeCompleted());
       activeConnections.forEach(connection => {
+        if (connection.isFollowingAllOperators()) {
+          connection.refreshFollowedOperators(
+            this.filterRequestedOperatorIds(connection, data.operators.map(op => op.id)),
+          );
+        }
         const filteredOperators = data.operators.filter(op => connection.isOperatorEnabled(op.id));
         connection.send(WSMessageType.OPERATORS_LIST, { operators: filteredOperators });
       });
@@ -2710,10 +2736,7 @@ export class WSServer extends WSMessageHandler {
       }
 
       try {
-        const parsedMessage = FT8MessageParser.parseMessage(frame.message);
-        const senderCallsign = 'senderCallsign' in parsedMessage
-          ? parsedMessage.senderCallsign
-          : undefined;
+        const senderCallsign = FT8MessageParser.parseDecodedSenderCallsign(frame.message);
         if (senderCallsign && myOperatorCallsigns.has(senderCallsign.toUpperCase())) {
           logger.debug(`filtered own message for connection ${connection.getId()}: "${frame.message}" (${senderCallsign})`);
           return false;
@@ -2849,9 +2872,34 @@ export class WSServer extends WSMessageHandler {
     }
   }
 
-  private async sendSpectrumSessionStateToConnection(connection: WSConnection): Promise<void> {
+  /**
+   * Explicit sends (handshake, subscription change, control) always deliver.
+   * `onlyIfChanged` broadcasts skip a connection whose last delivered state is
+   * identical. An older result never overwrites a newer one already sent.
+   */
+  private async sendSpectrumSessionStateToConnection(
+    connection: WSConnection,
+    options: { onlyIfChanged?: boolean } = {},
+  ): Promise<void> {
+    // Defensive initialization for Object.create-based test doubles.
+    this.spectrumSessionDeliveries ??= new WeakMap();
+    let delivery = this.spectrumSessionDeliveries.get(connection);
+    if (!delivery) {
+      delivery = { requested: 0, sent: 0, json: null };
+      this.spectrumSessionDeliveries.set(connection, delivery);
+    }
+    const request = ++delivery.requested;
     try {
       const state = await this.spectrumSessionCoordinator.refresh(connection.getSpectrumSubscription());
+      if (request < delivery.sent) {
+        return;
+      }
+      const json = JSON.stringify(state);
+      if (options.onlyIfChanged && json === delivery.json) {
+        return;
+      }
+      delivery.sent = request;
+      delivery.json = json;
       connection.send(WSMessageType.SPECTRUM_SESSION_STATE_CHANGED, state);
     } catch (error) {
       logger.warn('failed to send spectrum session state', error);
@@ -2860,7 +2908,7 @@ export class WSServer extends WSMessageHandler {
 
   private async broadcastSpectrumSessionStates(): Promise<void> {
     const activeConnections = this.getActiveConnections().filter(connection => connection.isHandshakeCompleted());
-    await Promise.all(activeConnections.map(connection => this.sendSpectrumSessionStateToConnection(connection)));
+    await Promise.all(activeConnections.map(connection => this.sendSpectrumSessionStateToConnection(connection, { onlyIfChanged: true })));
   }
 
   /**
@@ -3400,8 +3448,9 @@ export class WSServer extends WSMessageHandler {
 
       // 处理客户端发送的操作员偏好设置
       let requestedOperatorIds: string[];
+      const followsAllOperators = enabledOperatorIds === null;
 
-      if (enabledOperatorIds === null) {
+      if (followsAllOperators) {
         // 新客户端：null表示没有本地偏好，默认启用所有操作员
         const allOperators = this.digitalRadioEngine.operatorManager.getOperatorsStatus();
         requestedOperatorIds = allOperators.map(op => op.id);
@@ -3417,7 +3466,10 @@ export class WSServer extends WSMessageHandler {
       }
 
       // 完成握手（每次都按当前 token/public-viewer 权限过滤）
-      connection.completeHandshake(this.filterRequestedOperatorIds(connection, requestedOperatorIds));
+      connection.completeHandshake(
+        this.filterRequestedOperatorIds(connection, requestedOperatorIds),
+        { followsAllOperators },
+      );
       const handshakeTimer = this.handshakeTimers.get(connectionId);
       if (handshakeTimer) clearTimeout(handshakeTimer);
       this.handshakeTimers.delete(connectionId);

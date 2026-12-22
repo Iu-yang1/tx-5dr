@@ -546,16 +546,21 @@ export async function createServer() {
     getStationCallsigns: () => digitalRadioEngine.operatorManager.getOperatorsStatus()
       .flatMap(op => digitalRadioEngine.operatorManager.getOperator(op.id)?.config.myCallsign ?? []),
     getActiveSlotPacks: () => digitalRadioEngine.getActiveSlotPacks(),
+    resolveGrid: (callsign) => digitalRadioEngine.callsignTracker.getGrid(callsign),
   });
   // Live map access, from the token's current grants each time: revoked,
   // expired or narrowed tokens take effect at the next slot.
   const resolveLiveAccess = (tokenId: string | undefined): LiveAccessDecision => {
     if (!authManager.isAuthEnabled()) return { allowed: true, operatorIds: null };
+    if (tokenId === undefined && authManager.isPublicViewingAllowed()) {
+      return { allowed: true, receiveOnly: true };
+    }
     if (!tokenId || !authManager.isTokenStillValid(tokenId)) {
       return { allowed: false, code: LIVE_CLOSE_CODES.unauthenticated, reason: 'Token invalid' };
     }
     const permissions = authManager.getTokenCurrentPermissions(tokenId);
     if (!permissions) return { allowed: false, code: LIVE_CLOSE_CODES.unauthenticated, reason: 'Token invalid' };
+    if (permissions.role === UserRole.VIEWER) return { allowed: true, receiveOnly: true };
     if (!AuthManager.hasMinRole(permissions.role, UserRole.OPERATOR)) {
       return { allowed: false, code: LIVE_CLOSE_CODES.forbidden, reason: 'Operator role or above required' };
     }
@@ -943,13 +948,13 @@ export async function createServer() {
         socket.close(4002, 'Invalid connection parameters');
         return;
       }
-      if (!jwtToken) {
-        fastify.log.warn('Live WS connection missing token, rejecting');
-        denyLiveSocket(socket, LIVE_CLOSE_CODES.unauthenticated, 'Unauthenticated');
+      if (jwtToken === null) {
+        liveWsServer.addConnection(socket as never);
         return;
       }
       try {
         tokenId = fastify.jwt.verify<import('@tx5dr/contracts').JWTPayload>(jwtToken).tokenId;
+        if (typeof tokenId !== 'string' || !tokenId) throw new Error('Missing token identity');
       } catch {
         fastify.log.warn('Live WS JWT verification failed');
         denyLiveSocket(socket, LIVE_CLOSE_CODES.unauthenticated, 'Token invalid');

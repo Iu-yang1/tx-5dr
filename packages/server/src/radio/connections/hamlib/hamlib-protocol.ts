@@ -42,6 +42,7 @@ function operations<const Names extends readonly string[], Args extends z.ZodTyp
 
 const empty = z.tuple([]);
 export const HAMLIB_OPERATIONS = {
+  writeAndReadDial: { args: z.tuple([number]), result: number.nullable() },
   ...operations(['getRoofingFilter', 'getContourFrequency', 'getContourLevel', 'getContourWidth', 'getFrequency', 'getRFPower', 'getAFGain', 'getRFGain', 'getIFShift', 'getCwPitch', 'getKeySpeed', 'getSQL', 'getMicGain', 'getCompressorLevel', 'getMonitorGain', 'getNBLevel', 'getNRLevel', 'getPreampLevel', 'getAttenuatorLevel', 'getRitOffset', 'getXitOffset', 'getTuningStep', 'getRepeaterOffset', 'getCtcssTone', 'getDcsCode', 'getMaxRit', 'getMaxXit'] as const, empty, number),
   getVfo: { args: empty, result: z.string() },
   setVfo: { args: z.tuple([z.string()]), result: z.void() },

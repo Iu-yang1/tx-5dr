@@ -216,6 +216,7 @@
     "exitFullscreen": "恢复默认",
     "displayCount": "地球展示",
     "displayCountOption": "{{count}} 条 QSO",
+    "displayWholeLog": "全部日志",
     "layerWorkedGrids": "已通联网格",
     "layerQsoHistory": "历史通联",
     "bandFilter": "频段筛选",
@@ -233,6 +234,9 @@
     "viewFlat": "平面地图",
     "layerLive": "正在听到的电台",
     "layerMessages": "发射内容气泡",
+    "layerLiveSignals": "其他电台之间的信号飞线",
+    "autoView": "自动视角：跟随正在接收和通联的电台",
+    "viewerSummary": "正在听到 {{count}} 个电台",
     "liveSummary": "正在听到 {{count}} 个电台，{{actionable}} 个值得呼叫",
     "liveLegendCq": "CQ",
     "liveLegendBusy": "通联中",
@@ -822,6 +826,7 @@
   "liveMap": {
     "title": "实时地图",
     "open": "实时地图",
+    "enableInLogbook": "显示实时通联",
     "card": {
       "openHint": "点击在新窗口打开",
       "latestSlot": "最近时隙",
@@ -835,15 +840,15 @@
     "lensLabel": "操作员视角",
     "lensAll": "全部",
     "lensBusy": "通联中",
-    "operatorsOnly": "实时地图需要操作员或管理员权限。",
     "status": {
       "connecting": "正在连接实时数据…",
       "reconnecting": "连接中断，正在重连…",
       "unauthenticated": "登录已失效，请重新登录后刷新此窗口。",
-      "forbidden": "当前账号没有使用实时地图的权限（需要操作员或管理员）。",
+      "forbidden": "实时地图访问权限已变化，请重新加载。",
       "capacity": "这个电台打开的实时地图过多，请先关闭其它实时地图窗口。",
       "closed": "与电台的实时连接已断开。",
-      "reload": "重新加载"
+      "reload": "重新加载",
+      "disable": "关闭实时"
     },
     "bandChanged": "已切换到 {{band}} 波段"
   }

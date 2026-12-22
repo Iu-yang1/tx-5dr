@@ -28,7 +28,7 @@ import {
   textLayerInspectorPlacement,
   type CanvasPoint,
 } from './sstvTextLayerGeometry';
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 type ImageLayer = ImageTemplateImageLayer;
 type ComposerLayer = ImageTemplateLayer;

@@ -542,34 +542,33 @@ export class RtcDataAudioManager {
           return;
         }
         try {
-        const packets = downlinkEncoder.encodeSourceFrame(frame);
-        for (const packet of packets) {
-          if (dataChannel.bufferedAmount() > sourceFrameBufferedLimitBytes(packet)) {
-            droppedBackpressureFrames += 1;
-            return;
-          }
+          const packets = downlinkEncoder.encodeSourceFrame(frame);
+          for (const packet of packets) {
+            if (dataChannel.bufferedAmount() > sourceFrameBufferedLimitBytes(packet)) {
+              droppedBackpressureFrames += 1;
+              return;
+            }
 
-          const sent = dataChannel.sendMessageBinary(new Uint8Array(packet.payload));
-          if (!sent) {
-            droppedBackpressureFrames += 1;
-            return;
-          }
+            const sent = dataChannel.sendMessageBinary(new Uint8Array(packet.payload));
+            if (!sent) {
+              droppedBackpressureFrames += 1;
+              return;
+            }
 
-          if (!hasLoggedFirstFrame) {
-            hasLoggedFirstFrame = true;
-            logger.info('First rtc-data-audio downlink frame sent', {
-              scope: session.scope,
-              sourceId: source?.id ?? null,
-              sourcePath: frame.sourceKind,
-              nativeSourceKind: frame.nativeSourceKind ?? null,
-              codec: packet.codec,
-              sourceSampleRate: packet.sourceSampleRate,
-              transportSampleRate: packet.codecSampleRate,
-              samplesPerChannel: packet.samplesPerChannel,
-              wireBytes: packet.wireBytes,
-            });
-          }
-        }
+            if (!hasLoggedFirstFrame) {
+              hasLoggedFirstFrame = true;
+              logger.info('First rtc-data-audio downlink frame sent', {
+                scope: session.scope,
+                sourceId: source?.id ?? null,
+                sourcePath: frame.sourceKind,
+                nativeSourceKind: frame.nativeSourceKind ?? null,
+                codec: packet.codec,
+                sourceSampleRate: packet.sourceSampleRate,
+                transportSampleRate: packet.codecSampleRate,
+                samplesPerChannel: packet.samplesPerChannel,
+                wireBytes: packet.wireBytes,
+              });
+            }
         } catch (error) {
           droppedBackpressureFrames += 1;
           logger.warn('RTC downlink audio encode/send failed; dropping frame', { error });

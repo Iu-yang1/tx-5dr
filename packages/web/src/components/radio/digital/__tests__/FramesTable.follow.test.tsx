@@ -2,7 +2,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FramesTable, type FrameGroup } from '../FramesTable';
+import { FramesTable, formatGroupHeaderLabel, type FrameGroup } from '../FramesTable';
 
 function group(startMs: number, messages: string[]): FrameGroup {
   return {
@@ -10,6 +10,25 @@ function group(startMs: number, messages: string[]): FrameGroup {
     messages: messages.map(message => ({ utc: '12:00:00', db: -10, dt: 0.1, freq: 1000, message })),
   };
 }
+
+it('formats slot and frequency group headers with distinct semantics', () => {
+  const currentGroup = {
+    ...group(Date.UTC(2026, 11, 17, 6, 26, 45), ['CQ A', 'CQ B']),
+    frequencyContext: { frequency: 21_074_000, band: '15m', mode: 'FT8' },
+  };
+  const translate = (key: string, options?: Record<string, string>) => (
+    key === 'common:framesTable.startedAt'
+      ? `Started at ${options?.context ?? ''}`
+      : `${options?.count ?? ''} messages`
+  );
+
+  expect(formatGroupHeaderLabel(currentGroup, translate)).toBe(
+    'Started at 21.074 MHz · 15m · FT8 · 2026-12-17 06:26:45 UTC',
+  );
+  expect(formatGroupHeaderLabel(currentGroup, translate, null, null, true)).toBe(
+    '21.074 MHz · 15m · FT8 · 2026-12-17 06:26:45 UTC · 2 messages',
+  );
+});
 
 function mountTable() {
   vi.useFakeTimers();
@@ -117,5 +136,57 @@ describe('FramesTable automatic following', () => {
     advance(100);
     expect(table.writeTop).not.toHaveBeenCalled();
     expect(table.scroller.scrollTop).toBe(250);
+  });
+
+  it('defers following while the pointer is moving over the list', () => {
+    const table = mountTable();
+    fireEvent.pointerMove(table.scroller);
+    table.resize(1600);
+    table.update([table.initialGroup, group(15_000, ['CQ B'])]);
+
+    advance(2000);
+    expect(table.writeTop).not.toHaveBeenCalled();
+    fireEvent.pointerMove(table.scroller);
+    advance(2900);
+    expect(table.writeTop).not.toHaveBeenCalled();
+
+    advance(200);
+    expect(table.writeTop).toHaveBeenCalledTimes(1);
+    expect(table.scroller.scrollTop).toBe(1200);
+  });
+
+  it('keeps following while the pointer rests on the list without moving', () => {
+    const table = mountTable();
+    fireEvent.pointerMove(table.scroller);
+    advance(3100);
+    table.resize(1600);
+    table.update([table.initialGroup, group(15_000, ['CQ B'])]);
+
+    advance(80);
+    expect(table.scroller.scrollTop).toBe(1200);
+  });
+
+  it('resumes following promptly when the mouse leaves the list', () => {
+    const table = mountTable();
+    fireEvent.pointerMove(table.scroller);
+    table.resize(1600);
+    table.update([table.initialGroup, group(15_000, ['CQ B'])]);
+    advance(500);
+    expect(table.writeTop).not.toHaveBeenCalled();
+
+    fireEvent.pointerLeave(table.scroller);
+    advance(80);
+    expect(table.scroller.scrollTop).toBe(1200);
+  });
+
+  it('does not scroll when progressive decoding only refines values in the bottom group', () => {
+    const table = mountTable();
+    table.resize(1600);
+    const refined = group(0, ['CQ A']);
+    refined.messages[0].db = -3;
+    table.update([refined]);
+
+    advance(200);
+    expect(table.writeTop).not.toHaveBeenCalled();
   });
 });

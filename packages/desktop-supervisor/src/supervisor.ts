@@ -469,6 +469,7 @@ export class DesktopSupervisor {
     }
 
     // 3. Start or attach to backend server
+    if (this.shuttingDown) return;
     try {
       if (this.options.externalDevServer) {
         await this.attachExternalDevServer();
@@ -476,6 +477,7 @@ export class DesktopSupervisor {
         await this.startEmbeddedServer();
       }
     } catch (error) {
+      if (this.shuttingDown) return;
       const message = error instanceof Error ? error.message : String(error);
       if (this.shuttingDown) return;
       logger.error('Embedded server failed to start', { message });
@@ -493,6 +495,7 @@ export class DesktopSupervisor {
       await this.ensureDesktopHttpsCert();
       await this.startWebGateway();
     } catch (error) {
+      if (this.shuttingDown) return;
       const message = error instanceof Error ? error.message : String(error);
       if (this.shuttingDown) return;
       logger.error('Web gateway failed to start', { message });
@@ -502,6 +505,7 @@ export class DesktopSupervisor {
     }
 
     // 5. Verify web gateway responds
+    if (this.shuttingDown) return;
     const webUrl = this.getWebUrl();
     const ok = await waitForUrl(webUrl, 15_000, 200);
     if (this.shuttingDown) return;
@@ -653,7 +657,8 @@ export class DesktopSupervisor {
       const child = spawn(this.getNodeBinary(), [serverEntry], {
         cwd: path.dirname(serverEntry),
         env,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        // The IPC channel lets the server stop itself if the supervisor dies.
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         windowsHide: true,
       });
       this.serverProcess = child;
@@ -677,7 +682,7 @@ export class DesktopSupervisor {
         this.selectedServerPort = ready.httpPort;
         return;
       } catch (error) {
-        if (isRetryableBackendReadyError(error) && attempt < 3) {
+        if (!this.shuttingDown && isRetryableBackendReadyError(error) && attempt < 3) {
           const badPort = getReadyErrorPort(error);
           if (badPort) avoidPorts.add(badPort);
           avoidPorts.add(selection.port);
@@ -754,7 +759,7 @@ export class DesktopSupervisor {
     const child = spawn(this.getNodeBinary(), [gatewayEntry], {
       cwd: path.dirname(gatewayEntry),
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
     this.webProcess = child;

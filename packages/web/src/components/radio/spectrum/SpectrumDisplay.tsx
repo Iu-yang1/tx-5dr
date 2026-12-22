@@ -23,7 +23,7 @@ import {
   IDENTITY_FREQUENCY_AXIS_TRANSFORM,
   createFrequencyAxisTransform,
 } from '../../../spectrum/frequencyAxisCalibration';
-import { readSpectrumSubscriptionPaused, setSpectrumSubscriptionPaused } from '../../../utils/spectrumSubscriptionPause';
+import { readSpectrumSubscriptionPaused, setSpectrumPageHidden, setSpectrumSubscriptionPaused } from '../../../utils/spectrumSubscriptionPause';
 import { resetOperatorsForOperatingStateChange } from '../../../utils/operatorReset';
 import { canExecuteRadioFrequency, canWriteRadioFrequency, isFakeFrequencySupportedMode } from '../../../utils/radioControl';
 import { setRadioFrequencyWithIntent, subscribeRadioFrequencyIntent, type SetRadioFrequencyParams } from '../../../utils/radioFrequencyIntent';
@@ -53,7 +53,7 @@ import {
   STRATEGY_FREQUENCY_PICK_EVENT,
   type StrategyFrequencyPickRequest,
 } from '../../../utils/strategyFrequencyPick';
-import { formatFrequencyMHz } from '../../../utils/frequencyMHz';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 import { resolveSpectrumMemoryHistoryLimits, resolveSpectrumMemoryTier, type SpectrumMemoryTier } from '../../../spectrum/spectrumMemoryBudget';
 
@@ -1157,6 +1157,7 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
   });
   const lastRadioSdrFrameRangeSignatureRef = useRef<string | null>(null);
   const [isCollapsed, setIsCollapsed] = useState(() => readSpectrumSubscriptionPaused());
+  const [pageHidden, setPageHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
   const [radioSdrOptimisticDisplayState, setRadioSdrOptimisticDisplayState] = useState<RadioSdrOptimisticDisplayState>(RADIO_SDR_OPTIMISTIC_DISPLAY_IDLE);
   const openWebRXPanStateRef = useRef<{ startX: number; startCenterHz: number; width: number } | null>(null);
   const radioSdrOptimisticContextRef = useRef<{
@@ -2048,11 +2049,17 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
   }, [canDragRadioSdrFrequency, handleRadioSdrFrequencyGesture, radioSdrDragFrequencyStepHz]);
 
   useEffect(() => {
-    const syncVisibility = () => streamController.setRenderingPaused(document.hidden);
+    const syncVisibility = () => {
+      const hidden = document.hidden;
+      setSpectrumPageHidden(hidden);
+      setPageHidden(hidden);
+      streamController.setRenderingPaused(hidden);
+    };
     document.addEventListener('visibilitychange', syncVisibility);
     syncVisibility();
     return () => {
       document.removeEventListener('visibilitychange', syncVisibility);
+      setSpectrumPageHidden(false);
       if (radioSdrOptimisticDisplayTimerRef.current) {
         clearTimeout(radioSdrOptimisticDisplayTimerRef.current);
         radioSdrOptimisticDisplayTimerRef.current = null;

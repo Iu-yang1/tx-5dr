@@ -72,6 +72,16 @@ notification and image-paper providers remain outside the loading boundaries.
 are cleaned up even while the incoming module is still loading. Local view
 state retains the same lifetime as the corresponding mode or open dialog.
 
+Core's `FT8MessageParser.parseDecodedSender` owns sender identity for passive
+views and logbook analysis. `parseDecodedSenderCallsign` is its callsign-only
+form. The message panel uses `resolveFrameCallsign` for filtering and manual
+selection even when operator analysis is absent. For `<...> JE3GUG PM74`, the
+sender is known while the protocol type remains `unknown` and the frame supplies
+no trusted grid. For `JE3GUG <...> RR73`, only the addressee is known. Never
+scan for the first recognizable callsign. Automatic replies and QSO transitions
+still require protocol parsing and the partial-decode guard. Test both directions
+at the consuming view as well as in Core, with and without operator analysis.
+
 Decoded frame groups are derived during rendering, rather than copied into
 state by an effect. `createSlotPackFrameProjector` owns a `WeakMap` for one
 slot-duration/filter configuration. Unchanged immutable `SlotPack` objects reuse
@@ -95,7 +105,12 @@ the groups and supplies the scroll extent. Groups use their measured offset
 as an absolute top position. The frame table coalesces automatic
 tail scrolling while the reader is following the bottom. A manual jump uses
 the current extent immediately, and late measurements can schedule another
-follow. Scrolling away cancels a pending follow.
+follow. Scrolling away cancels a pending follow. Only a new bottom group or a
+new row schedules a follow; progressive decodes that refine existing values do
+not. Pointer movement over the list in the last three seconds holds the pending
+follow (resting the pointer does not), and a mouse leaving the list releases
+it. The pointer timestamp lives in a ref fed by passive listeners, so it adds
+no renders.
 
 Digital slot masks and voice/CW progress fills animate `transform: scaleX`,
 using a fixed width and the original time/phase calculations. They must not
@@ -113,6 +128,17 @@ state only when the displayed second changes. The logbook globe pauses drawing
 when its element is offscreen or the document is hidden, and resumes when both
 are visible. Pausing drawing does not stop data synchronization or discard
 camera state.
+
+## Live map and logbook
+
+The logbook keeps its HTTP history and `/api/ws/logbook` notifications while
+its optional live overlay runs `/api/ws/live` only in the QSO view. The
+standalone map uses the same feed and never mounts the logbook table.
+Public viewing (when allowed) and authenticated viewers receive only on-air
+decodes, timing and frequency. The server excludes TX, private locator sources,
+operator state, logbook analysis, reception feedback and commands for both
+initial snapshots and updates. Changing between viewer and operator requires
+a fresh connection. Viewer layer preferences are independent of operator views.
 
 ## Styles and theme colors
 

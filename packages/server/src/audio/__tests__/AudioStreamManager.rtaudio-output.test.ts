@@ -620,7 +620,7 @@ describe('AudioStreamManager RtAudio output diagnostics', () => {
     expect(lastWrite.readFloatLE(lastWrite.length - 4)).toBeCloseTo(0);
   });
 
-  it('rebinds a renumbered configured device instead of the default endpoint', async () => {
+  it('rebinds a renumbered configured device instead of the default endpoint (#114)', async () => {
     const devices = AudioDeviceManager.getInstance();
     const rtAudio = new MockRtAudio(0) as unknown as Parameters<typeof devices.resolveOutputDeviceForStream>[1];
     await devices.resolveOutputDeviceForStream('USB Audio', rtAudio, 'output-11');
@@ -639,7 +639,23 @@ describe('AudioStreamManager RtAudio output diagnostics', () => {
     } });
   });
 
-  it('never opens the default output for an explicit missing legacy ID', async () => {
+  it('resolves settings to the live renumbered device rather than its stale cached row (#114)', async () => {
+    const devices = AudioDeviceManager.getInstance();
+    // Two stale rows with the configured name: the registry cannot migrate
+    // either one to the renumbered endpoint, so both linger as cached ghosts.
+    devices.markDeviceActive('output', 'USB Audio', 'output-11', 48000, 1);
+    devices.markDeviceActive('output', 'USB Audio', 'output-12', 48000, 1);
+    devices.clearActiveDevice('output', 'USB Audio');
+    // Sleep/wake re-enumeration: same physical device, new CoreAudio ID.
+    mockRtAudioState.devices = [{ ...mockRtAudioState.devices[0], id: 156 }];
+
+    const resolution = await devices.resolveAudioSettings({
+      outputDeviceName: 'USB Audio', outputDeviceId: 'output-11',
+    }, 'serial');
+    expect(resolution.output.effectiveDevice).toMatchObject({ id: 'output-156', availability: 'available' });
+  });
+
+  it('never opens the default output for an explicit missing legacy ID (#114)', async () => {
     const devices = AudioDeviceManager.getInstance();
     const rtAudio = new MockRtAudio(0) as unknown as Parameters<typeof devices.resolveOutputDeviceForStream>[1];
     await expect(devices.resolveOutputDeviceForStream(undefined, rtAudio, 'output-131'))
@@ -1031,6 +1047,15 @@ describe('AudioStreamManager RtAudio output diagnostics', () => {
       framesConsumed: 0,
     });
     expect(issue?.elapsedSinceOpenMs).not.toBeNull();
+    const name = issue!.deviceName!;
+    const generation = issue!.streamGeneration;
+    expect(manager.hasRecoveredOutput(name, generation)).toBe(false);
+    await manager.stopOutput();
+    expect(manager.hasRecoveredOutput(name, generation)).toBe(false);
+    await manager.startOutput();
+    expect(manager.hasRecoveredOutput(name, generation)).toBe(true);
+    expect(manager.hasRecoveredOutput('Other device', generation)).toBe(false);
+    expect(manager.hasRecoveredOutput(name, manager.getAudioPlaybackReadiness('digital').streamGeneration!)).toBe(false);
   });
 
   it('keeps close-stream and Android underrun warnings out of runtime-loss classification', () => {

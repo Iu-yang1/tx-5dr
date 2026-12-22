@@ -63,6 +63,7 @@ import type {
   FrequencyListResponse,
   LastFrequencyResponse,
   SetFrequencyResponse,
+  SetRadioFrequencyRequest,
   SetDdsFrequencyResponse,
   HamlibConfig,
   PSKReporterConfig,
@@ -134,7 +135,7 @@ import type {
   BootstrapPhaseId,
   StationIdentity,
 } from '@tx5dr/contracts';
-import { sanitizeCallsignInput, sanitizeGridInput } from '@tx5dr/contracts';
+import { IdleFrequencyResultSchema, sanitizeCallsignInput, sanitizeGridInput } from '@tx5dr/contracts';
 
 // ========== 错误处理 ==========
 
@@ -1238,18 +1239,7 @@ export const api = {
   },
 
   async setRadioFrequency(
-    params: {
-      frequency: number;
-      mode?: string;
-      band?: string;
-      description?: string;
-      radioMode?: string;
-      repeaterShift?: 'none' | 'minus' | 'plus';
-      repeaterOffsetHz?: number;
-      toneMode?: 'none' | 'ctcss' | 'dcs';
-      ctcssToneTenthsHz?: number;
-      dcsCode?: number;
-    },
+    params: SetRadioFrequencyRequest,
     apiBase?: string
   ): Promise<SetFrequencyResponse> {
     return apiRequest<SetFrequencyResponse>(
@@ -1586,6 +1576,11 @@ export const api = {
    */
   async getOperator(id: string, apiBase?: string): Promise<RadioOperatorDetailResponse> {
     return apiRequest<RadioOperatorDetailResponse>(`/operators/${encodeURIComponent(id)}`, undefined, apiBase);
+  },
+
+  async pickIdleFrequency(id: string, apiBase?: string) {
+    const result = await apiRequest<unknown>(`/operators/${encodeURIComponent(id)}/idle-frequency`, { method: 'POST' }, apiBase);
+    return IdleFrequencyResultSchema.parse(result).frequency;
   },
 
   /**

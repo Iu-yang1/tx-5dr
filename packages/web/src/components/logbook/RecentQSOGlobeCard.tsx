@@ -3,7 +3,7 @@ import { Button, ListBox, Popover, Select, Spinner, Tooltip } from '@heroui/reac
 import type { LogBookWorkedGridItem, OperatorStatus, QSORecord, StationInfo } from '@tx5dr/contracts';
 import { api, ApiError, getBandFromFrequency, gridToCoordinates } from '@tx5dr/core';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowUpRightFromSquare, faCircleHalfStroke, faClockRotateLeft, faCommentDots, faEarListen, faEarthAsia, faMap, faTableCells, faTowerBroadcast, type IconDefinition } from '@fortawesome/free-solid-svg-icons';
+import { faArrowRightArrowLeft, faCircleHalfStroke, faClockRotateLeft, faCommentDots, faEarListen, faEarthAsia, faMap, faTableCells, faTowerBroadcast, faVideo, type IconDefinition } from '@fortawesome/free-solid-svg-icons';
 import Globe, { type GlobeMethods } from 'react-globe.gl';
 import * as THREE from 'three';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +15,7 @@ import { OperatorsContext } from '../../store/radio/contexts';
 import { useViewportHeightValue } from '../../hooks/useViewportHeight';
 import {
   buildPagedQSOGlobeModel,
+  buildWholeLogGlobeModel,
   buildInProgressQSOGlobeModel,
   getOperatorHomes,
   keepDatumObjects,
@@ -40,6 +41,7 @@ import {
 import type { LiveSlot } from '../livemap/feed/liveFeedStore';
 import type { GlobeArcLabel, GlobeMarker } from '../../utils/globeMarkerLayer';
 import {
+  buildLiveSignals,
   buildLiveStations,
   getLiveStationOpacity,
   type LiveDecodeView,
@@ -68,6 +70,10 @@ import {
   type ReceptionThemeId,
 } from '../../utils/receptionThemes';
 import { usePersistedGlobeLayer } from '../../utils/globeLayerPreferences';
+import type { AutoViewSubject } from '../livemap/autoView';
+import { useGlobeAutoView } from '../livemap/useGlobeAutoView';
+import { useSignalFlights } from '../livemap/useSignalFlights';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('RecentQSOGlobeCard');
 
@@ -206,6 +212,8 @@ function getLiveMarkerStyle(station: LiveStation): Pick<GlobeMarker, 'shape' | '
 }
 
 const GLOBE_ALL_BANDS_KEY = '__all__';
+/** The globe's display-count choice that draws the whole logbook, one arc per grid. */
+const GLOBE_WHOLE_LOG_KEY = '__whole_log__';
 // Dark glass Select for the globe controls (explicit colours, see GLOBE_TOOLTIP_CLASS).
 const GLOBE_SELECT_TRIGGER_CLASS = 'h-10 min-h-10 w-full border-0 bg-transparent px-0 py-0 shadow-none hover:bg-transparent data-[hovered]:bg-transparent data-[open]:bg-transparent data-[focus-visible]:bg-transparent';
 const GLOBE_SELECT_VALUE_CLASS = 'text-sm text-[rgba(248,250,252,0.94)]';
@@ -250,9 +258,13 @@ const GlobeIconToggle: React.FC<{
 const getArcDashLength = (arc: object): number => (arc as GlobeArc).dashLength ?? 1;
 const getArcDashGap = (arc: object): number => (arc as GlobeArc).dashGap ?? 0;
 const getArcDashAnimateTime = (arc: object): number => (arc as GlobeArc).dashAnimateTime ?? 0;
+const getArcDashInitialGap = (arc: object): number => (arc as GlobeArc).dashInitialGap ?? 0;
 
 /** An arc's opacity fades with the QSO's age, and an in-progress arc's dashes move only while sending. */
 const ARC_MUTABLE_FIELDS: readonly (keyof GlobeArc)[] = ['color', 'dashAnimateTime'];
+const AUTO_ROTATE_SPEED = 0.35;
+/** A presentation backdrop (`keepRotating`): about four minutes a turn. */
+const BACKDROP_ROTATE_SPEED = 0.25;
 const NO_MUTABLE_FIELDS: readonly never[] = [];
 
 /** The datums with the objects they had in the previous render kept (see keepDatumObjects). */
@@ -268,18 +280,19 @@ function useKeptObjects<T extends object>(items: T[], mutable: readonly (keyof T
 export interface RecentQSOGlobeCardProps {
   active?: boolean;
   /**
-   * `logbook`: the logbook page, history only (QSO arcs, worked grids, DXCC).
+   * `logbook`: one book's history with optional live layers.
    * `live`: the live map, what is on air now (heard stations, reception
    * feedback, QSOs in progress), over the worked grids of `logBookIds`.
    */
-  variant?: 'logbook' | 'live';
+  variant?: 'logbook' | 'live' | 'viewer';
   logBookId: string;
   /** Live map: logbooks whose worked grids are shown together. */
   logBookIds?: readonly string[];
   /** Live map: RGB triplet per operator; empty with a single operator. */
   operatorColors?: ReadonlyMap<string, string>;
-  /** Logbook page: opens the live map. */
-  onOpenLiveMap?: () => void;
+  /** Logbook page: controls the optional live feed without leaving the page. */
+  liveMapEnabled?: boolean;
+  onLiveMapEnabledChange?: (enabled: boolean) => void;
   /** Fills the window height (the live map's own page). */
   fillViewport?: boolean;
   /** Shown at the top of the globe, e.g. the live map's operator lens. */
@@ -315,6 +328,20 @@ export interface RecentQSOGlobeCardProps {
   liveSlot?: LiveSlot | null;
   /** Calling a heard station from a pinned card; absent where the page cannot. */
   liveTargeting?: LiveTargeting | null;
+  /** Live map: the camera follows what is on air (see livemap/autoView.ts). */
+  autoView?: boolean;
+  /** Live map: shows the auto view toggle. */
+  onAutoViewChange?: (enabled: boolean) => void;
+  /**
+   * The map alone: no controls, legend, summary or top overlay. For embedding
+   * the live map in a presentation (`livemap.html?hud=off`); not offered in the UI.
+   */
+  hideHud?: boolean;
+  /**
+   * The globe keeps turning slowly whatever happens on it, with no auto view:
+   * a backdrop for a presentation (`livemap.html?rotate=slow`); not offered in the UI.
+   */
+  keepRotating?: boolean;
 }
 
 function formatUtcTime(timestamp?: number): string {
@@ -338,7 +365,8 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
   logBookId,
   logBookIds,
   operatorColors,
-  onOpenLiveMap,
+  liveMapEnabled = false,
+  onLiveMapEnabledChange,
   fillViewport = false,
   topOverlay,
   qsos,
@@ -358,15 +386,32 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
   liveDecodes = null,
   liveSlot = null,
   liveTargeting = null,
+  autoView = false,
+  onAutoViewChange,
+  hideHud = false,
+  keepRotating = false,
 }) => {
   const { t } = useTranslation('logbook');
-  const isLive = variant === 'live';
+  const isLogbook = variant === 'logbook';
+  const receiveOnly = variant === 'viewer';
+  const isLive = !isLogbook || liveMapEnabled;
+  // A presentation backdrop turns on its own, so the camera is not driven.
+  const autoViewOn = isLive && autoView && !keepRotating;
+  // Auto-rotation would turn the globe away from the auto view.
+  const autoViewRef = useRef(autoViewOn);
+  autoViewRef.current = autoViewOn;
+  const keepRotatingRef = useRef(keepRotating);
+  keepRotatingRef.current = keepRotating;
   const [stationInfo, setStationInfo] = useState<StationInfo | null>(null);
   const [globeWidth, setGlobeWidth] = useState(0);
   const [isExpanded, setIsExpanded] = useState(false);
   // On the live map the worked grids are the backdrop that makes new ones stand out.
-  const [showWorkedGrids, setShowWorkedGrids] = usePersistedGlobeLayer(variant, 'workedGrids', isLive);
+  const [workedGridsEnabled, setShowWorkedGrids] = usePersistedGlobeLayer(variant, 'workedGrids', variant === 'live');
+  const showWorkedGrids = !receiveOnly && workedGridsEnabled;
   const [showQsoHistory, setShowQsoHistory] = usePersistedGlobeLayer(variant, 'qsoHistory', true);
+  // The logbook globe can draw the whole log (one arc per grid) instead of the page.
+  const [wholeLogChoice, setWholeLogChoice] = usePersistedGlobeLayer(variant, 'wholeLog', false);
+  const showWholeLog = isLogbook && wholeLogChoice;
   const [workedGridItems, setWorkedGridItems] = useState<LogBookWorkedGridItem[]>([]);
   const [workedGridLoading, setWorkedGridLoading] = useState(false);
   const [workedGridError, setWorkedGridError] = useState<string | null>(null);
@@ -381,6 +426,8 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
   const hoverContentRef = useRef<{ body: HTMLDivElement; html: string } | null>(null);
   const markerLabelsRef = useRef<HTMLDivElement | null>(null);
   const [showLive, setShowLive] = usePersistedGlobeLayer(variant, 'live', true);
+  // Signals between other stations, flown once as they are heard: who is working whom. Off by default.
+  const [showLiveSignals, setShowLiveSignals] = usePersistedGlobeLayer(variant, 'liveSignals', receiveOnly);
   /** A heard station pinned by a click; `autoCall` when it was a double click. */
   const [pinned, setPinned] = useState<{
     key: number;
@@ -411,21 +458,26 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     syncViewportState: syncSceneViewport,
     baseGlobeProps,
   } = useGlobeScene({ containerRef, active, daylight: showTerminator, markerLabelsRef, logLabel: 'Page globe' });
+  // The flat map stays where the user put it; the auto view drives the camera itself.
+  const shouldAutoRotate = () => !flatRef.current && (keepRotatingRef.current || !autoViewRef.current);
   const { settings: highlightSettings } = useDisplayNotificationSettings();
   const viewportHeight = useViewportHeightValue();
 
 
   const operatorsCtx = useContext(OperatorsContext);
-  // The logbook page shows history only; what is on air now is the live map's.
-  const operators = isLive ? (operatorsProp ?? operatorsCtx?.operators ?? EMPTY_OPERATORS) : EMPTY_OPERATORS;
+  const operators = isLive && !receiveOnly ? (operatorsProp ?? operatorsCtx?.operators ?? EMPTY_OPERATORS) : EMPTY_OPERATORS;
   // Without a station location the station point falls back to an operator's
   // grid: on the live map the first operator in the lens that has one.
-  const homeOperatorGrid = isLive
+  const homeOperatorGrid = !isLogbook
     ? operators.find(op => gridToCoordinates(op.context?.myGrid?.trim() ?? ''))?.context.myGrid
     : operatorGrid;
-  const globeModel = useMemo(
+  const pageModel = useMemo(
     () => buildPagedQSOGlobeModel(qsos, stationInfo, homeOperatorGrid),
     [qsos, stationInfo, homeOperatorGrid],
+  );
+  const globeModel = useMemo(
+    () => (showWholeLog ? buildWholeLogGlobeModel(workedGridItems, pageModel.homePoint) : pageModel),
+    [showWholeLog, workedGridItems, pageModel],
   );
   // The slot on the air, to tell each operator's transmit slots from its
   // receive slots. It comes from the station, timed by its calibrated clock
@@ -682,12 +734,14 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     });
   }, [inProgressModel, operators]);
 
+  // The grid summary feeds both the worked-grid overlay and the whole-log arcs.
+  const needWorkedGrids = showWorkedGrids || showWholeLog;
   useEffect(() => {
-    if (!showWorkedGrids) {
+    if (!needWorkedGrids) {
       return;
     }
 
-    const bookIds = isLive ? [...(logBookIds ?? [])].sort() : [logBookId];
+    const bookIds = isLogbook ? [logBookId] : [...(logBookIds ?? [])].sort();
     if (bookIds.length === 0) {
       // Keeps the same list when already empty: a new one would render again.
       setWorkedGridItems(items => (items.length === 0 ? items : []));
@@ -769,7 +823,7 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [bandFilter, modeFilter, logBookId, logBookIds, isLive, showWorkedGrids, t]);
+  }, [bandFilter, modeFilter, logBookId, logBookIds, isLogbook, needWorkedGrids, t]);
 
   useEffect(() => {
     if (!globeRef.current || !globeModel.homePoint || loading) {
@@ -778,8 +832,8 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
 
     const controls = globeRef.current.controls() as unknown as GlobeControls;
     // The flat map stays where the user put it.
-    controls.autoRotate = !flatRef.current;
-    controls.autoRotateSpeed = 0.35;
+    controls.autoRotate = shouldAutoRotate();
+    controls.autoRotateSpeed = keepRotatingRef.current ? BACKDROP_ROTATE_SPEED : AUTO_ROTATE_SPEED;
     controls.enableZoom = true;
     controls.update?.();
 
@@ -860,7 +914,7 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
   // update, in bursts while a sync runs, and hiding the history each time
   // would flash every arc and marker off and on.
   // The live map needs only the station point; it has no history to wait for.
-  const shouldShowStatusOverlay = isLive ? !globeModel.homePoint && stationInfo !== null : !hasRenderableData;
+  const shouldShowStatusOverlay = !receiveOnly && (isLive ? !globeModel.homePoint && stationInfo !== null : !hasRenderableData);
   const statusMessage = isLive
     ? t('globe.missingHomeCurrentPage')
     : loading
@@ -1006,13 +1060,28 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     (arc: object) => (historyRecedes && recededArcColors.get(arc as GlobeArc)) || (arc as GlobeArc).color,
     [historyRecedes, recededArcColors],
   );
-  const visibleArcs = useMemo(() => !hasRenderableData || !showQsoHistory
-    ? inProgressArcs
-    : [...historyArcs, ...inProgressArcs], [hasRenderableData, showQsoHistory, historyArcs, inProgressArcs]);
+  // This station's own QSOs are its in-progress arcs; the signal layer shows the others'.
+  const stationCallsigns = useMemo(
+    () => new Set(operators.map(op => op.context?.myCall?.trim().toUpperCase() ?? '').filter(Boolean)),
+    [operators],
+  );
+  const signalsOn = isLive && showLiveSignals && running;
+  const liveSignals = useMemo(
+    () => (signalsOn ? buildLiveSignals(liveDecodes, stationCallsigns) : []),
+    [signalsOn, liveDecodes, stationCallsigns],
+  );
+  const { arcs: signalFlightArcs, rings: signalLandingRings } = useSignalFlights(liveSignals, signalsOn);
+  const visibleArcs = useMemo(() => [
+    ...(hasRenderableData && showQsoHistory ? historyArcs : []),
+    ...signalFlightArcs,
+    ...inProgressArcs,
+  ], [hasRenderableData, showQsoHistory, historyArcs, signalFlightArcs, inProgressArcs]);
   /** Latest QSO with each worked grid, for its hover card. */
   const latestArcByGrid = useMemo(() => {
     const latest = new Map<string, GlobeArc>();
     for (const arc of globeModel.arcs) {
+      // whole-log arcs stand for a grid, not one QSO
+      if (arc.startTime === 0) continue;
       const known = latest.get(arc.grid);
       if (!known || arc.startTime > known.startTime) latest.set(arc.grid, arc);
     }
@@ -1084,14 +1153,15 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     const historyRings = showQsoHistory
       ? globeModel.rings
       : globeModel.homeRing ? [globeModel.homeRing] : [];
+    // Signal landings under the station's own rings, like their flights under its arcs.
     const rings = !hasRenderableData
-      ? inProgressModel.rings
-      : [...historyRings, ...inProgressModel.rings];
+      ? [...signalLandingRings, ...inProgressModel.rings]
+      : [...historyRings, ...signalLandingRings, ...inProgressModel.rings];
     // Reception rings come first so the in-progress rings draw above them.
     return visibleReceptionRings && (visibleReceptionRings.length > 0 || receptionPings.length > 0)
       ? [...visibleReceptionRings, ...receptionPings, ...rings]
       : rings;
-  }, [hasRenderableData, showQsoHistory, globeModel.rings, globeModel.homeRing, inProgressModel.rings, visibleReceptionRings, receptionPings]);
+  }, [hasRenderableData, showQsoHistory, globeModel.rings, globeModel.homeRing, signalLandingRings, inProgressModel.rings, visibleReceptionRings, receptionPings]);
   // The models rebuild their rings on every reload, operator update and
   // reception refresh; a new ring object starts an extra pulse at once.
   const shownRings = useKeptObjects(visibleRings);
@@ -1188,6 +1258,25 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     closePinnedOnUserMove();
     syncViewportState(view);
   }, getPanLimits);
+
+  // The auto view frames the QSOs in progress, else the stations heard, on
+  // the globe and on the flat map; it rests while a card is pinned.
+  const autoViewSubject = useMemo<AutoViewSubject>(() => ({
+    home: globeModel.homePoint,
+    stations: [...liveStations, ...partnerStations.values()],
+    qsoArcs: inProgressArcs.map(arc => ({
+      start: { lat: arc.startLat, lng: arc.startLng },
+      end: { lat: arc.endLat, lng: arc.endLng },
+    })),
+  }), [globeModel.homePoint, liveStations, partnerStations, inProgressArcs]);
+  useGlobeAutoView({
+    enabled: autoViewOn && running && !pinned,
+    projection: globeView === 'flat' ? 'flat' : 'globe',
+    globeRef,
+    containerRef,
+    subject: autoViewSubject,
+    onView: syncViewportState,
+  });
 
   const describeMarker = (marker: GlobeMarker): string => {
     const data = marker.data as GlobeMarkerData;
@@ -1324,7 +1413,7 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
       return;
     }
     const controls = globeRef.current?.controls() as GlobeControls | undefined;
-    if (controls) controls.autoRotate = false;
+    if (controls && !keepRotatingRef.current) controls.autoRotate = false;
     handleGlobeHoverEnd();
     const station = hit.station;
     setPinned({ key: Date.now() + Math.random(), station, anchor: hit.anchor, bounds: hit.bounds, autoCall });
@@ -1376,8 +1465,17 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
     });
   };
   const handlePageSizeChange = (value: React.Key | React.Key[] | null) => {
+    if (value === GLOBE_WHOLE_LOG_KEY) {
+      if (!showWholeLog) logger.info('Page globe shows the whole logbook');
+      setWholeLogChoice(true);
+      return;
+    }
     const nextValue = value == null || Array.isArray(value) ? Number.NaN : Number(value);
-    if (!Number.isFinite(nextValue) || nextValue <= 0 || nextValue === pageSize) {
+    if (!Number.isFinite(nextValue) || nextValue <= 0) {
+      return;
+    }
+    setWholeLogChoice(false);
+    if (nextValue === pageSize) {
       return;
     }
 
@@ -1444,6 +1542,7 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
         arcDashLength={getArcDashLength}
         arcDashGap={getArcDashGap}
         arcDashAnimateTime={getArcDashAnimateTime}
+        arcDashInitialGap={getArcDashInitialGap}
         // An arc's shape is fixed by its own altitude, so globe.gl's transition
         // would only rebuild each new tube on every frame for a second.
         arcsTransitionDuration={0}
@@ -1465,15 +1564,16 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
           }
 
           const controls = globeRef.current.controls() as unknown as GlobeControls;
-          controls.autoRotate = !flatRef.current;
-          controls.autoRotateSpeed = 0.35;
+          controls.autoRotate = shouldAutoRotate();
+          controls.autoRotateSpeed = keepRotatingRef.current ? BACKDROP_ROTATE_SPEED : AUTO_ROTATE_SPEED;
           controls.update?.();
 
           syncViewportState(globeRef.current.pointOfView());
         }}
         onZoom={(pov) => {
           const controls = globeRef.current?.controls() as GlobeControls | undefined;
-          if (controls) {
+          // The user took the camera; a presentation backdrop keeps turning.
+          if (controls && !keepRotatingRef.current) {
             controls.autoRotate = false;
           }
           syncViewportState(pov);
@@ -1494,15 +1594,34 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
         </div>
       )}
 
-      {topOverlay && (
+      {topOverlay && !hideHud && (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center px-4 pt-4 sm:pt-5">
           <div className="pointer-events-auto max-w-full">{topOverlay}</div>
         </div>
       )}
 
-      {/* Above the live legend (z-30, later in the page): the control bar's
-          popovers open upwards over it. */}
-      <div className="absolute bottom-4 left-4 z-[35] flex max-w-[calc(100%-8.5rem)] flex-wrap items-center gap-2 sm:bottom-5 sm:left-5 lg:bottom-6 lg:left-6">
+      {pinned && (
+        <LiveTargetCard
+          key={pinned.key}
+          station={pinned.station}
+          home={globeModel.homePoint}
+          anchor={pinned.anchor}
+          bounds={pinned.bounds}
+          targeting={liveTargeting}
+          autoCall={pinned.autoCall}
+          onClose={() => setPinned(null)}
+        />
+      )}
+
+      <div ref={hoverCardRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-30">
+        <div ref={hoverCardBodyRef} className="globe-pop" data-open="false" />
+      </div>
+
+      {/* Anchor the legend above the controls even when they wrap. */}
+      <div className={`absolute left-4 z-[35] ${hideHud ? 'hidden' : ''} ${onLiveMapEnabledChange
+        ? 'bottom-16 right-4 sm:bottom-5 sm:right-64 lg:bottom-6'
+        : 'bottom-4 right-52 sm:bottom-5 lg:bottom-6'} sm:left-5 lg:left-6`}>
+      <div className="relative z-10 flex flex-wrap items-center gap-2">
         {!fillViewport && <button
           type="button"
           onClick={handleExpandedToggle}
@@ -1525,16 +1644,16 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
           </span>
         </button>}
 
-        {!isLive && <div className="flex h-10 items-center rounded-full border border-white/10 bg-[rgba(15,23,42,0.52)] pl-4 pr-2 text-sm text-[rgba(226,232,240,0.84)] shadow-[0_10px_30px_rgba(2,6,23,0.28)] backdrop-blur-md transition-all duration-300 hover:border-white/20 hover:bg-[rgba(15,23,42,0.68)]">
+        {isLogbook && <div className="flex h-10 items-center rounded-full border border-white/10 bg-[rgba(15,23,42,0.52)] pl-4 pr-2 text-sm text-[rgba(226,232,240,0.84)] shadow-[0_10px_30px_rgba(2,6,23,0.28)] backdrop-blur-md transition-all duration-300 hover:border-white/20 hover:bg-[rgba(15,23,42,0.68)]">
           <Select
             aria-label={t('globe.displayCount')}
-            value={String(pageSize)}
+            value={showWholeLog ? GLOBE_WHOLE_LOG_KEY : String(pageSize)}
             className="w-[116px] min-w-[116px]"
             onChange={handlePageSizeChange}
           >
             <Select.Trigger className={GLOBE_SELECT_TRIGGER_CLASS}>
               <Select.Value className={GLOBE_SELECT_VALUE_CLASS}>
-                {t('globe.displayCountOption', { count: pageSize })}
+                {showWholeLog ? t('globe.displayWholeLog') : t('globe.displayCountOption', { count: pageSize })}
               </Select.Value>
               <Select.Indicator className={GLOBE_SELECT_INDICATOR_CLASS} />
             </Select.Trigger>
@@ -1551,6 +1670,14 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
                     <ListBox.ItemIndicator />
                   </ListBox.Item>
                 ))}
+                <ListBox.Item
+                  id={GLOBE_WHOLE_LOG_KEY}
+                  textValue={t('globe.displayWholeLog')}
+                  className={GLOBE_SELECT_ITEM_CLASS}
+                >
+                  {t('globe.displayWholeLog')}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
               </ListBox>
             </Select.Popover>
           </Select>
@@ -1599,19 +1726,19 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
           </div>
         )}
 
-        {!isLive && <GlobeIconToggle
+        {isLogbook && <GlobeIconToggle
           active={showQsoHistory}
           icon={faClockRotateLeft}
           label={t('globe.layerQsoHistory')}
           onPress={() => setShowQsoHistory(value => !value)}
         />}
 
-        <GlobeIconToggle
+        {!receiveOnly && <GlobeIconToggle
           active={showWorkedGrids}
           icon={faTableCells}
           label={t('globe.layerWorkedGrids')}
           onPress={handleWorkedGridToggle}
-        />
+        />}
 
         {isLive && <GlobeIconToggle
           active={showLive}
@@ -1620,11 +1747,18 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
           onPress={() => setShowLive(value => !value)}
         />}
 
-        {isLive && <GlobeIconToggle
+        {isLive && !receiveOnly && <GlobeIconToggle
           active={showMessages}
           icon={faCommentDots}
           label={t('globe.layerMessages')}
           onPress={() => setShowMessages(value => !value)}
+        />}
+
+        {isLive && <GlobeIconToggle
+          active={showLiveSignals}
+          icon={faArrowRightArrowLeft}
+          label={t('globe.layerLiveSignals')}
+          onPress={() => setShowLiveSignals(value => !value)}
         />}
 
         <GlobeIconToggle
@@ -1793,42 +1927,13 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
           </Popover>
         )}
 
-        {onOpenLiveMap && (
-          <button
-            type="button"
-            onClick={onOpenLiveMap}
-            className="inline-flex h-10 items-center gap-2 rounded-full border border-[rgba(125,211,252,0.28)] bg-[rgba(15,23,42,0.52)] px-4 text-sm text-[rgba(224,242,254,0.9)] shadow-[0_10px_30px_rgba(2,6,23,0.28)] backdrop-blur-md transition-all duration-300 hover:border-[rgba(125,211,252,0.45)] hover:bg-[rgba(15,23,42,0.68)]"
-          >
-            <FontAwesomeIcon icon={faEarListen} className="h-3.5 w-3.5" />
-            <span className="whitespace-nowrap">{t('globe.openLiveMap')}</span>
-            <FontAwesomeIcon icon={faArrowUpRightFromSquare} className="h-2.5 w-2.5 opacity-60" />
-          </button>
-        )}
-
       </div>
 
-      {pinned && (
-        <LiveTargetCard
-          key={pinned.key}
-          station={pinned.station}
-          home={globeModel.homePoint}
-          anchor={pinned.anchor}
-          bounds={pinned.bounds}
-          targeting={liveTargeting}
-          autoCall={pinned.autoCall}
-          onClose={() => setPinned(null)}
-        />
-      )}
-
-      <div ref={hoverCardRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-30">
-        <div ref={hoverCardBodyRef} className="globe-pop" data-open="false" />
-      </div>
-
-      {(workedGridStatusText || (showLive && liveCounts.total > 0)) && (
-        <div className="pointer-events-none absolute bottom-16 left-4 z-30 flex flex-col items-start gap-1.5 sm:bottom-[4.5rem] sm:left-5 lg:bottom-[5rem] lg:left-6">
+      {!hideHud && (workedGridStatusText || (showLive && liveCounts.total > 0)) && (
+        <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex w-max max-w-[calc(100vw-3rem)] flex-col items-start gap-1.5">
           {showLive && liveCounts.total > 0 && (
-            <div className="flex items-center gap-3 rounded-full border border-white/10 bg-[rgba(2,6,23,0.46)] px-3 py-1.5 text-xs text-[rgba(226,232,240,0.7)] backdrop-blur-md">
-              <span>{t('globe.liveSummary', { count: liveCounts.total, actionable: liveCounts.actionable })}</span>
+            <div className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-white/10 bg-[rgba(2,6,23,0.46)] px-3 py-1.5 text-xs text-[rgba(226,232,240,0.7)] backdrop-blur-md">
+              <span>{t(receiveOnly ? 'globe.viewerSummary' : 'globe.liveSummary', { count: liveCounts.total, actionable: liveCounts.actionable })}</span>
               <span className="flex items-center gap-2.5">
                 <span className="flex items-center gap-1">
                   <span className="h-2 w-2 rotate-45 rounded-[1px] bg-[rgba(226,232,240,0.85)]" aria-hidden="true" />
@@ -1865,36 +1970,51 @@ const RecentQSOGlobeCard: React.FC<RecentQSOGlobeCardProps> = ({
         </div>
       )}
 
-      {/* How the whole map is drawn, apart from the layer toggles. */}
-      <div
-        role="radiogroup"
-        aria-label={t('globe.viewMode')}
-        className="absolute bottom-4 right-4 z-30 flex h-10 items-center gap-0.5 rounded-full border border-white/10 bg-[rgba(15,23,42,0.52)] p-1 shadow-[0_10px_30px_rgba(2,6,23,0.28)] backdrop-blur-md sm:bottom-5 sm:right-5 lg:bottom-6 lg:right-6"
-      >
-        {([
-          { view: 'globe', icon: faEarthAsia, short: '3D', label: t('globe.viewGlobe') },
-          { view: 'flat', icon: faMap, short: '2D', label: t('globe.viewFlat') },
-        ] as const).map((option) => {
-          const selected = globeView === option.view;
-          return (
-            <Tooltip key={option.view} delay={150} closeDelay={0}>
-              <Tooltip.Trigger<'button'>
-                render={(props) => <button {...props} type="button" />}
-                role="radio"
-                aria-checked={selected}
-                aria-label={option.label}
-                onClick={() => setGlobeView(option.view)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium tracking-wide transition-all duration-300 ${selected
-                  ? 'bg-[rgba(30,58,95,0.75)] text-[rgba(224,242,254,0.95)] shadow-[inset_0_0_0_1px_rgba(125,211,252,0.3)]'
-                  : 'text-[rgba(226,232,240,0.5)] hover:text-[rgba(226,232,240,0.85)]'}`}
-              >
-                <FontAwesomeIcon icon={option.icon} className="h-3 w-3" />
-                <span>{option.short}</span>
-              </Tooltip.Trigger>
-              <Tooltip.Content placement="top" className={GLOBE_TOOLTIP_CLASS}>{option.label}</Tooltip.Content>
-            </Tooltip>
-          );
-        })}
+      </div>
+      {/* How the map is viewed, apart from the layer toggles: the camera, then the projection. */}
+      <div className={`absolute bottom-4 right-4 z-30 ${hideHud ? 'hidden' : 'flex'} items-center gap-2 sm:bottom-5 sm:right-5 lg:bottom-6 lg:right-6`}>
+        {isLive && onAutoViewChange && <GlobeIconToggle
+          active={autoView}
+          icon={faVideo}
+          label={t('globe.autoView')}
+          onPress={() => onAutoViewChange(!autoView)}
+        />}
+        {onLiveMapEnabledChange && <GlobeIconToggle
+          active={liveMapEnabled}
+          icon={faEarListen}
+          label={t('liveMap.enableInLogbook')}
+          onPress={() => onLiveMapEnabledChange(!liveMapEnabled)}
+        />}
+        <div
+          role="radiogroup"
+          aria-label={t('globe.viewMode')}
+          className="flex h-10 items-center gap-0.5 rounded-full border border-white/10 bg-[rgba(15,23,42,0.52)] p-1 shadow-[0_10px_30px_rgba(2,6,23,0.28)] backdrop-blur-md"
+        >
+          {([
+            { view: 'globe', icon: faEarthAsia, short: '3D', label: t('globe.viewGlobe') },
+            { view: 'flat', icon: faMap, short: '2D', label: t('globe.viewFlat') },
+          ] as const).map((option) => {
+            const selected = globeView === option.view;
+            return (
+              <Tooltip key={option.view} delay={150} closeDelay={0}>
+                <Tooltip.Trigger<'button'>
+                  render={(props) => <button {...props} type="button" />}
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={option.label}
+                  onClick={() => setGlobeView(option.view)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium tracking-wide transition-all duration-300 ${selected
+                    ? 'bg-[rgba(30,58,95,0.75)] text-[rgba(224,242,254,0.95)] shadow-[inset_0_0_0_1px_rgba(125,211,252,0.3)]'
+                    : 'text-[rgba(226,232,240,0.5)] hover:text-[rgba(226,232,240,0.85)]'}`}
+                >
+                  <FontAwesomeIcon icon={option.icon} className="h-3 w-3" />
+                  <span>{option.short}</span>
+                </Tooltip.Trigger>
+                <Tooltip.Content placement="top" className={GLOBE_TOOLTIP_CLASS}>{option.label}</Tooltip.Content>
+              </Tooltip>
+            );
+          })}
+        </div>
       </div>
 
       {hasDesktopOverlay && (

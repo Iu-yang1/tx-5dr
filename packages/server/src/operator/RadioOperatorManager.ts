@@ -22,6 +22,8 @@ import {
   type FrameMessage,
   type DecodeApContext,
   type FrameDecoderTuning,
+  type DecodeRequest,
+  Ft8DxCallSchema,
   type SlotInfo,
   type OperatorTransmitIssue,
   type OperatorTransmitIssueCode,
@@ -2566,7 +2568,8 @@ export class RadioOperatorManager {
   /** Gate every automated TX path during maintenance and uncertain recovery. */
   private get transmissionGateReason(): string | null {
     if (this.transmissionMaintenanceReason) return this.transmissionMaintenanceReason;
-    return this.radioRecovery?.resumeAt === null ? RADIO_RECOVERY_MAINTENANCE_REASON : null;
+    if (this.radioRecovery?.resumeAt === null) return RADIO_RECOVERY_MAINTENANCE_REASON;
+    return this.getTransmitHoldReason();
   }
 
   /** Keep the explicit automation intent separately from routine per-slot epochs. */
@@ -2668,6 +2671,29 @@ export class RadioOperatorManager {
     }
 
     return false;
+  }
+
+  /** Include local identities while listening and active targets from TX1 onward. */
+  getFt8HashHints(): NonNullable<DecodeRequest['ft8HashHints']> {
+    const hints: NonNullable<DecodeRequest['ft8HashHints']> = [];
+    for (const [id, operator] of this.operators) {
+      const myCall = Ft8DxCallSchema.safeParse(operator.config.myCallsign).data;
+      if (!myCall) continue;
+      const state = operator.isTransmitting ? this._pluginManager?.getOperatorRuntimeStatus(id) : undefined;
+      const targets = new Set<string>();
+      for (const candidate of [
+        state?.currentSlot !== 'TX6' ? state?.context?.targetCallsign : undefined,
+        ...(state?.streams ?? []).map(stream => stream.targetCallsign),
+      ]) {
+        const dxCall = Ft8DxCallSchema.safeParse(candidate).data;
+        if (dxCall && dxCall !== myCall) targets.add(dxCall);
+      }
+      for (const dxCall of targets.size ? targets : [undefined]) {
+        hints.push({ myCall, ...(dxCall && { dxCall }) });
+        if (hints.length === 64) return hints;
+      }
+    }
+    return hints;
   }
 
   /**

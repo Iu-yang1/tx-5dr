@@ -3833,7 +3833,6 @@ export class PluginManager {
     const wasLoaded = instance.lifecycle !== 'inactive';
     if (!wasLoaded && instance.desiredLifecycle !== 'disposed') return;
     instance.lifecycle = 'stopping';
-    this.cancelAfterStartupTasks(instance);
     this.closeInstanceIngress(instance);
     await instance.rawCtx.network?.udp.closeAll().catch(() => undefined);
     this.invocationGuard.revokeInstance(instance, 'plugin instance stopping');
@@ -3923,6 +3922,9 @@ export class PluginManager {
   }
 
   private closeInstanceIngress(instance: PluginInstance): void {
+    // Deferred startup work is ingress too: cancel it together with the revocation, so a
+    // revoked task is reported as cancelled and never starts on a stopping instance.
+    this.cancelAfterStartupTasks(instance);
     instance.rawCtx.timers.clearAll();
     const bridge = instance.rawCtx.ui as import('./PluginUIBridge.js').PluginUIBridge;
     bridge.clearPageHandler();

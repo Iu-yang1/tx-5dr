@@ -5,6 +5,7 @@ import { Popover, Button } from '@heroui/react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faTriangleExclamation } from '@fortawesome/free-solid-svg-icons';
 import { useTranslation } from 'react-i18next';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import { createLogger } from '../../../utils/logger';
 import {
   cropSpectrumToRange,

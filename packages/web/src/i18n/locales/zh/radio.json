@@ -61,6 +61,7 @@
   "frequency": {
     "custom": "自定义",
     "customOption": "自定义频率...",
+    "editPresetsOption": "编辑预设频率...",
     "customTitle": "自定义频率",
     "inputRequired": "请输入频率",
     "invalidNumber": "请输入有效的数字",
@@ -340,20 +341,20 @@
     },
     "error": {
       "radioNotConnected": "电台未连接。",
-      "transmitterBusy": "当前正在发射，请等发射结束后再调谐。",
-      "pttReleaseUnconfirmed": "未能确认 PTT 已释放，请重试停止并检查电台是否仍在发射。",
-      "playbackInterrupted": "调谐单音的播放被中断。",
       "cwPortRequired": "请在电台配置中设置 CW 键控端口。CAT 报文发射不能持续按键。",
       "cwReleaseUnconfirmed": "未能确认 CW 电键已松开，请重试停止并检查电台是否仍在发射。",
-      "cwMorseUnavailable": "当前连接无法模拟 CW 调谐，请检查 Hamlib 连接和 CW 键控配置。",
-      "cwMorseStopUnconfirmed": "未能确认 CW 报文已停止，请重试停止并检查电台是否仍在发射。"
+      "cwMorseUnavailable": "当前连接无法模拟 CW 调谐，请检查电台 CAT 连接和 CW 键控配置。",
+      "cwMorseStopUnconfirmed": "未能确认 CW 报文已停止，请重试停止并检查电台是否仍在发射。",
+      "transmitterBusy": "当前正在发射，请等发射结束后再调谐。",
+      "pttReleaseUnconfirmed": "未能确认 PTT 已释放，请重试停止并检查电台是否仍在发射。",
+      "playbackInterrupted": "调谐单音的播放被中断。"
     },
     "cwTitle": "CW 载波调谐",
     "cwDescription": "持续按下 CW 电键，最长 15 秒。请确认频率空闲并已连接天线。",
     "startCW": "开始 CW 调谐",
     "stopCW": "停止 CW 调谐 {{seconds}}s",
-    "cwMorseTitle": "CW 模拟调谐（Hamlib）",
-    "cwMorseWarning": "未配置 CW 键控端口。Hamlib 将重复发送 T，最长 15 秒。字符间有停顿，无法产生连续载波，功率和驻波比读数可能波动。请确认频率空闲并已连接天线。",
+    "cwMorseTitle": "CW 模拟调谐（CAT）",
+    "cwMorseWarning": "未配置 CW 键控端口。将通过电台 CAT 重复发送 T，最长 15 秒。字符间有停顿，无法产生连续载波，功率和驻波比读数可能波动。请确认频率空闲并已连接天线。",
     "startCWMorse": "开始模拟调谐",
     "stopCWMorse": "停止模拟调谐 {{seconds}}s"
   },
@@ -437,6 +438,7 @@
     "operationTimeout": "电台操作超时。",
     "radioNoResponse": "电台未及时响应。",
     "serialRadioCommunicationFailed": "串口已打开，但电台没有响应。请检查电台菜单中的波特率是否与软件配置一致。",
+    "androidSerialLineControlUnsupported": "此 Android 版 TX-5DR 应用无法控制串口 {{port}} 的 DTR/RTS 线。请更新 TX-5DR Android 应用，或改用 CAT PTT。",
     "suggestion": {
       "connectRadioUsb": "将电台通过 USB 连接并开机",
       "refreshSerialPortList": "刷新串口列表并选择正确的设备",
@@ -456,7 +458,9 @@
       "verifyRadioModel": "确认选择的电台型号与实际连接的电台一致",
       "enableCatControl": "如果电台需要，请在电台菜单中启用 CAT/CI-V 控制",
       "checkRadioStillTransmitting": "立即检查电台是否仍在发射；必要时在电台上手动松开 PTT 或关闭电源",
-      "checkRfFeedback": "发射时断线通常是射频沿馈线外皮（共模电流）窜入 USB 所致：先降低功率验证，再在天线端加共模扼流圈、USB 线两端加磁环，并让 USB 线远离馈线"
+      "checkRfFeedback": "发射时断线通常是射频沿馈线外皮（共模电流）窜入 USB 所致：先降低功率验证，再在天线端加共模扼流圈、USB 线两端加磁环，并让 USB 线远离馈线",
+      "updateAndroidApp": "将 TX-5DR Android 应用更新到最新版本",
+      "useCatPtt": "在电台设置中把 PTT 方式改为 CAT"
     },
     "pttActivationFailed": "无法激活发射（PTT）。",
     "pttReleaseFailed": "无法确认电台已停止发射（PTT 释放失败）。电台连接可能已经中断。"
@@ -489,11 +493,14 @@
     "slotContent": "{{slot}} 消息内容",
     "switchToSlot": "切换到 {{slot}} 消息",
     "cannotPickFreq": "无法选择频率",
-    "cannotPickFreqDesc": "当前未获取到模式信息，请稍后重试。",
-    "noSlot": "未找到可用时隙",
-    "noSlotDesc": "没有与当前发射周期类型一致的解码数据。请先取消发射，等待接收到该周期类型的通联消息后再尝试。",
-    "calcFailed": "计算失败",
-    "calcFailedDesc": "无法计算空闲频率，请稍后重试。",
+    "range": "择频范围",
+    "lowerHz": "下限（Hz）",
+    "upperHz": "上限（Hz）",
+    "resetRange": "恢复默认",
+    "invalidRange": "请输入 0 至 3000 的整数，下限须小于上限。",
+    "rangeError": "无法读取或保存择频范围",
+    "noSlot": "未找到空闲频率",
+    "noSlotDesc": "请等待一个完整接收时隙，或扩大择频范围。",
     "freqSelected": "已选择空闲频率",
     "listening": "{{callsign}} 监听中...",
     "preparingTx": "准备发射...",
@@ -533,6 +540,8 @@
     "collapseStreamStates": "收起状态控制",
     "forceStop": "立即停止发射",
     "autoCallStatus": "自动起呼已开启",
+    "autoCall": "自动起呼",
+    "autoCallOff": "自动起呼未开启",
     "autoCallEnabledTitle": "自动起呼已开启",
     "autoCallEnabledDesc": "{{count}} 个自动起呼插件可控制 PTT。",
     "expandAutoCallControls": "展开自动起呼控制",
@@ -542,7 +551,6 @@
     "oddCycle": "奇数周期",
     "target": "目标",
     "report": "报告",
-    "autoPickFreq": "自动选择空闲频率",
     "collapse": "收起",
     "expand": "展开",
     "viewOnly": "仅查看权限，无法控制操作员",
@@ -1304,6 +1312,8 @@
       "on": "开",
       "off": "关",
       "steps": "档位",
+      "decrease": "减小 {{name}}",
+      "increase": "增大 {{name}}",
       "apply": "应用",
       "invalidGroup": "请检查完整参数及上下边界。",
       "groups": {
@@ -1901,6 +1911,10 @@
     "titleUnconfirmed": "无法确认电台已停止发射",
     "cause": "疑似射频干扰",
     "causeUnconfirmed": "PTT 关闭未得到确认",
+    "recoveredTitle": "发射链路已自动恢复",
+    "recoveredDetail": "PTT 已释放，发射已解锁。已启用的操作员可在下个完整时隙继续通联。",
+    "history": "故障记录",
+    "dismiss": "关闭",
     "locked": "发射已锁定",
     "repeated": "30 分钟内第 {{count}} 次，排查前再发射很可能再次断开",
     "diagram": {
@@ -1976,5 +1990,17 @@
       "title": "发射故障：电台链路中断",
       "body": "发射已锁定。回到 TX-5DR 查看并处理。"
     }
+  },
+  "cwReception": {
+    "source": "CW 收发方式",
+    "rxTx": "收发",
+    "error": "CW 操作失败：{{message}}"
+  },
+  "splitStatus": {
+    "label": "异频",
+    "active": "异频已开启",
+    "txLabel": "TX",
+    "crossBand": "跨波段",
+    "returnToSimplex": "恢复同频"
   }
 }

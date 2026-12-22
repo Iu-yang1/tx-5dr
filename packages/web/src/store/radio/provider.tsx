@@ -55,7 +55,7 @@ import { createSpectrumNegotiator } from './spectrumNegotiation';
 import type { FrameDisplayMessage, FrameGroup } from '../../components/radio/digital/FramesTable';
 import type { RadioState } from './types';
 import { resolveOperatorTargetCallsigns } from '../../utils/operatorTargets';
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('RadioStore');
 const MAX_VALID_DATE_MS = 8_640_000_000_000_000;

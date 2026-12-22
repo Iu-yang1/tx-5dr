@@ -6,6 +6,7 @@ import type {
 } from '@tx5dr/contracts';
 import { CycleUtils, gridToCoordinates } from '@tx5dr/core';
 import { resolveRadioOperatorCurrentTransmissions } from '../components/radio/operators/radioOperatorPresentation';
+import type { LiveSignal } from './liveDecodes';
 
 const REMOTE_POINT_COLOR = '#60a5fa';
 const HOME_POINT_COLOR = '#f97316';
@@ -58,11 +59,17 @@ export interface GlobeArc {
   dashLength?: number;
   dashGap?: number;
   dashAnimateTime?: number;
+  /** Where the dashes start along the arc, as a share of its length. */
+  dashInitialGap?: number;
+  /** Fades the trailing end of each moving dash smoothly to transparent. */
+  dashTailFade?: boolean;
   /** In-progress arcs: the operator working this QSO. */
   operatorId?: string;
 }
 
 export interface GlobeRing {
+  /** Tells apart rings that are otherwise the same, so each starts its own pulse. */
+  id?: string;
   lat: number;
   lng: number;
   color: string[];
@@ -199,6 +206,35 @@ function resolveHomePoint(
   return null;
 }
 
+function buildHomeRing(homePoint: GlobeStationPoint | null): GlobeRing | null {
+  return homePoint
+    ? {
+      lat: homePoint.lat,
+      lng: homePoint.lng,
+      color: ['rgba(249, 115, 22, 0.65)', 'rgba(249, 115, 22, 0.08)'],
+      maxRadius: 4.8,
+      propagationSpeed: 2.2,
+      repeatPeriod: 1600,
+    }
+    : null;
+}
+
+/** Slow pulses on the four most worked grids. */
+function buildBusiestGridRings(points: GlobeStationPoint[], excludeGrid: string | null): GlobeRing[] {
+  return points
+    .filter((point) => point.grid !== excludeGrid)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 4)
+    .map((point, index) => ({
+      lat: point.lat,
+      lng: point.lng,
+      color: ['rgba(96, 165, 250, 0.45)', 'rgba(96, 165, 250, 0.02)'],
+      maxRadius: 2.2 + index * 0.5,
+      propagationSpeed: 1.2 + index * 0.25,
+      repeatPeriod: 2600 + index * 260,
+    }));
+}
+
 export function buildPagedQSOGlobeModel(
   qsos: QSORecord[],
   stationInfo?: StationInfo | null,
@@ -287,16 +323,7 @@ export function buildPagedQSOGlobeModel(
     }
   }
 
-  const homeRing: GlobeRing | null = homePoint
-    ? {
-      lat: homePoint.lat,
-      lng: homePoint.lng,
-      color: ['rgba(249, 115, 22, 0.65)', 'rgba(249, 115, 22, 0.08)'],
-      maxRadius: 4.8,
-      propagationSpeed: 2.2,
-      repeatPeriod: 1600,
-    }
-    : null;
+  const homeRing = buildHomeRing(homePoint);
   if (homeRing) {
     rings.push(homeRing);
   }
@@ -308,20 +335,7 @@ export function buildPagedQSOGlobeModel(
     }
   }
 
-  Array.from(pointMap.values())
-    .filter((point) => point.grid !== highlightedGrid)
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 4)
-    .forEach((point, index) => {
-      rings.push({
-        lat: point.lat,
-        lng: point.lng,
-        color: ['rgba(96, 165, 250, 0.45)', 'rgba(96, 165, 250, 0.02)'],
-        maxRadius: 2.2 + index * 0.5,
-        propagationSpeed: 1.2 + index * 0.25,
-        repeatPeriod: 2600 + index * 260,
-      });
-    });
+  rings.push(...buildBusiestGridRings(Array.from(pointMap.values()), highlightedGrid));
 
   return {
     homePoint,
@@ -333,6 +347,88 @@ export function buildPagedQSOGlobeModel(
       qsoCount: qsos.length,
       uniqueGridCount: pointMap.size,
       latestQsoTime: qsos[0]?.startTime,
+      farthestDistanceKm: homePoint && farthestDistanceKm > 0 ? farthestDistanceKm : undefined,
+      droppedInvalidGrid,
+      limited: false,
+    },
+  };
+}
+
+/**
+ * The whole-log view: brightness from a single QSO to the most worked grid,
+ * and thinner tubes than the page's arcs; a log holds a thousand grids or more.
+ */
+const WHOLE_LOG_ARC_ALPHA = { min: 0.07, max: 0.7 } as const;
+const WHOLE_LOG_ARC_STROKE_SCALE = 0.55;
+
+/**
+ * The whole logbook, one arc per worked grid (the grid summary of the same
+ * band and mode filters). Thousands of QSOs would blur into one mass as
+ * separate arcs, so each grid is drawn once and its brightness and point size
+ * grow with how often it was worked. The arcs carry no single QSO: `callsign`
+ * and `mode` are empty and `startTime` is 0.
+ */
+export function buildWholeLogGlobeModel(
+  items: readonly LogBookWorkedGridItem[],
+  homePoint: GlobeStationPoint | null,
+): RecentQSOGlobeModel {
+  const maxCount = items.reduce((max, item) => Math.max(max, item.count), 1);
+  // log scale: a handful of QSOs still reads, the busiest grids do not drown the rest
+  const weight = (count: number) => (maxCount > 1 ? Math.log1p(count) / Math.log1p(maxCount) : 1);
+
+  const remotePoints: GlobeStationPoint[] = [];
+  const arcs: GlobeArc[] = [];
+  let farthestDistanceKm = 0;
+  let qsoCount = 0;
+  let droppedInvalidGrid = 0;
+
+  for (const item of items) {
+    qsoCount += item.count;
+    const coords = gridToCoordinates(item.grid);
+    if (!coords) {
+      droppedInvalidGrid += item.count;
+      continue;
+    }
+    const w = weight(item.count);
+    remotePoints.push({
+      lat: coords.lat,
+      lng: coords.lon,
+      size: 0.42 + w * 1.2,
+      color: REMOTE_POINT_COLOR,
+      grid: item.grid,
+      count: item.count,
+      callsigns: [],
+    });
+    if (!homePoint) continue;
+    const distanceKm = haversineDistanceKm(homePoint.lat, homePoint.lng, coords.lat, coords.lon);
+    farthestDistanceKm = Math.max(farthestDistanceKm, distanceKm);
+    const alpha = WHOLE_LOG_ARC_ALPHA.min + (WHOLE_LOG_ARC_ALPHA.max - WHOLE_LOG_ARC_ALPHA.min) * w;
+    arcs.push({
+      startLat: homePoint.lat,
+      startLng: homePoint.lng,
+      endLat: coords.lat,
+      endLng: coords.lon,
+      color: `rgba(${ARC_BASE_COLOR}, ${alpha.toFixed(3)})`,
+      altitude: getRenderedArcAltitude(distanceKm, false),
+      stroke: getArcStroke(distanceKm, false) * WHOLE_LOG_ARC_STROKE_SCALE,
+      grid: item.grid,
+      callsign: '',
+      startTime: 0,
+      mode: '',
+      frequency: 0,
+    });
+  }
+
+  const homeRing = buildHomeRing(homePoint);
+  return {
+    homePoint,
+    remotePoints,
+    arcs,
+    rings: [...(homeRing ? [homeRing] : []), ...buildBusiestGridRings(remotePoints, null)],
+    homeRing,
+    summary: {
+      qsoCount,
+      uniqueGridCount: remotePoints.length,
       farthestDistanceKm: homePoint && farthestDistanceKm > 0 ? farthestDistanceKm : undefined,
       droppedInvalidGrid,
       limited: false,
@@ -593,6 +689,11 @@ export function keepDatumObjects<T extends object>(
   const items = next.map((item) => {
     const identity: Partial<T> = { ...item };
     for (const field of mutable) delete identity[field];
+    // three-globe hangs its scene objects on a datum it draws (`__threeObjRing`, ...):
+    // not part of what the datum is, and costly to stringify.
+    for (const field of Object.keys(identity)) {
+      if (field.startsWith('__')) delete identity[field as keyof T];
+    }
     const base = JSON.stringify(identity);
     const occurrence = occurrences.get(base) ?? 0;
     occurrences.set(base, occurrence + 1);
@@ -623,4 +724,82 @@ export function mergeWorkedGridItems(lists: ReadonlyArray<readonly LogBookWorked
     }
   }
   return Array.from(byGrid.values());
+}
+
+/** A signal between other stations: a short sky-blue streak under the station's own red arcs. */
+const SIGNAL_FLIGHT_COLOR = '125, 211, 252';
+const SIGNAL_FLIGHT_ALPHA = 0.9;
+/** Towards an end placed only by its DXCC entity: fainter, a direction rather than a path. */
+const SIGNAL_FLIGHT_APPROXIMATE_ALPHA = 0.55;
+/** The streak's length, as a share of the arc. */
+const SIGNAL_FLIGHT_STREAK = 0.18;
+const SIGNAL_FLIGHT_STROKE_SCALE = 0.8;
+
+/**
+ * One flight of a signal along its arc: a single streak leaves the sender
+ * and runs off at the addressed station, then the arc can go. The streak
+ * starts just before the arc's start (`dashInitialGap`) with a gap longer
+ * than the arc behind it, so only one crosses; it is gone after `durationMs`.
+ * `pace` below 1 flies it faster, for a busy band.
+ */
+export function buildSignalFlightArc(signal: LiveSignal, pace = 1): { arc: GlobeArc; durationMs: number; landsAtMs: number } {
+  const { from, to } = signal;
+  const distanceKm = haversineDistanceKm(from.lat, from.lng, to.lat, to.lng);
+  // Longer paths fly a little longer, never so long they hold up the next signal.
+  const crossMs = Math.round((1300 + Math.min(1, distanceKm / 20000) * 1200) * pace);
+  const alpha = SIGNAL_FLIGHT_ALPHA * (from.approximate || to.approximate ? SIGNAL_FLIGHT_APPROXIMATE_ALPHA : 1);
+  return {
+    arc: {
+      startLat: from.lat,
+      startLng: from.lng,
+      endLat: to.lat,
+      endLng: to.lng,
+      color: `rgba(${SIGNAL_FLIGHT_COLOR}, ${alpha.toFixed(3)})`,
+      altitude: getRenderedArcAltitude(distanceKm, false),
+      stroke: getArcStroke(distanceKm, true) * SIGNAL_FLIGHT_STROKE_SCALE,
+      dashLength: SIGNAL_FLIGHT_STREAK,
+      dashGap: 1,
+      dashInitialGap: 1,
+      dashAnimateTime: crossMs,
+      dashTailFade: true,
+      grid: '',
+      callsign: `${from.callsign} ${to.callsign}`,
+      startTime: 0,
+      mode: '',
+      frequency: 0,
+    },
+    durationMs: Math.round(crossMs * (1 + SIGNAL_FLIGHT_STREAK)),
+    // The streak's head reaches the addressed station once it has crossed.
+    landsAtMs: crossMs,
+  };
+}
+
+/** Where a signal lands: one small ripple, a few degrees across, gone in under a second. */
+const SIGNAL_LANDING_RADIUS = 1.6;
+const SIGNAL_LANDING_SPEED = 2.4;
+
+/**
+ * The ripple where a signal reaches the addressed station: a single small
+ * ring in the flight's colour (`repeatPeriod` 0 sends it once), fainter
+ * towards a station placed only by its entity. Gone after `durationMs`.
+ */
+export function buildSignalLandingRing(signal: LiveSignal): { ring: GlobeRing; durationMs: number } {
+  const { to } = signal;
+  const alpha = SIGNAL_FLIGHT_ALPHA * (signal.from.approximate || to.approximate ? SIGNAL_FLIGHT_APPROXIMATE_ALPHA : 1);
+  return {
+    ring: {
+      id: signal.id,
+      lat: to.lat,
+      lng: to.lng,
+      color: [
+        `rgba(${SIGNAL_FLIGHT_COLOR}, ${alpha.toFixed(3)})`,
+        `rgba(${SIGNAL_FLIGHT_COLOR}, ${(alpha * 0.4).toFixed(3)})`,
+        `rgba(${SIGNAL_FLIGHT_COLOR}, 0)`,
+      ],
+      maxRadius: SIGNAL_LANDING_RADIUS,
+      propagationSpeed: SIGNAL_LANDING_SPEED,
+      repeatPeriod: 0,
+    },
+    durationMs: Math.round((SIGNAL_LANDING_RADIUS / SIGNAL_LANDING_SPEED) * 1000),
+  };
 }

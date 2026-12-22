@@ -16,7 +16,9 @@ import {
   type TciHandshakeResult,
   type TciClientOptions,
   type TciIqCapabilities,
+  type TciMeterCapabilities,
   type TciMeterStreamSession,
+  type TciMeterSupport,
   type TciRxMeterFrame,
   type TciTxMeterFrame,
 } from 'tci-client-node';
@@ -328,6 +330,17 @@ export class TciConnection extends EventEmitter<IRadioConnectionEvents> implemen
     }, { critical: true });
   }
 
+  async writeAndReadDial(frequency: number): Promise<number | null> {
+    return this.runTask('writeAndReadDial', async () => {
+      this.checkConnected();
+      const tci = this.currentConfig?.tci;
+      // Do not deduplicate a compensating restore against the pre-shift cache.
+      await this.client!.setFrequency(Math.round(frequency));
+      this.syncStateFromClient();
+      return this.client!.getState().frequencies[`${tci?.receiver ?? 0}:${tci?.vfo ?? 0}`] ?? null;
+    }, { critical: true });
+  }
+
   /** Called inside the connection queue; the client owns protocol confirmation. */
   private async writeOperatingFrequency(targetFrequency: number): Promise<void> {
     const client = this.client!;
@@ -606,7 +619,9 @@ export class TciConnection extends EventEmitter<IRadioConnectionEvents> implemen
 
   async getSplitEnabled(): Promise<boolean> {
     const trx = this.currentConfig?.tci?.trx ?? 0;
-    return this.client?.getState().split[String(trx)] ?? false;
+    const enabled = this.client?.getState().split[String(trx)];
+    if (typeof enabled !== 'boolean') throw new Error(`No TCI Split observation for TRX ${trx}`);
+    return enabled;
   }
 
   async setRFPower(value: number): Promise<RadioWriteResult<number>> {
@@ -1154,6 +1169,10 @@ export class TciConnection extends EventEmitter<IRadioConnectionEvents> implemen
       TCI_METER_MIN_FRESHNESS_MS,
       (session.appliedIntervalMs ?? session.requestedIntervalMs) * 4,
     );
+    this.applyMeterStreamCapabilities(session.getCapabilities());
+    session.on('capabilitiesChanged', (capabilities) => {
+      if (this.meterSession === session) this.applyMeterStreamCapabilities(capabilities);
+    });
     session.on('rxFrame', (frame) => this.handleRxMeterFrame(frame));
     session.on('txFrame', (frame) => this.handleTxMeterFrame(frame));
     session.on('error', (error) => {
@@ -1223,11 +1242,29 @@ export class TciConnection extends EventEmitter<IRadioConnectionEvents> implemen
     }
   }
 
+  /**
+   * A recognised dialect declares the meters its sensor commands carry, so the
+   * meter slots can be shown before the first TX frame (power and SWR only
+   * arrive while transmitting). An unrecognised dialect declares nothing and
+   * keeps discovering meters from real frames.
+   */
+  private applyMeterStreamCapabilities(capabilities: TciMeterCapabilities): void {
+    const update: Partial<MeterCapabilities> = {};
+    if (isMeterSupported(capabilities.rxLevel)) update.strength = true;
+    if (isMeterSupported(capabilities.txRmsPower) || isMeterSupported(capabilities.txPeakPower)) {
+      update.power = true;
+      update.powerWatts = true;
+    }
+    if (isMeterSupported(capabilities.txSwr)) update.swr = true;
+    if (isMeterSupported(capabilities.txAlcDbfs)) update.alc = true;
+    if (Object.keys(update).length > 0) this.observeMeterCapabilities(update);
+  }
+
   private observeMeterCapabilities(update: Partial<MeterCapabilities>): void {
     const next = { ...this.meterCapabilities, ...update };
     if (sameMeterCapabilities(next, this.meterCapabilities)) return;
     this.meterCapabilities = next;
-    logger.info('TCI meter capabilities observed', next);
+    logger.info('TCI meter capabilities updated', next);
     this.emit('meterCapabilitiesChanged', { ...next });
   }
 
@@ -1588,6 +1625,10 @@ export function resolveTciEndpointCandidates(tci: NonNullable<RadioConnectionCon
 
 function createEmptyMeterCapabilities(): MeterCapabilities {
   return { strength: false, swr: false, alc: false, power: false, powerWatts: false };
+}
+
+function isMeterSupported(support: TciMeterSupport): boolean {
+  return support === 'declared' || support === 'acknowledged' || support === 'observed';
 }
 
 function sameMeterCapabilities(left: MeterCapabilities, right: MeterCapabilities): boolean {

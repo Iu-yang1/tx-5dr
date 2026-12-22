@@ -22,6 +22,7 @@ import { useWSEvent } from '../../hooks/useWSEvent';
 import type { QSORecord } from '@tx5dr/contracts';
 import { openLogbookWindow } from '../../utils/windowManager';
 import type { QsoDraftStore } from '../../store/qsoDraftStore';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('ModeQSOLogCard');
 

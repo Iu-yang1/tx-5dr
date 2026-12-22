@@ -43,13 +43,19 @@ RECONNECTING）立即停止 PTT，并发出一次 `radioDisconnectedDuringTransm
 发射故障由 `TxFaultMonitor` 独占。物理发射窗口内（PTT 非 `idle`，或刚回到 `idle`
 5 秒内）出现电台连接被动丢失（进入 RECONNECTING；主动 `disconnect()` 不计入）、发射音频设备丢失（`device-loss` /
 `driver-failure`）或 PTT-off 未确认，即判定为一次发射故障（典型原因是射频回授）：
-在 `PhysicalTxCoordinator` 上设置发射保持（所有来源的新租约被拒绝），并停止全部操作员、
-放弃自动恢复意图。故障上报先于 `RadioBridge` 保存恢复意图，因此重连后不会自动恢复发射；
-期间启动操作员会被明确拒绝。故障状态（`TxFaultStatus`：信号、发生时间、30 分钟内次数、
-丢失的音频设备）经 `txFaultChanged` 广播，并在初始状态中下发给后连入的客户端。故障只能由
-操作员经 `POST /api/radio/tx-fault/acknowledge` 解除；PTT-off 仍未确认时拒绝解除，需先走
-上面的 PTT 确认流程。接收与重连不受影响。前端在 RadioControl 中常驻展示故障面板，文案由前端
-本地化。
+`PhysicalTxCoordinator` 拒绝所有来源的新发射租约，操作员也不能在锁定期间启动。
+纯发射音频输出丢失时，已运行的数字操作员保持启用，保持期间的发射请求被丢弃。
+CAT 断连时，`RadioBridge` 通过 `RadioOperatorManager` 保存已运行的数字操作员意图，
+重连后在完整时隙边界重新校验并恢复仍有效的意图。PTT 进入 `unknown` 时停止自动化并取消恢复意图。
+
+链路故障自动解锁要求物理发射回到 `idle`，且本次中断的链路均已恢复。CAT 需要重连成功并完成
+PTT-off 安全检查，音频需要原设备的新输出流就绪。重连期间引擎暂停导致音频进入 `IDLE` 时，
+保留故障输出流编号。单独的 PTT 未确认故障需先完成上面的 PTT 确认流程，再经
+`POST /api/radio/tx-fault/acknowledge` 手动解锁。
+
+`TxFaultStatus` 经 `txFaultChanged` 广播，并在初始状态中下发给后连入的客户端。`active` 表示
+当前发射锁定，`recovered` 表示已自动解锁。恢复后保留故障信号、发生时间、30 分钟内次数及
+丢失的音频设备，供 RadioControl 展示。关闭恢复提示只影响当前页面。
 
 资源管理器尝试停止全部已启动资源后汇总抛出失败，保留失败资源供重试，并禁止清空
 其注册。超时的停止仍由同一 Promise 持有；重试等待原操作结束，不并发再次调用
@@ -198,11 +204,33 @@ worker 自行有界退出；终端中断信号由父进程的关闭流程处理�
 保存值再次写入电台。没有保存频率时沿用当前已确认频点，只执行可用的目标
 radio mode。
 
+`POST /radio/frequency` 按已生效的应用模式规划操作。`expectedMode` 与旧版
+`mode` 都是前置条件，不能切换引擎；切换中或模式冲突返回 409。CW 调频依次
+考虑显式 CW 变体、可用的电台模式观测、有效的 CW 记忆和默认 CW。普通调频不
+隐式写 Split TX 模式。REST 与 `frequencyChanged` 使用独立的 `modeConfirmation`：
+明确读回匹配才是 `confirmed`，写入失败或读回不符为 `unconfirmed`，未请求或
+仅收到命令应答为 `unknown`。
+
 支持显式 A/B 操作的串口 Yaesu 后端在一次复合操作中解析当前 VFO，绑定频率写入、
 模式写入和目标 VFO 读回；模式写入前重新选择该 VFO，以兼容 Hamlib 的当前 VFO
-模式设置路径。目标读回不匹配时报告未确认，其余后端保留原有路径。
+模式设置路径。FT-891 后端不提供当前 VFO 查询，且写模式会复制 A 到 B；它在同一
+队列任务内核对当前拨盘和模式，模式已匹配时跳过不必要的写入。如果修改模式
+可能破坏正在使用的独立 TX，保留已完成的调频并报告模式未确认。
 rigctld 优先报告连接的物理 VFO；后端明确不支持 VFO 命令时保留单 VFO-A 握手，
 拒绝切换到 B/MEM。通信故障仍返回错误，不伪装成不支持。
+
+### 异频协调与拨盘偏移核对
+
+Hamlib 连接默认将底层 `cache_timeout` 设为 `0`（除非用户显式覆盖），确保
+Split 状态与拨盘读回均来自实时设备查询。`ModeSplitCoordinator` 负责同一连接
+代次内的内存级 Split 协调：离开语音 / CW / RTTY 前快照当前 Split 与 TX 频率，
+进入数字模式（含启动恢复、模式切换、数字调频及数字模式下观测到 Split 开启）
+时自动关闭 Split 回归同频（发射中延后至 PTT 结束后执行，只读或写入失败的电台
+单次尝试后停止重试），切回语音 / CW / RTTY 时自动恢复该模式此前保存的 Split
+与 TX 频率；断连或连接代次变更时自动清空内存快照。前端仅在数字模式仍观测到
+Split 开启时，于 `RadioControl` 频率行下方内联展示真实 `TX` 频率（跨波段轻度
+标色）与「恢复同频」按钮作为兜底，不阻断用户操作。
+虚拟频差另见[拨盘偏移与恢复](../decisions/virtual-frequency-decode-history.md)。
 
 ## 5. 新增逻辑时的放置规则
 

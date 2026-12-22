@@ -7,6 +7,7 @@ import type {
   OpenWebRXProfileSelectRequest,
   OpenWebRXProfileVerifyResult,
 } from '@tx5dr/contracts';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import { useWSEvent } from '../../../hooks/useWSEvent';
 import { useConnection } from '../../../store/radioStore';
 import { useCan } from '../../../store/authStore';
@@ -208,7 +209,7 @@ export function OpenWebRXProfileSelectModal() {
                         {verifyResult.centerFreq != null && verifyResult.sampRate != null
                           ? t('settings:openwebrx.profileSelect.verifyFailed', {
                               centerFreq: formatFrequencyMHz(verifyResult.centerFreq),
-                              bandwidth: (verifyResult.sampRate / 2 / 1_000_000).toFixed(3),
+                              bandwidth: formatFrequencyMHz(verifyResult.sampRate / 2),
                             })
                           : verifyResult.error ?? t('settings:openwebrx.profileSelect.verifyFailed', {
                               centerFreq: '?',

@@ -29,6 +29,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { api } from '@tx5dr/core';
 import type { OpenWebRXStationConfig, OpenWebRXListenStatus, OpenWebRXProfile } from '@tx5dr/contracts';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import { useAudioMonitorPlayback } from '../../hooks/useAudioMonitorPlayback';
 import { createLogger } from '../../utils/logger';
 import {

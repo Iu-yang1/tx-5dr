@@ -1,9 +1,10 @@
 {
   "name": "@tx5dr/desktop-supervisor",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "private": true,
   "type": "commonjs",
   "description": "TX-5DR Desktop Runtime Supervisor (process lifecycle, HTTPS, remote stations, updates)",
+  "license": "GPL-3.0-only",
   "author": "BG5DRB",
   "main": "dist/index.js",
   "scripts": {
@@ -25,6 +26,7 @@
     "@types/node": "^20.0.0",
     "@types/node-forge": "^1",
     "eslint": "^8.57.1",
+    "tsx": "^4.23.15",
     "typescript": "5.8.3",
     "vitest": "^4.1.12"
   }
