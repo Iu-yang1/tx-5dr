@@ -1,0 +1,187 @@
+name: Publish v1.0.13 without a native Apple Silicon installer
+on:
+  push:
+    branches: [automation/v1.0.13-four-desktops]
+permissions: {}
+concurrency:
+  group: tx5dr-v1.0.13-gated-promotion
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      pull-requests: write
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: e121a9ed5500aeead4c00f230cb65f494c09b295
+      BASE: fbd10266e7d5314a895bd509ddd5b85dcf702a24
+      TREE: d7518643fda23ab7b5607868655bbc8f7724877c
+    steps:
+      - name: Verify all candidate checks; record only known unallocated ARM runner exceptions
+        shell: bash
+        run: |
+          set -eu -o pipefail
+          test "$GITHUB_REPOSITORY" = Iu-yang1/tx-5dr
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$CANDIDATE" --jq .tree.sha)" = "$TREE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$CANDIDATE" --jq .content | base64 -d | jq -r .version)" = '1.0.13'
+          for id in 51036928144 51036928240 51036928351 51036928151 51036928150 51036928173 51036928178 51036928283 51036928369 51037007370; do
+            api="repos/$GITHUB_REPOSITORY/actions/runs/$id"
+            r=$(gh api "$api"); test "$(jq -r .head_sha <<< "$r")" = "$CANDIDATE"
+            test "$(jq -r .status <<< "$r")" = completed
+            status=$(jq -r .conclusion <<< "$r")
+            if [ "$status" = success ]; then continue; fi
+            case "$id" in
+              51036928351) exc='Native macos-15'; expected=157651244311 ;;
+              51036928283) exc='activity'; expected=157651288786 ;;
+              51037007370) exc='app / build (xcode-27, darwin, arm64, tx-5dr-macos-arm64)'; expected=157680585301 ;;
+              *) echo "Unwaived check: $id ($status)" >&2; exit 1 ;;
+            esac
+            jobs=$(gh api "$api/jobs?per_page=100")
+            jq -e --arg n "$exc" --argjson jid "$expected" '
+              [.jobs[]|select(.conclusion!="success" and .conclusion!="skipped")] |
+              length==1 and all(.[];.id==$jid and .name==$n and .conclusion=="cancelled" and (.steps|length)==0 and (.runner_name // "")=="")
+            ' <<< "$jobs" >/dev/null
+            check=$(jq -r --arg n "$exc" '.jobs[]|select(.name==$n)|.check_run_url|split("/")|last' <<< "$jobs")
+            gh api "repos/$GITHUB_REPOSITORY/check-runs/$check/annotations" --jq 'any(.[]; .message|contains("not acquired by Runner"))' | grep -x true
+            if [ "$id" = 51037007370 ]; then
+              jq -e '([.jobs[]|select(.conclusion=="success")]|length)==12 and
+                any(.jobs[];.name=="activity" and .conclusion=="success") and
+                ([.jobs[]|select((.name|startswith("app /")) and .conclusion=="success")]|length)==4' <<< "$jobs" >/dev/null
+            fi
+            echo "Infrastructure exception for this release only: $id / $expected: $exc" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Merge PR 92 only if its verified candidate, tree and base match
+        id: merge
+        shell: bash
+        run: |
+          set -eu -o pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/92")
+          test "$(jq -r .head.sha <<< "$pr")" = "$CANDIDATE"
+          test "$(jq -r .base.ref <<< "$pr")" = main
+          if [ "$(jq -r .merged <<< "$pr")" = false ]; then
+            test "$(jq -r .base.sha <<< "$pr")" = "$BASE"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$BASE"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.0.13" >/dev/null 2>/tmp/tagerr; then echo 'Refusing preexisting release tag'; exit 1; fi
+            grep -q 404 /tmp/tagerr
+            if [ "$(jq -r .draft <<< "$pr")" = true ]; then gh pr ready 92 --repo "$GITHUB_REPOSITORY"; fi
+            response=$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/92/merge" -f sha="$CANDIDATE" -f merge_method=merge)
+            test "$(jq -r .merged <<< "$response")" = true
+            merged=$(jq -r .sha <<< "$response")
+          else
+            merged=$(jq -r .merge_commit_sha <<< "$pr")
+          fi
+          c=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$merged")
+          jq -e --arg tree "$TREE" --arg parent "$BASE" --arg candidate "$CANDIDATE" '.tree.sha==$tree and [.parents[].sha]==[$parent,$candidate]' <<< "$c"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$merged"
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+  app:
+    needs: gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app-1.0.13-four-desktops.yml
+    with:
+      version: v1.0.13
+      source_ref: ${{ needs.gate.outputs.merged }}
+      verify_only: false
+    secrets: inherit
+  server:
+    needs: gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/server-release.yml
+    with:
+      version: v1.0.13
+      source_ref: ${{ needs.gate.outputs.merged }}
+      verify_only: false
+    secrets: inherit
+  android:
+    needs: gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android-runtime-release.yml
+    with:
+      version: v1.0.13
+      source_ref: ${{ needs.gate.outputs.merged }}
+      verify_only: false
+    secrets: inherit
+  docker:
+    needs: gate
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-release.yml
+    with:
+      version: v1.0.13
+      source_ref: ${{ needs.gate.outputs.merged }}
+      verify_only: false
+    secrets: inherit
+  publish:
+    needs: [gate, app, server, android, docker]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    concurrency:
+      group: tx5dr-channel-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.merged }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-inputs
+          pattern: tx*
+      - uses: docker/setup-buildx-action@v3
+      - name: Select publication registry
+        id: registry
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_HUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKER_USERNAME" ] && [ -n "$DOCKER_TOKEN" ]; then
+            echo "hub=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hub=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/login-action@v3
+        if: steps.registry.outputs.hub == 'true'
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_TOKEN }}
+      - uses: docker/login-action@v3
+        if: steps.registry.outputs.hub != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify and publish all products
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: v1.0.13
+          SOURCE_SHA: ${{ needs.gate.outputs.merged }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "d7518643fda23ab7b5607868655bbc8f7724877c"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SOURCE_SHA"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.0.13" >/tmp/tag 2>/tmp/tagerr; then
+            test "$(jq -r .object.sha /tmp/tag)" = "$SOURCE_SHA"
+          else
+            grep -q '404' /tmp/tagerr
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/v1.0.13 -f sha="$SOURCE_SHA" >/dev/null
+          fi
+          git fetch --no-tags origin refs/tags/v1.0.13:refs/tags/v1.0.13
+          test "$(git rev-parse v1.0.13^{commit})" = "$SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/contents/scripts/publish-1.0.13-four-desktops.mjs?ref=$GITHUB_SHA" --jq .content | base64 -d > scripts/publish-1.0.13-four-desktops.mjs
+          node scripts/publish-1.0.13-four-desktops.mjs
