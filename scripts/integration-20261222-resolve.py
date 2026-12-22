@@ -31,6 +31,12 @@ def choose(m,decision):
     if decision=='history-snapshot':return "      // RadioBridge owns the logical-frequency history boundary.\n    }\n    if (isFrequencyChanged || applyResult.frequencyConfirmed === false || operatingStateRequest.mode) {\n"
     if decision=='spectrum-import':return o.replace("from '../../../utils/frequencyMHz'","from '@tx5dr/core'")
     if decision=='release-required-jobs':return o.replace('macos-latest','xcode-27')
+    if decision=='dial-engage':return t+"    this.txDialOffsetRevision++;\n"
+    if decision=='dial-poll':return "      const observedOffsetRevision = this.txDialOffsetRevision;\n"+t
+    if decision=='manual-mode':return "          const wroteMode = this.ftdx10ManualModeLock === null\n            ? await this.performModeWrite(request.mode, request.bandwidth, request.options, targetVfo) : false;\n"
+    if decision=='manual-reset':return "      this.ftdx10ManualModeLock = null;\n      this.ftdx10RawRouteQuarantined = false;\n"
+    if decision=='mode-guard':return o+"    if (!frequencyMode || selectedFrequency.mode !== frequencyMode) return;\n"
+    if decision=='decoder-ui':return o.replace("<SettingsBlock>","<SettingsBlock>\n          <DecoderHelp />",1)
     raise ValueError(decision)
 # Entries embedded below
 RESOLUTIONS = {
@@ -225,6 +231,50 @@ RESOLUTIONS = {
   ],
   "scripts/verify-publication-retry.mjs": [
     "release-required-jobs"
+  ],
+  "packages/server/src/radio/PhysicalRadioManager.ts": [
+    "fork",
+    "fork",
+    "fork",
+    "dial-engage",
+    "fork",
+    "both",
+    "upstream",
+    "upstream",
+    "fork",
+    "fork",
+    "dial-poll"
+  ],
+  "packages/server/src/radio/connections/hamlib/HamlibRuntime.ts": [
+    "both",
+    "upstream",
+    "manual-mode",
+    "upstream",
+    "manual-reset"
+  ],
+  "packages/web/src/components/radio/control/RadioControl.tsx": [
+    "both",
+    "fork",
+    "fork",
+    "fork",
+    "fork",
+    "fork",
+    "fork",
+    "mode-guard",
+    "fork",
+    "fork",
+    "fork",
+    "fork"
+  ],
+  "packages/web/src/components/settings/DecodeSettings.tsx": [
+    "fork",
+    "fork",
+    "fork",
+    "fork",
+    "fork",
+    "fork",
+    "fork",
+    "decoder-ui"
   ]
 }
 def run(root):
@@ -245,6 +295,17 @@ def run(root):
             duplicate = "          }\n        } catch (error) {\n          droppedBackpressureFrames += 1;\n          logger.debug('RTC downlink audio encode/send failed; dropping frame', { error });\n        }\n"
             if out.count(duplicate)!=1: raise RuntimeError('unexpected duplicate RTC catch shape')
             out=out.replace(duplicate,'')
+        if path.endswith('/PhysicalRadioManager.ts'):
+            out=out.replace("import { formatFrequencyMHz } from '../utils/frequencyMHz.js';\n",'')
+            out=out.replace("const RADIO_CONNECT_TIMEOUT_MS = 120_000;\nconst CONNECT_TIMEOUT_ERROR_MESSAGE = 'waiting for connection timed out';\n",'')
+        if path.endswith('/RadioControl.tsx'):
+            out=out.replace("if (!cancelled) setIsLoadingFrequencies(true);","if (requestId === requestSequence) setIsLoadingFrequencies(true);")
+            out=out.replace("if (cancelled) return;\n        if (response.success && Array.isArray(response.presets))", "if (requestId !== requestSequence) return;\n        if (response.success && Array.isArray(response.presets))")
+            out=out.replace("if (!cancelled) {\n          logger.error('Failed to load preset frequencies:'", "if (requestId === requestSequence) {\n          logger.error('Failed to load preset frequencies:'")
+        if path.endswith('/SpectrumDisplay.tsx'):
+            out=out.replace("  const resumeSpectrumOnShowRef = useRef(false);\n",'')
+        if path.endswith('/DecodeSettings.tsx'):
+            out=out.replace('  Radio,\n','').replace('  RadioGroup,\n','')
         if path.endswith('.json'):json.loads(out)
         pathlib.Path(path).write_text(out)
         subprocess.check_call(['git','add','--',path])
@@ -260,6 +321,36 @@ def run(root):
     v=proxy_test.read_text().replace("client-tools.old.log","client-tools.log.1").replace("5 * 1024 * 1024","10 * 1024 * 1024")
     proxy_test.write_text(v)
     subprocess.check_call(['git','add','--',str(proxy_test)])
+    # Semantic locale merge: preserve independently added keys, preserve fork
+    # safety text and use upstream wording on true conflicting scalar changes.
+    missing=object()
+    def merge_json(b,o,t):
+        if o==t:return o
+        if o==b:return t
+        if t==b:return o
+        if isinstance(o,dict) and isinstance(t,dict):
+            bb=b if isinstance(b,dict) else {}
+            result={}
+            for k in dict.fromkeys([*o,*t,*bb]):
+                v=merge_json(bb.get(k,missing),o.get(k,missing),t.get(k,missing))
+                if v is not missing:result[k]=v
+            return result
+        if o is missing:return t
+        if t is missing:return o
+        return t
+    for path in ["packages/web/src/i18n/locales/en/radio.json","packages/web/src/i18n/locales/ja/radio.json","packages/web/src/i18n/locales/zh/radio.json"]:
+        vals=[json.loads(git('show',':'+str(j)+':'+path)) for j in (1,2,3)]
+        out=merge_json(*vals)
+        pathlib.Path(path).write_text(json.dumps(out,ensure_ascii=False,indent=2)+'\n')
+        subprocess.check_call(['git','add','--',path])
+        applied.append(path)
+    # The canonical frequency-mode helper must recognise all fork modes and RTTY,
+    # retaining upstream validation against stale modes.
+    path=pathlib.Path('packages/web/src/utils/radioControl.ts')
+    v=path.read_text().replace("case 'digital': return name === 'FT4' || name === 'FT8' ? name : null;", "case 'digital': return name && ['FT4', 'FT8', 'Q65', 'MSK144', 'JTTY', 'WSPR'].includes(name) ? name : null;")
+    v=v.replace("  if (engineMode === 'voice') return 'VOICE';\n  if (engineMode === 'cw') return 'CW';\n  if (engineMode === 'digital' || engineMode === 'image') return currentModeName ?? null;\n  return null;", "  return resolveFrequencyMode(engineMode, currentModeName ?? undefined);")
+    path.write_text(v)
+    subprocess.check_call(['git','add','--',str(path)])
     print(f'Applied {len(applied)} reviewed path resolutions')
     for path in applied: print('RESOLVED',path)
 if __name__=='__main__':run('.')
