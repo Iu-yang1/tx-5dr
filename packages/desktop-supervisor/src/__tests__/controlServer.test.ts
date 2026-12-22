@@ -70,6 +70,7 @@ it('prevents a pending gateway restart from spawning after shutdown', async () =
     await supervisor.shutdown();
     await restart;
     expect(await fs.readdir(dir)).not.toContain('client-tools-ready.json');
+    await expect(supervisor.restartWebGateway()).rejects.toThrow('desktop_shutting_down');
   } finally {
     await supervisor.stopAllChildren();
     vi.unstubAllEnvs();

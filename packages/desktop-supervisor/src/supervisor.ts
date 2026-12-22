@@ -825,7 +825,11 @@ export class DesktopSupervisor {
       await this.killProcess(this.webProcess, 'client-tools', { softTimeoutMs: 1000, forceTimeoutMs: 400 });
       this.webProcess = null;
     }
+    // Shutdown can start during the asynchronous stop or certificate work.
+    // An already pending restart is cancelled rather than spawning a new child.
+    if (this.shuttingDown) return;
     await this.ensureDesktopHttpsCert();
+    if (this.shuttingDown) return;
     await this.startWebGateway();
   }
 
