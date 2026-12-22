@@ -106,50 +106,9 @@ jobs:
           echo 'TX5DR_FT8_ACTIVITY=required' >> "$GITHUB_ENV"
           bash scripts/test-macos-activity.sh
 
-      - name: Verify macOS signing secrets (release builds)
-        if: matrix.platform == 'darwin' && !inputs.verify_only
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          MACOS_CERTIFICATE_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PWD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
-            if [ -z "${!name:-}" ]; then
-              echo "Missing required macOS signing secret: ${name}" >&2
-              exit 1
-            fi
-          done
-
-      - name: Import Code Signing Certificate (macOS)
-        if: matrix.platform == 'darwin' && !inputs.verify_only
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          MACOS_CERTIFICATE_PWD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
-          security create-keychain -p actions temp.keychain
-          security default-keychain -s temp.keychain
-          security unlock-keychain -p actions temp.keychain
-          security import certificate.p12 -k temp.keychain -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign -T /usr/bin/productbuild
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions temp.keychain
-          security set-keychain-settings -t 3600 -u temp.keychain
-          rm -f certificate.p12
-
-          CERT_IDENTITY=$(security find-identity -v -p codesigning temp.keychain | grep "Developer ID Application" | head -1 | grep -o '"[^"]*"' | tr -d '"')
-          if [ -z "$CERT_IDENTITY" ]; then
-            echo "Developer ID Application certificate not found in temp.keychain" >&2
-            exit 1
-          fi
-          echo "TX5DR_CODESIGN_IDENTITY_FULL=${CERT_IDENTITY}" >> "$GITHUB_ENV"
-          echo "APPLE_SIGNING_IDENTITY=${CERT_IDENTITY}" >> "$GITHUB_ENV"
-          echo "Imported signing identity: ${CERT_IDENTITY}"
-
+      # Fork releases use the existing GitHub-only, ad-hoc signed macOS packaging policy.
+      # Developer ID credentials are not required; the bundle and extension signatures
+      # are verified below, including the packaged archive.
       - name: Build workspace packages
         run: yarn build
         env:
@@ -332,7 +291,7 @@ jobs:
       - name: Verify FT8 in the application and updater archive
         if: matrix.platform == 'darwin' && matrix.arch == 'arm64'
         env:
-          REQUIRE_DEVELOPER_ID: ${{ !inputs.verify_only }}
+          REQUIRE_DEVELOPER_ID: 'false'
         run: |
           set -euo pipefail
           app=packages/tauri-app/src-tauri/target/release/bundle/macos/TX-5DR.app
