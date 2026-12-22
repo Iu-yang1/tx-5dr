@@ -1,0 +1,44 @@
+name: Audited upstream integration 20261222
+on:
+  push:
+    branches: [automation/upstream-20261222]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tx5dr-upstream-20261222
+  cancel-in-progress: false
+jobs:
+  merge-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reproduce real Git merge and capture conflicts
+        shell: bash
+        run: |
+          set -euo pipefail
+          fork=fbd10266e7d5314a895bd509ddd5b85dcf702a24
+          upstream=9177a60035fa891c38a6dc756ae7643a1527315c
+          git fetch https://github.com/boybook/tx-5dr.git main
+          git cat-file -e "$upstream^{commit}"
+          git checkout --detach "$fork"
+          git config user.name "TX-5DR integration audit"
+          git config user.email "actions@users.noreply.github.com"
+          mkdir -p "$RUNNER_TEMP/integration"
+          git merge --no-ff --no-commit "$upstream" > "$RUNNER_TEMP/integration/merge.log" 2>&1 || true
+          git status --porcelain=v1 > "$RUNNER_TEMP/integration/status.txt"
+          git diff --name-only --diff-filter=U > "$RUNNER_TEMP/integration/conflicts.txt"
+          git ls-files --unmerged > "$RUNNER_TEMP/integration/stages.txt"
+          git diff --cc > "$RUNNER_TEMP/integration/conflicts.diff"
+          cat "$RUNNER_TEMP/integration/merge.log"
+          cat "$RUNNER_TEMP/integration/conflicts.txt"
+          printf 'Conflict files: %s\n' "$(wc -l < "$RUNNER_TEMP/integration/conflicts.txt")" >> "$GITHUB_STEP_SUMMARY"
+          test -f .git/MERGE_HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream-merge-audit
+          path: ${{ runner.temp }}/integration
+          retention-days: 14
