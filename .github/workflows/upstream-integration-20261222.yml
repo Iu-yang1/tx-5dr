@@ -24,11 +24,13 @@ jobs:
           upstream=9177a60035fa891c38a6dc756ae7643a1527315c
           git fetch https://github.com/boybook/tx-5dr.git main
           git cat-file -e "$upstream^{commit}"
+          git show "$GITHUB_SHA:scripts/integration-20261222-resolve.py" > "$RUNNER_TEMP/resolve.py"
           git checkout --detach "$fork"
           git config user.name "TX-5DR integration audit"
           git config user.email "actions@users.noreply.github.com"
           mkdir -p "$RUNNER_TEMP/integration"
           git merge --no-ff --no-commit "$upstream" > "$RUNNER_TEMP/integration/merge.log" 2>&1 || true
+          python "$RUNNER_TEMP/resolve.py"
           git status --porcelain=v1 > "$RUNNER_TEMP/integration/status.txt"
           git diff --name-only --diff-filter=U > "$RUNNER_TEMP/integration/conflicts.txt"
           git ls-files --unmerged > "$RUNNER_TEMP/integration/stages.txt"
