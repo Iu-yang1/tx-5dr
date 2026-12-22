@@ -16,11 +16,27 @@ jobs:
     timeout-minutes: 100
     env:
       GH_TOKEN: ${{ github.token }}
-      CANDIDATE: ddf2e5131fe9d6e63799a5a1d8f2fb80e1b2c96c
+      CANDIDATE: 26876cba3d3da6e161c0b9f7636ff9f2c4348641
       BASE: fbd10266e7d5314a895bd509ddd5b85dcf702a24
       TAG: v1.0.13
       PR: '92'
     steps:
+      - name: Dispatch exact-candidate all-product verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/integration/upstream-20261222" --jq .object.sha)" = "$CANDIDATE"
+          # Cancel only superseded release coordinator runs on this integration branch.
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=integration%2Fupstream-20261222&per_page=100" --jq ".workflow_runs[] | select(.name == \"Verify and release TX-5DR\" and .head_sha != \"$CANDIDATE\" and .status != \"completed\") | .id"); do
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel"
+          done
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref integration/upstream-20261222 -f ref="$CANDIDATE" -f publish=false
+          for attempt in $(seq 1 30); do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$CANDIDATE&event=workflow_dispatch&per_page=100" --jq '[.workflow_runs[] | select(.name=="Verify and release TX-5DR" and .head_branch=="integration/upstream-20261222")] | sort_by(.id) | last | .id // empty')
+            if [ -n "$id" ]; then echo "FULL_RUN=$id" >> "$GITHUB_ENV"; exit 0; fi
+            sleep 10
+          done
+          echo "Candidate workflow dispatch not found" >&2; exit 1
       - name: Await all source, native and full candidate packaging checks
         shell: bash
         run: |
@@ -29,7 +45,7 @@ jobs:
             pending=0
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/integration/upstream-20261222" --jq .object.sha)" = "$CANDIDATE"
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$BASE"
-            for id in 51022098189 51022098143 51022098094 51022098119 51022098139 51022098089 51022098140 51022098186 51022098144 51022385808; do
+            for id in 51023460098 51023460214 51023460271 51023460104 51023460266 51023460116 51023460125 51023460005 51023460018 "$FULL_RUN"; do
               data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
               test "$(jq -r .head_sha <<< "$data")" = "$CANDIDATE"
               status=$(jq -r .status <<< "$data"); result=$(jq -r .conclusion <<< "$data")
