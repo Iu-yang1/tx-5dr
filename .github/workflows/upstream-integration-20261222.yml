@@ -4,6 +4,7 @@ on:
     branches: [automation/upstream-20261222]
   workflow_dispatch:
 permissions:
+  checks: read
   contents: write
   pull-requests: write
   actions: write
@@ -20,31 +21,8 @@ jobs:
       BASE: fbd10266e7d5314a895bd509ddd5b85dcf702a24
       TAG: v1.0.13
       PR: '92'
+      FULL_RUN: '51037007370'
     steps:
-      - name: Resume the existing full verification without duplicating product builds
-        shell: bash
-        env:
-          FULL_RUN: '51037007370'
-          XCODE_JOB: '157575887809'
-        run: |
-          set -euo pipefail
-          echo "FULL_RUN=$FULL_RUN" >> "$GITHUB_ENV"
-          for check in $(seq 1 60); do
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FULL_RUN")
-            test "$(jq -r .head_sha <<< "$run")" = "$CANDIDATE"
-            test "$(jq -r .event <<< "$run")" = workflow_dispatch
-            test "$(jq -r .head_branch <<< "$run")" = integration/upstream-20261222
-            if [ "$(jq -r .run_attempt <<< "$run")" -gt 1 ]; then exit 0; fi
-            if [ "$(jq -r .status <<< "$run")" = completed ]; then
-              jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$FULL_RUN/jobs?per_page=100")
-              jq -e --argjson job "$XCODE_JOB" '[.jobs[]|select(.id==$job and .name=="activity" and .conclusion=="cancelled" and (.steps|length)==0)]|length==1' <<< "$jobs" >/dev/null
-              jq -e '[.jobs[]|select(.conclusion=="failure" or .conclusion=="timed_out")]|length==0' <<< "$jobs" >/dev/null
-              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$XCODE_JOB/rerun"
-              exit 0
-            fi
-            sleep 60
-          done
-          echo "Preflight still running; leaving it untouched" >&2; exit 1
       - name: Await all source, native and full candidate packaging checks
         shell: bash
         run: |
@@ -61,6 +39,28 @@ jobs:
               if [ "$status" != completed ]; then
                 pending=1
               elif [ "$result" != success ]; then
+                # Retry only a single unassigned Apple runner. Never retry code failures,
+                # user cancellations, unrelated jobs, or an already active workflow.
+                run_attempt=$(jq -r .run_attempt <<< "$data")
+                case "$id" in
+                  51036928351|51036928283|51037007370)
+                    jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/attempts/$run_attempt/jobs?per_page=100")
+                    bad=$(jq -c '[.jobs[]|select(.conclusion != "success" and .conclusion != "skipped")]' <<< "$jobs")
+                    if [ "$run_attempt" -lt 5 ] && jq -e 'length == 1 and all(.[]; .conclusion=="cancelled" and (.steps|length)==0 and ((.runner_name // "")=="") and ((.name=="activity" and (.labels|index("xcode-27"))!=null) or (.name=="Native macos-15" and (.labels|index("macos-15"))!=null) or ((.name|startswith("app /")) and (.labels|index("xcode-27"))!=null)))' <<< "$bad" >/dev/null; then
+                      job=$(jq -r '.[0].id' <<< "$bad")
+                      check_id=$(jq -r '.[0].check_run_url | split("/") | last' <<< "$bad")
+                      allocation=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$check_id/annotations" --jq 'any(.[]; (.message // "") | ascii_downcase | contains("not acquired by runner"))')
+                      if [ "$allocation" = true ]; then
+                        if [ ! -f "$RUNNER_TEMP/retried-$job" ]; then
+                          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$job/rerun"
+                          touch "$RUNNER_TEMP/retried-$job"
+                          echo "Requeued unassigned Apple job $job for candidate $CANDIDATE"
+                        fi
+                        pending=1
+                        continue
+                      fi
+                    fi ;;
+                esac
                 echo "Required check $id did not pass; stopping before merge." >&2
                 exit 1
               fi
