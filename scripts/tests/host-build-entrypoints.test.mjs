@@ -33,3 +33,16 @@ test('Linux package smoke uses the same archive reader for desktop and server RP
     assert.match(read('.github/workflows/' + workflow), /libarchive-tools/);
   }
 });
+
+test('desktop package identity is prepared before build and checked before staging', () => {
+  const workflow = read('.github/workflows/app-release.yml');
+  assert.match(workflow, /node scripts\/build-app-local-ci\.mjs/);
+  assert.doesNotMatch(workflow, /run: node scripts\/verify-app-build-identity\.mjs --distribution app/);
+  assert.doesNotMatch(workflow, /run: yarn build\s*$/m);
+  const script = read('scripts/build-app-local-ci.mjs');
+  const prepare = script.indexOf("'scripts/prepare-app-release.mjs'");
+  const build = script.indexOf("run('yarn', ['build']");
+  const verify = script.indexOf("'scripts/verify-app-build-identity.mjs'");
+  const stage = script.indexOf("'scripts/prepare-app-resources.mjs'");
+  assert.ok(prepare >= 0 && prepare < build && build < verify && verify < stage);
+});

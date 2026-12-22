@@ -109,14 +109,8 @@ jobs:
       # Fork releases use the existing GitHub-only, ad-hoc signed macOS packaging policy.
       # Developer ID credentials are not required; the bundle and extension signatures
       # are verified below, including the packaged archive.
-      - name: Build workspace packages
-        run: yarn build
-        env:
-          NODE_ENV: production
-          TX5DR_CLUBLOG_API_KEY: ${{ secrets.CLUBLOG_API_KEY }}
-
-      - name: Verify packaged build identity inputs
-        run: node scripts/verify-app-build-identity.mjs --distribution app
+      # build-app-local-ci.mjs prepares channel-specific app metadata, builds and
+      # verifies the canonical distribution before staging or packaging.
 
       - name: Prepare portable Node runtime and MSVC CRT
         shell: bash
