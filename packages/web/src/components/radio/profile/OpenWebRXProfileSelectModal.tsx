@@ -1,4 +1,3 @@
-import { formatFrequencyMHz } from '../../../utils/frequencyMHz';
 import { useState, useCallback } from 'react';
 import { Alert, Button, Label, ListBox, Modal, Select, Spinner } from '@heroui/react';
 import { addToast } from '../../../utils/toast';

@@ -569,6 +569,7 @@ export class RtcDataAudioManager {
                 wireBytes: packet.wireBytes,
               });
             }
+          }
         } catch (error) {
           droppedBackpressureFrames += 1;
           logger.warn('RTC downlink audio encode/send failed; dropping frame', { error });

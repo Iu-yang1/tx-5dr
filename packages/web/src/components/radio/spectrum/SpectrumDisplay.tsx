@@ -1096,12 +1096,6 @@ export const SpectrumDisplay: React.FC<SpectrumDisplayProps> = ({
   // Renderer windows can stay minimized for hours under remote control.
   // Suspend only the expensive spectrum stream while hidden; CAT/PTT,
   // audio and the rest of the backend remain connected.
-  const [pageHidden, setPageHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
-  useEffect(() => {
-    const onVisibility = () => setPageHidden(document.hidden);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
 
   const [memoryTier, setMemoryTier] = useState<SpectrumMemoryTier>('normal');
   useEffect(() => {

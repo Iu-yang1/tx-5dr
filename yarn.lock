@@ -2441,6 +2441,7 @@ __metadata:
     eventemitter3: "npm:^5.0.1"
     tsx: "npm:^4.23.15"
     typescript: "npm:^5.8.3"
+    vitest: "npm:^4.1.12"
   languageName: unknown
   linkType: soft
 
@@ -2559,6 +2560,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@tx5dr/shared-config@workspace:packages/shared-config"
   dependencies:
+    "@eslint/js": "npm:8.57.1"
     "@typescript-eslint/eslint-plugin": "npm:^6.21.0"
     "@typescript-eslint/parser": "npm:^6.21.0"
     eslint: "npm:^8.57.1"

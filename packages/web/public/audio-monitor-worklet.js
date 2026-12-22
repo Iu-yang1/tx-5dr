@@ -1,3 +1,4 @@
+/* global AudioWorkletProcessor, registerProcessor, sampleRate, currentTime */
 /**
  * 音频监听AudioWorklet处理器
  * 负责在独立的音频线程中处理从服务器接收的音频数据

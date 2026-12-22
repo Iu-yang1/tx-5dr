@@ -46,7 +46,6 @@ function createInitialFormData(defaultReport: string): QSOFormData {
   };
 }
 
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 
 export interface ModeQSOLogCardProps {
   /** ADIF mode written to new/edited QSOs and shown for new ones, e.g. `CW`. */

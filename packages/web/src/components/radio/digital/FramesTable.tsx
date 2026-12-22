@@ -1,4 +1,3 @@
-import { formatFrequencyMHz } from '../../../utils/frequencyMHz';
 import { formatDecodedAfHz, formatDecodedDt, formatDecodedSnr } from './decodeValueFormat';
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo } from 'react';
 import {

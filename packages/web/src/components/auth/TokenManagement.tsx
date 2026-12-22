@@ -38,7 +38,6 @@ import {
 import type { TokenInfo, CreateTokenRequest, NetworkInfo, PermissionGrant, PresetFrequency, UpdateTokenRequest } from '@tx5dr/contracts';
 import { useOperators } from '../../store/radioStore';
 import { SettingsPage } from '../settings/SettingsLayout';
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 import { SETTINGS_CARD_CLASS_NAME, SETTINGS_CARD_PROPS } from '../settings/settingsCardStyles';
 import { formatFrequencyMHz } from '@tx5dr/core';
 

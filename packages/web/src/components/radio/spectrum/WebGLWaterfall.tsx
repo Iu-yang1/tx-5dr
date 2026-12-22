@@ -1,4 +1,3 @@
-import { formatFrequencyMHz } from '../../../utils/frequencyMHz';
 import React, { useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Popover, Button } from '@heroui/react';

@@ -8,7 +8,6 @@ import Globe, { type GlobeMethods } from 'react-globe.gl';
 import * as THREE from 'three';
 import { useTranslation } from 'react-i18next';
 import { createLogger } from '../../utils/logger';
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 import { renderGlobeCard } from '../../utils/renderGlobeCard';
 import { isElectron, isMacOS } from '../../utils/config';
 import { OperatorsContext } from '../../store/radio/contexts';

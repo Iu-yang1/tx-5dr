@@ -1,4 +1,3 @@
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {

@@ -741,9 +741,9 @@ export class CWKeyerManager extends EventEmitter<CWKeyerManagerEvents> {
     }
 
     if (active.audio) {
-      await active.audio.send(text, this.config.wpm);
+      await active.audio.send(text, wpm);
     } else {
-      await this.sendNative(active, text);
+      await this.sendNative(active, text, wpm);
     }
     if (active.stopRequested || this.active !== active) return;
     if (active.repeating && active.mode === 'message') {
@@ -754,7 +754,7 @@ export class CWKeyerManager extends EventEmitter<CWKeyerManagerEvents> {
     }
   }
 
-  private async sendNative(active: ActiveKeying, text: string): Promise<void> {
+  private async sendNative(active: ActiveKeying, text: string, wpm: number): Promise<void> {
     const backend = this.getBackend();
     await this.acquirePhysicalLease('CW message', () => backend.stopActive());
     if (active.stopRequested || this.active !== active) {
