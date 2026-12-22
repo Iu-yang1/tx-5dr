@@ -289,7 +289,7 @@ export interface PlayAudioOptions {
   txEnvelopeProfile?: TxAudioEnvelopeProfile;
 }
 
-export type PlaybackKind = 'digital' | 'voice-keyer' | 'sstv' | 'rtty' | 'tune-tone';
+export type PlaybackKind = 'digital' | 'voice-keyer' | 'sstv' | 'rtty' | 'tune-tone' | 'cw';
 /** Playback kinds that use the deterministic (pull-written) session API. */
 export type DeterministicPlaybackKind = 'sstv' | 'rtty';
 
@@ -1230,7 +1230,7 @@ export class AudioStreamManager extends EventEmitter<AudioStreamEvents> {
             try {
             logger.info('creating audio input stream (Audify/RtAudio)');
 
-            this.rtAudioInput = createRtAudioInstance({ logger, purpose: 'audio-input-stream' });
+            this.rtAudioInput = await createRtAudioInstance({ logger, purpose: 'audio-input-stream' });
             const audioDeviceManager = AudioDeviceManager.getInstance();
             const resolvedDevice = await audioDeviceManager.resolveInputDeviceForStream(
               configuredDeviceName,
@@ -1295,7 +1295,7 @@ export class AudioStreamManager extends EventEmitter<AudioStreamEvents> {
             try {
             logger.info('creating audio output stream (Audify/RtAudio)');
 
-            this.rtAudioOutput = createRtAudioInstance({ logger, purpose: 'audio-output-stream' });
+            this.rtAudioOutput = await createRtAudioInstance({ logger, purpose: 'audio-output-stream' });
             const audioDeviceManager = AudioDeviceManager.getInstance();
             const resolvedDevice = await audioDeviceManager.resolveOutputDeviceForStream(
               configuredDeviceName,
@@ -2373,6 +2373,11 @@ export class AudioStreamManager extends EventEmitter<AudioStreamEvents> {
       elapsedMs: Math.max(0, this.now() - startedAt),
     });
     return true;
+  }
+
+  public hasRecoveredOutput(deviceName: string, failedGeneration: number): boolean {
+    return this.activeOutputDeviceName === deviceName && this.outputStreamGeneration > failedGeneration
+      && this.getAudioPlaybackReadiness('digital').ready;
   }
 
   public getAudioPlaybackReadiness(_kind: PlaybackKind): AudioPlaybackReadiness {

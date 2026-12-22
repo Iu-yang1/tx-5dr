@@ -8,6 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager};
 
 use crate::bridge_policy::{SenderKind, WindowBridgeMeta};
+use crate::locale::AppLanguage;
 use crate::state::AppState;
 
 struct MenuStrings {
@@ -46,8 +47,8 @@ struct MacMenuStrings {
 }
 
 fn strings_for(locale: &str) -> MenuStrings {
-    if locale.starts_with("zh") {
-        MenuStrings {
+    match AppLanguage::from_locale(locale) {
+        AppLanguage::Zh => MenuStrings {
             about: "关于 TX-5DR",
             open_main: "打开主窗口",
             recover_main: "重新加载主窗口 / 恢复服务",
@@ -75,9 +76,8 @@ fn strings_for(locale: &str) -> MenuStrings {
                 minimize: "最小化",
                 close_window: "关闭窗口",
             },
-        }
-    } else if locale.starts_with("ja") {
-        MenuStrings {
+        },
+        AppLanguage::Ja => MenuStrings {
             about: "TX-5DR について",
             open_main: "メインウインドウを開く",
             recover_main: "メインウインドウを再読み込み / サービスを復旧",
@@ -105,9 +105,8 @@ fn strings_for(locale: &str) -> MenuStrings {
                 minimize: "しまう",
                 close_window: "ウインドウを閉じる",
             },
-        }
-    } else {
-        MenuStrings {
+        },
+        AppLanguage::En => MenuStrings {
             about: "About TX-5DR",
             open_main: "Open Main Window",
             recover_main: "Reload Main Window / Recover Service",
@@ -135,7 +134,7 @@ fn strings_for(locale: &str) -> MenuStrings {
                 minimize: "Minimize",
                 close_window: "Close Window",
             },
-        }
+        },
     }
 }
 
@@ -263,7 +262,7 @@ fn build_tray_menu(app: &AppHandle, s: &MenuStrings) -> Result<Menu<tauri::Wry>,
         .item(&MenuItem::with_id(app, "tray:about", s.about, true, None::<&str>).map_err(|e| e.to_string())?)
         .separator()
         .item(&MenuItem::with_id(app, "tray:open-main", s.open_main, true, None::<&str>).map_err(|e| e.to_string())?)
-            .item(&MenuItem::with_id(app, "tray:recover-main", s.recover_main, true, None::<&str>).map_err(|e| e.to_string())?)
+        .item(&MenuItem::with_id(app, "tray:recover-main", s.recover_main, true, None::<&str>).map_err(|e| e.to_string())?)
         .item(&MenuItem::with_id(app, "tray:open-devtools", s.open_devtools, true, None::<&str>).map_err(|e| e.to_string())?)
         .item(&MenuItem::with_id(app, "tray:log-viewer", s.log_viewer, true, None::<&str>).map_err(|e| e.to_string())?)
         .separator()

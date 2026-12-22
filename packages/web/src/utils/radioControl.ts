@@ -16,10 +16,7 @@ export function resolveOperatingPresetMode(
   engineMode: EngineMode | null | undefined,
   currentModeName: string | null | undefined,
 ): string | null {
-  if (engineMode === 'voice') return 'VOICE';
-  if (engineMode === 'cw') return 'CW';
-  if (engineMode === 'digital' || engineMode === 'image') return currentModeName ?? null;
-  return null;
+  return resolveFrequencyMode(engineMode, currentModeName ?? undefined);
 }
 
 export interface MonitorActivationCtaState {
@@ -120,6 +117,17 @@ export function shouldShowFakeFrequencyEntry(
     && !!radioConfigType
     && radioConfigType !== 'none'
     && isFakeFrequencySupportedMode(engineMode, currentModeName);
+}
+
+export function resolveFrequencyMode(engineMode: EngineMode | null | undefined, name?: string): string | null {
+  switch (engineMode) {
+    case 'cw': return 'CW';
+    case 'rtty': return 'RTTY';
+    case 'voice': return 'VOICE';
+    case 'image': return name === 'SSTV' || name === 'FAX' ? name : null;
+    case 'digital': return name && ['FT4', 'FT8', 'Q65', 'MSK144', 'JTTY', 'WSPR'].includes(name) ? name : null;
+    default: return null;
+  }
 }
 
 export function filterDigitalFrequencyOptions<T extends FrequencyOptionLike>(

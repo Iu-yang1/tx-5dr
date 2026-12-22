@@ -55,6 +55,7 @@ import {
   leaveAndroidVoiceAudio,
   probeAndroidAudioEnvironment,
 } from '../utils/androidAudioBridge';
+import { holdPlaybackAudioSession, releasePlaybackAudioSession } from '../utils/webAudioSession';
 import { useAndroidOperatorAudioState, useRadioActions } from '../store/radio';
 
 const logger = createLogger('useAudioMonitorPlayback');
@@ -395,6 +396,7 @@ export function useAudioMonitorPlayback(
 
     if (!preserveAudioContext && !preserveCompatPlaybackRuntime) {
       leaveAndroidVoiceAudio(androidMonitorRouteReason(scope));
+      releasePlaybackAudioSession(androidMonitorRouteReason(scope));
     }
 
     if (!preserveCompatPlaybackRuntime) {
@@ -762,6 +764,7 @@ export function useAudioMonitorPlayback(
     backend: CompatPlaybackBackend;
   }> => {
     enterAndroidVoiceAudio(androidMonitorRouteReason(scope));
+    holdPlaybackAudioSession(androidMonitorRouteReason(scope));
     const probe = probeAndroidAudioEnvironment();
     if (probe) {
       logger.debug('Android WebView monitor audio environment', probe);
@@ -850,6 +853,7 @@ export function useAudioMonitorPlayback(
       await ensureCompatPlaybackRuntime();
     } catch (error) {
       leaveAndroidVoiceAudio(androidMonitorRouteReason(scope));
+      releasePlaybackAudioSession(androidMonitorRouteReason(scope));
       throw error;
     }
   }, [ensureCompatPlaybackRuntime, nativeOperatorAudioEnabled, scope]);

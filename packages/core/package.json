@@ -1,12 +1,13 @@
 {
   "name": "@tx5dr/core",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/boybook/tx-5dr",
     "directory": "packages/core"
   },
   "description": "TX-5DR Core Package",
+  "license": "MIT",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -34,6 +35,7 @@
     "@types/node": "^20.11.24",
     "eslint": "^8.57.1",
     "tsx": "^4.23.15",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vitest": "^4.1.12"
   }
 }

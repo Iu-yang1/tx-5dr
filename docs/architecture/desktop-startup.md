@@ -1,10 +1,35 @@
 # Desktop startup readiness
 
+On macOS, closing the last station window destroys the window without consulting
+`closeBehavior`. The shell keeps the supervisor running until explicit quit and
+handles Dock reopen when no windows are visible. Only Windows and Linux offer
+the last-window close preference.
+
 The desktop application splits into a thin Tauri v2 native shell (`packages/tauri-app`)
 and a pure-Node desktop supervisor (`packages/desktop-supervisor`) connected over a
 loopback HTTP+SSE Control RPC secured with a per-launch random Bearer token and a
 parent-PID watchdog. The supervisor owns the browser gateway (`client-tools`) and its
-startup readiness checks. In development (`yarn dev:app`), `scripts/dev-runtime.js`
+startup readiness checks.
+
+Once shutdown starts, pending backend and gateway launches must stop before
+spawning a child. The embedded web gateway also watches a Node IPC channel to
+the supervisor and closes its listeners on disconnect, even during a quiet
+period with no log output. Standalone launches need no IPC channel. A failed
+stdout or stderr pipe disables only that output. Process errors go directly to
+the file logger, with stderr as a fallback. The gateway rotates `client-tools.log`
+at 5 MiB and keeps one previous file, `client-tools.old.log`.
+
+The embedded backend server is spawned with the same kind of IPC channel. If the
+supervisor dies without stopping it, the server sees the channel disconnect and
+runs its normal graceful shutdown. Standalone server launches (Linux Server,
+Docker, development) have no channel and keep running. In every launch mode a
+failed server stdout or stderr pipe, such as EPIPE after the reading parent
+exited, disables only that terminal output; the server keeps writing
+`tx5dr-server.log`.
+
+The desktop supervisor treats its file log as the primary diagnostic sink in packaged builds. It writes normal packaged logs to `app.log` and uses stderr as a fallback when the file sink cannot be written. Packaged launches connected to an interactive terminal, or launches with `TX5DR_SUPERVISOR_STDERR=1`, retain normal stderr output for live debugging. Development launches continue to write to both sinks. A stderr failure disables that sink without affecting file logging or the stdout readiness handshake. Linux Server, Docker and Android use their own server or runtime logging paths and do not load the desktop supervisor.
+
+In development (`yarn dev:app`), `scripts/dev-runtime.js`
 starts the backend (`tsx watch`), Vite HMR, the `desktop-supervisor` TypeScript watcher, and
 `tauri dev`; the supervisor attaches to the external backend ready file and Vite dev
 server before launching `client-tools/src/proxy.js` on a dedicated gateway port

@@ -44,7 +44,7 @@ import {
 } from './IRadioConnection.js';
 import type { TxAudioInputSource } from '@tx5dr/contracts';
 import { ICOM_CONNECTOR_SOURCE_MAP } from '../txAudioInput/TxAudioInputProvider.js';
-import { formatFrequencyMHz } from '../../utils/frequencyMHz.js';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('IcomWlanConnection');
 
@@ -595,6 +595,15 @@ export class IcomWlanConnection
   async setFrequency(frequency: number): Promise<void> {
     await this.runSerializedTask('setFrequency', async () => {
       await this.performFrequencyWrite(frequency);
+    }, { critical: true });
+  }
+
+  async writeAndReadDial(frequency: number): Promise<number | null> {
+    return this.runSerializedTask('writeAndReadDial', async () => {
+      await this.performFrequencyWrite(frequency);
+      // Ordinary monitoring may substitute lastKnownFrequency for a null read.
+      // A TX shift or restore needs a fresh response from this operation.
+      return this.rig!.readOperatingFrequency({ timeout: 3000 });
     }, { critical: true });
   }
 

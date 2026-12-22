@@ -2316,15 +2316,24 @@ describe('PluginManager standard-qso late re-decision', () => {
     await pluginManager.shutdown();
   });
 
-  it('does not hand off to a third-party direct TX2 before manual RR73 completion is durable', async () => {
+  it('takes over a third-party direct TX2 in the same RX batch after our RR73 is answered with 73', async () => {
+    const records: RecordQSORequest['qsoRecord'][] = [];
     const { operator, pluginManager } = await createRuntimeHarness({
       myCallsign: 'BG7XTV',
       myGrid: 'OL32',
       targetCallsign: 'BG5DRB',
       autoResumeCQAfterSuccess: false,
+      recordQSOHandler: (request) => {
+        records.push(request.qsoRecord);
+        request.resolve?.(request.qsoRecord);
+      },
     });
 
     setRuntimeState(pluginManager, operator.config.id, 'TX4');
+    // Our RR73 is on the air for a slot first; its QSO completion is durable
+    // before the partner's 73 arrives, as in the automatic flow.
+    await (pluginManager as any).handleSlotStart(createSlotInfo(45_000), createSlotPack(createSlotInfo(30_000), []));
+    expect(records).toHaveLength(1);
     await (pluginManager as any).handleSlotStart(createSlotInfo(60_000), createSlotPack(createSlotInfo(45_000), [
       {
         message: FT8MessageParser.generateMessage({
@@ -2342,13 +2351,14 @@ describe('PluginManager standard-qso late re-decision', () => {
       },
     ]));
 
-    // The manually selected RR73 now creates a real completion effect.
-    // Handing off in the same RX batch would overwrite its lifecycle before
-    // the Host has confirmed that the logbook write is durable.
+    // Completion is already durable, so same-batch takeover is safe.
     const status = pluginManager.getOperatorRuntimeStatus(operator.config.id);
-    expect(status.currentSlot).toBe('TX6');
-    expect(status.context?.targetCallsign).toBeUndefined();
-    expect(operator.isTransmitting).toBe(false);
+    expect(status.currentSlot).toBe('TX3');
+    expect(status.context?.targetCallsign).toBe('JA1AAA');
+    expect(status.context?.reportReceived).toBe(-12);
+    expect(operator.isTransmitting).toBe(true);
+    expect(getCurrentTransmission(pluginManager, operator.config.id)).toBe('JA1AAA BG7XTV R-18');
+    expect(records).toHaveLength(1);
 
     await pluginManager.shutdown();
   });
@@ -4557,6 +4567,8 @@ describe('PluginManager standard-qso late re-decision', () => {
       { message: 'BG7XTV <...> RR73', snr: -8, freq: 1502 },
       { message: 'BG7XTV <...> -01', snr: -10, freq: 1502 },
       { message: 'BG7XTV <...> R-05', snr: -7, freq: 1502 },
+      { message: 'N1AAA RR73; BG7XTV <...> -12', snr: -7, freq: 1502 },
+      { message: '<...> K2BBB/13 RR73', snr: -8, freq: 1502 },
     ]));
 
     const status = pluginManager.getOperatorRuntimeStatus(operator.config.id);

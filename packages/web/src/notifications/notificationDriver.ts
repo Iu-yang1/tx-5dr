@@ -1,5 +1,5 @@
 import type { QSORecord } from '@tx5dr/contracts';
-import { formatFrequencyMHz } from '../utils/frequencyMHz';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import { createLogger } from '../utils/logger';
 
 const logger = createLogger('NotificationDriver');

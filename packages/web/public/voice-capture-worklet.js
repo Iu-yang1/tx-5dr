@@ -1,3 +1,4 @@
+/* global AudioWorkletProcessor, registerProcessor, sampleRate, currentTime */
 class VoiceCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();

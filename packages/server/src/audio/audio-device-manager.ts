@@ -371,10 +371,10 @@ export class AudioDeviceManager {
       return this.refreshInFlight;
     }
 
-    this.refreshInFlight = Promise.resolve().then(() => {
+    this.refreshInFlight = Promise.resolve().then(async () => {
       const observedAt = Date.now();
       logger.debug('Refreshing audio device registry');
-      const rawDevices = this.getRtAudioDevices();
+      const rawDevices = isAndroidBridgeRuntime() ? [] : await this.getRtAudioDevices();
       logger.debug(`Audify returned ${rawDevices.length} devices`);
       rawDevices.forEach((device: any, index: number) => {
         logger.debug(`Device ${index}: id=${device.id}, name=${device.name}, inputCh=${device.inputChannels}, outputCh=${device.outputChannels}, sampleRate=${device.preferredSampleRate}`);
@@ -530,21 +530,22 @@ export class AudioDeviceManager {
       if (byHardwareId) return byHardwareId;
     }
 
-    // A cached numeric ID is not an identity. Prefer the live unique named
-    // endpoint after re-enumeration, rather than projecting a stale registry row.
+    // A saved numeric ID is not an identity: after re-enumeration (sleep/wake,
+    // USB replug) it can survive only as a stale registry row. Prefer the live
+    // endpoint with the configured name over that cached row.
     const byId = configuredDeviceId
       ? devices.find((device) => device.id === configuredDeviceId)
       : undefined;
-    if (byId && byId.availability !== 'cached'
-      && (!configuredDeviceName || byId.name === configuredDeviceName)) {
+    const byIdMatchesName = Boolean(byId && (!configuredDeviceName || byId.name === configuredDeviceName));
+    if (byId && byIdMatchesName && byId.availability !== 'cached') {
       return byId;
     }
     if (configuredDeviceName && !configuredHardwareId) {
-      const liveMatches = this.findDevicesByName(devices, configuredDeviceName)
-        .filter(device => device.availability !== 'cached');
-      if (liveMatches.length === 1) return liveMatches[0];
+      const liveByName = this.findDevicesByName(devices, configuredDeviceName)
+        .filter((device) => device.availability !== 'cached');
+      if (liveByName.length === 1) return liveByName[0];
     }
-    if (byId && (!configuredDeviceName || byId.name === configuredDeviceName)) {
+    if (byId && byIdMatchesName) {
       return byId;
     }
 
@@ -881,8 +882,8 @@ export class AudioDeviceManager {
       throw this.createUnavailableConfiguredDeviceError(direction, deviceName, registeredDevice?.availability);
     }
 
-    // An explicit ID-only legacy selection that no longer exists is missing,
-    // not a request for the OS default (which could route TX to speakers).
+    // A legacy ID-only selection that no longer exists is missing, not a
+    // request for the OS default: that could route TX audio to the speakers.
     if (requestedDeviceId) {
       throw this.createUnavailableConfiguredDeviceError(direction, requestedDeviceId);
     }
@@ -1108,12 +1109,12 @@ export class AudioDeviceManager {
     };
   }
 
-  private createRtAudioInstance(): RtAudioInstance {
+  private createRtAudioInstance(): Promise<RtAudioInstance> {
     return createRtAudioInstance({ logger, purpose: 'audio-device-enumeration' });
   }
 
-  private getRtAudioDevices(): any[] {
-    const rtAudio = this.createRtAudioInstance();
+  private async getRtAudioDevices(): Promise<any[]> {
+    const rtAudio = await this.createRtAudioInstance();
     return rtAudio.getDevices();
   }
 

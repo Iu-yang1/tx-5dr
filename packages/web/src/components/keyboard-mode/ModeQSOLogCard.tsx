@@ -22,6 +22,7 @@ import { useWSEvent } from '../../hooks/useWSEvent';
 import type { QSORecord } from '@tx5dr/contracts';
 import { openLogbookWindow } from '../../utils/windowManager';
 import type { QsoDraftStore } from '../../store/qsoDraftStore';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('ModeQSOLogCard');
 
@@ -45,7 +46,6 @@ function createInitialFormData(defaultReport: string): QSOFormData {
   };
 }
 
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 
 export interface ModeQSOLogCardProps {
   /** ADIF mode written to new/edited QSOs and shown for new ones, e.g. `CW`. */

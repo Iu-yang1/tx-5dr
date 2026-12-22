@@ -1,4 +1,3 @@
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Card,
@@ -22,6 +21,7 @@ import { createLogger } from '../../utils/logger';
 import { api, getDisplayMode } from '@tx5dr/core';
 import { useWSEvent } from '../../hooks/useWSEvent';
 import type { QSORecord } from '@tx5dr/contracts';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import { openLogbookWindow } from '../../utils/windowManager';
 import { QrzCallsignLink } from '../common/QrzCallsignLink';
 

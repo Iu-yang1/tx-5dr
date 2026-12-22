@@ -7,6 +7,7 @@ import { getGridBounds, sanitizeGridInput } from '@tx5dr/contracts';
 import { FT8MessageParser } from '../parser/ft8-message-parser.js';
 import ctyCsvText from './cty-data.js';
 import { CtyIndex, parseCTYCsv, type CtyLookupRecord } from './cty.js';
+import { runtimeCtyCsvText } from './cty-runtime.js';
 import { CTY_ENTITY_METADATA } from './cty-metadata.js';
 
 // 中文地名映射表
@@ -690,8 +691,8 @@ class ChinaCallsignParser {
       return null;
     }
 
-    // 解析呼号结构
-    const match = callsign.match(/^B([GHIDABCEFKL])([0-9])([A-Z]{2,3})$/);
+    // 解析呼号结构；电台类型只由 CHINA_STATION_TYPES 判定，避免两处列表不一致
+    const match = callsign.match(/^B([A-Z])([0-9])([A-Z]{2,3})$/);
     if (!match) {
       return null;
     }
@@ -709,23 +710,13 @@ class ChinaCallsignParser {
       return null;
     }
 
-    // 验证后缀是否在有效范围内
-    const isValidSuffix = regionInfo.suffixRanges.some(range => {
-      const suffixUpper = suffix.toUpperCase();
-      return suffixUpper >= range.start && suffixUpper <= range.end;
-    });
-
-    if (!isValidSuffix) {
+    // Suffix ranges are defined by their two-letter prefix (e.g. AA-FZ covers AAA-FZZ).
+    const suffixPrefix = suffix.slice(0, 2).toUpperCase();
+    const provinceIndex = regionInfo.suffixRanges.findIndex(
+      range => suffixPrefix >= range.start && suffixPrefix <= range.end,
+    );
+    if (provinceIndex === -1) {
       return null;
-    }
-
-    // 根据后缀范围确定具体省份
-    let provinceIndex = 0;
-    for (const range of regionInfo.suffixRanges) {
-      if (suffix.toUpperCase() >= range.start && suffix.toUpperCase() <= range.end) {
-        break;
-      }
-      provinceIndex++;
     }
 
     const province = regionInfo.provinces[provinceIndex];
@@ -960,7 +951,7 @@ class DXCCIndex {
   private index?: CtyIndex;
 
   private get ctyIndex(): CtyIndex {
-    return this.index ??= new CtyIndex(parseCTYCsv(ctyCsvText), 'bigcty-runtime');
+    return this.index ??= new CtyIndex(parseCTYCsv(runtimeCtyCsvText), 'bigcty-runtime');
   }
 
   private readonly entityLRU = new LRU<string, DXCCResolutionResult>(5000);
@@ -1367,16 +1358,10 @@ function toDegrees(radians: number): number {
  * @returns 位置信息
  */
 export function parseFT8LocationInfo(message: string): FT8LocationInfo {
-  const senderCallsign = FT8MessageParser.parseDecodedSenderCallsign(message);
-  const callsignInfo = senderCallsign ? getCallsignInfo(senderCallsign) : undefined;
-
+  const sender = FT8MessageParser.parseDecodedSender(message);
+  if (!sender) return {};
+  const callsignInfo = getCallsignInfo(sender.callsign);
   if (!callsignInfo) return {};
-
-  const parsedMessage = FT8MessageParser.parseMessage(message);
-  const grid = (parsedMessage.type === 'cq' || parsedMessage.type === 'call')
-    && parsedMessage.senderCallsign === senderCallsign
-    ? parsedMessage.grid
-    : undefined;
 
   return {
     callsign: callsignInfo.callsign,
@@ -1388,7 +1373,7 @@ export function parseFT8LocationInfo(message: string): FT8LocationInfo {
     state: callsignInfo.state,
     stateConfidence: callsignInfo.stateConfidence,
     entityCode: callsignInfo.entityCode,
-    grid,
+    grid: sender.grid,
   };
 }
 

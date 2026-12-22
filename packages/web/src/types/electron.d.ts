@@ -32,7 +32,7 @@ interface VoicePttShortcutConfigPayload {
   preset: VoicePttShortcutPreset;
 }
 
-interface VoicePttShortcutCommandPayload {
+export interface VoicePttShortcutCommandPayload {
   type: 'keydown' | 'keyup';
   code: string;
   key: string;
@@ -184,6 +184,7 @@ interface ElectronAPI {
     }): Promise<{ canceled: boolean; filePath?: string }>;
   };
   app?: {
+    ft8Activity?(action: 'probe' | 'preview' | 'stop' | 'update', snapshot?: import('../notifications/ft8Activity').Snapshot): Promise<number>;
     getVersion?(): Promise<string>;
     getBuildInfo?(): Promise<unknown>;
     quit?(): Promise<void>;
@@ -213,6 +214,8 @@ interface ElectronAPI {
     openSpectrumWindow?(): Promise<void>;
     onSpectrumWindowClosed?(callback: () => void): () => void;
     getZoomFactor?(): number;
+    /** Native window corner radius in points (macOS desktop app), or null. */
+    getCornerRadius?(): number | null;
   };
   shell?: {
     openExternal?(url: string): Promise<void>;

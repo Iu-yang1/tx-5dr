@@ -226,7 +226,7 @@ yarn package:deb     # Server deb package (requires fpm)
 
 ```bash
 sudo apt-get install -y \
-  libasound2-dev libpulse-dev libhamlib-dev \
+  libasound2-dev libpulse-dev \
   build-essential python3-dev pkg-config \
   libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
 ```
@@ -291,3 +291,5 @@ TX-5DR relies on several native Node.js addons for real-time radio operation. Mo
 ## License
 
 GNU General Public License v3.0 — see [LICENSE](LICENSE).
+
+The plugin SDK packages are released under the MIT license so third-party plugins can use any license: `@tx5dr/plugin-api`, `create-tx5dr-plugin`, `@tx5dr/core`, `@tx5dr/contracts` and `@tx5dr/rigctld-server`. Each carries its own `LICENSE` file.

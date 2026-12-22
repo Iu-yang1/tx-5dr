@@ -342,6 +342,47 @@ describe('Hamlib automation recovery', () => {
     expect(operator.isTransmitting).toBe(false);
   });
 
+  it('refuses to arm an operator while a transmit fault holds transmission', async () => {
+    let holdReason: string | null = 'unacknowledged transmit fault';
+    const { manager } = createManager({
+      logBook: { id: 'log', name: 'Held', provider: { hasWorkedCallsign: vi.fn().mockResolvedValue(false) } },
+      getTransmitHoldReason: () => holdReason,
+    });
+    await manager.addOperator({ id: 'op-held', myCallsign: 'N0CALL', myGrid: 'AA00', frequency: 1500, transmitCycles: [0] });
+    const operator = manager.getOperator('op-held')!;
+
+    expect(() => manager.startOperator('op-held')).toThrow(expect.objectContaining({
+      userMessageKey: 'radio:txFault.transmitHeld',
+    }));
+    expect(operator.isTransmitting).toBe(false);
+
+    holdReason = null;
+    manager.startOperator('op-held');
+    expect(operator.isTransmitting).toBe(true);
+  });
+
+  it('keeps an active operator armed while a transmit hold drops queued frames', async () => {
+    let holdReason: string | null = null;
+    const { manager, eventEmitter } = createManager({
+      logBook: { id: 'log', name: 'Held', provider: { hasWorkedCallsign: vi.fn().mockResolvedValue(false) } },
+      getTransmitHoldReason: () => holdReason,
+    });
+    await manager.addOperator({ id: 'op-held-active', myCallsign: 'N0CALL', myGrid: 'AA00', frequency: 1500, transmitCycles: [0] });
+    const operator = manager.getOperator('op-held-active')!;
+    manager.start();
+    manager.startOperator(operator.config.id);
+
+    holdReason = 'unacknowledged transmit fault';
+    eventEmitter.emit('requestTransmit', { operatorId: operator.config.id, transmission: 'CQ N0CALL AA00' } as any);
+    expect(operator.isTransmitting).toBe(true);
+    expect((manager as any).pendingTransmissions).toHaveLength(0);
+
+    holdReason = null;
+    eventEmitter.emit('requestTransmit', { operatorId: operator.config.id, transmission: 'CQ N0CALL AA00' } as any);
+    expect((manager as any).pendingTransmissions).toHaveLength(1);
+    manager.stop();
+  });
+
   it('accepts an explicit start during recovery while maintenance still withholds frames', async () => {
     const { manager, operator, eventEmitter } = await recoveryFixture();
     expect(() => manager.startOperator(operator.config.id)).not.toThrow();
@@ -1066,6 +1107,24 @@ describe('RadioOperatorManager same transmission guard', () => {
 describe('RadioOperatorManager decode AP context selection', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('keeps full active targets and local calls for hash lookup independently of AP', async () => {
+    const { manager } = createManager({ logBook: { id: 'log-1', name: 'Test Log', provider: {} } });
+    await addBasicOperator(manager, 'op1', 'W3CCC');
+    const idle = await addBasicOperator(manager, 'op2', 'N1AAA');
+    manager.setPluginManager({
+      getOperatorRuntimeStatus: vi.fn((id: string) => id === 'op1' ? {
+        currentSlot: 'TX1', context: { targetCallsign: 'k2bbb/13' },
+        streams: [{ targetCallsign: 'K2BBB/13' }, { targetCallsign: 'K2DDD' }, { targetCallsign: '<...>' }],
+      } : { currentSlot: 'TX6', context: { targetCallsign: 'K2EEE' } }),
+    } as any);
+    manager.start();
+    const expected = [{ myCall: 'W3CCC', dxCall: 'K2BBB/13' }, { myCall: 'W3CCC', dxCall: 'K2DDD' }, { myCall: 'N1AAA' }];
+    expect(manager.getFt8HashHints()).toEqual(expected);
+    expect(manager.getDecodeApContext(createSlotInfo(MODES.FT8.slotMs))).toBeUndefined();
+    idle.stop();
+    expect(manager.getFt8HashHints()).toEqual(expected);
   });
 
   it('returns a TX3/TX4 AP context only for RX-cycle automated operators', async () => {

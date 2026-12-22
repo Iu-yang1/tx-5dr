@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON(inputs.windows_only && '[{"os":"windows-2022","platform":"win32","arch":"x64","artifact_name":"tx-5dr-windows-x64"}]' || '[{"os":"windows-2022","platform":"win32","arch":"x64","artifact_name":"tx-5dr-windows-x64"},{"os":"macos-latest","platform":"darwin","arch":"arm64","artifact_name":"tx-5dr-macos-arm64"},{"os":"macos-15-intel","platform":"darwin","arch":"x64","artifact_name":"tx-5dr-macos-x64"},{"os":"ubuntu-24.04","platform":"linux","arch":"x64","artifact_name":"tx-5dr-linux-x64"},{"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","artifact_name":"tx-5dr-linux-arm64"}]') }}
+          ${{ fromJSON(inputs.windows_only && '[{"os":"windows-2022","platform":"win32","arch":"x64","artifact_name":"tx-5dr-windows-x64"}]' || '[{"os":"windows-2022","platform":"win32","arch":"x64","artifact_name":"tx-5dr-windows-x64"},{"os":"xcode-27","platform":"darwin","arch":"arm64","artifact_name":"tx-5dr-macos-arm64"},{"os":"macos-15-intel","platform":"darwin","arch":"x64","artifact_name":"tx-5dr-macos-x64"},{"os":"ubuntu-24.04","platform":"linux","arch":"x64","artifact_name":"tx-5dr-linux-x64"},{"os":"ubuntu-24.04-arm","platform":"linux","arch":"arm64","artifact_name":"tx-5dr-linux-arm64"}]') }}
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -100,6 +100,18 @@ jobs:
 
       - name: Packaging unit tests
         run: node --test scripts/tests/runtime-dependency-closure.test.mjs scripts/tests/tauri-fork-runtime.test.mjs scripts/tests/find-packaged-resources.test.mjs scripts/tests/app-packaging-audit.test.mjs scripts/tests/desktop-release-manifest.test.mjs scripts/tests/windows-installer-hooks.test.mjs
+      - name: Require the FT8 SDK for the Apple Silicon package
+        if: matrix.platform == 'darwin' && matrix.arch == 'arm64'
+        run: |
+          echo 'TX5DR_FT8_ACTIVITY=required' >> "$GITHUB_ENV"
+          bash scripts/test-macos-activity.sh
+
+      # Fork releases use the existing GitHub-only, ad-hoc signed macOS packaging policy.
+      # Developer ID credentials are not required; the bundle and extension signatures
+      # are verified below, including the packaged archive.
+      # build-app-local-ci.mjs prepares channel-specific app metadata, builds and
+      # verifies the canonical distribution before staging or packaging.
+
       - name: Prepare portable Node runtime and MSVC CRT
         shell: bash
         run: |
@@ -269,6 +281,25 @@ jobs:
           fi
 
           ls -lh release-artifacts/
+
+      - name: Verify FT8 in the application and updater archive
+        if: matrix.platform == 'darwin' && matrix.arch == 'arm64'
+        env:
+          REQUIRE_DEVELOPER_ID: 'false'
+        run: |
+          set -euo pipefail
+          app=packages/tauri-app/src-tauri/target/release/bundle/macos/TX-5DR.app
+          node scripts/check-macos-live-activity.mjs "$app"
+          unpack=$(mktemp -d)
+          tar -xzf release-artifacts/*-macos-arm64.app.tar.gz -C "$unpack"
+          node scripts/check-macos-live-activity.mjs "$unpack/TX-5DR.app"
+          for file in Frameworks/libFT8.dylib PlugIns/RadioWidget.appex/Contents/MacOS/RadioWidget; do
+            cmp "$app/Contents/$file" "$unpack/TX-5DR.app/Contents/$file"
+          done
+          if [[ "$REQUIRE_DEVELOPER_ID" == true ]]; then
+            spctl --assess --type execute --verbose "$app"
+            xcrun stapler validate "$app"
+          fi
 
       - name: Upload artifacts (attempt 1)
         id: upload_artifacts_attempt_1

@@ -21,7 +21,10 @@ function optionsFor(request: DecodeRequest, id: string): SessionOptions {
     throw new Error('ft8rs requires an FT8 receiver and UTC slot');
   }
   const preset = resolveFt8rsPreset(receiver)!;
+  const hints = request.ft8HashHints ?? [];
+  const hashCalls = [...new Set(hints.flatMap(({ myCall, dxCall }) => dxCall ? [myCall, dxCall] : [myCall]))];
   const options = {
+    hashCalls,
     sessionId: id, slotUtcSeconds: request.slotUtcSeconds,
     streamId: request.decodeStreamId,
     decodeDepth: preset.decodeDepth,

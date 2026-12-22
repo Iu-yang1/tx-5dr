@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { createLogger } from '../../utils/logger';
 import { api, getDisplayMode } from '@tx5dr/core';
 import type { DigitalRadioEngineEvents, QSORecord } from '@tx5dr/contracts';
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import { QrzCallsignLink } from '../common/QrzCallsignLink';
 
 const logger = createLogger('VoiceRecentQSOList');

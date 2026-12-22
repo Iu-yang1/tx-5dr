@@ -653,6 +653,7 @@ function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+process.once('disconnect', shutdown);
 
 process.on('uncaughtException', (err) => {
   writeFileLog('ERROR', ['[client-tools] uncaught exception:', err]);

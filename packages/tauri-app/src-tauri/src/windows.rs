@@ -11,6 +11,7 @@ use crate::bridge_policy::{
     capabilities_for, classify_station_navigation, NavigationDecision, SenderKind, WindowBridgeMeta,
     DESKTOP_BRIDGE_VERSION,
 };
+use crate::locale::AppLanguage;
 use crate::state::AppState;
 
 const BRIDGE_SHIM_TEMPLATE: &str = include_str!("../assets/bridge-shim.js");
@@ -78,7 +79,11 @@ fn apply_platform_window_defaults<'a>(
                 PageLoadEvent::Started => {
                     let _ = window.set_zoom(factor);
                 }
-                PageLoadEvent::Finished => crate::zoom::apply_to_window(&window, factor),
+                PageLoadEvent::Finished => {
+                    crate::zoom::apply_to_window(&window, factor);
+                    #[cfg(target_os = "macos")]
+                    crate::window_corners::push(&window, true);
+                }
             }
         });
     }
@@ -193,6 +198,65 @@ fn enable_linux_media(window: &WebviewWindow) {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn enable_linux_media(_window: &WebviewWindow) {}
 
+// A terminated main renderer leaves a permanently blank window while the
+// station keeps running (#67). macOS reports it through
+// Builder::on_web_content_process_terminate (see lib.rs); Linux and Windows
+// are subscribed here on the native WebView.
+#[cfg(target_os = "linux")]
+fn watch_main_renderer_exit(window: &WebviewWindow) {
+    let app = window.app_handle().clone();
+    let _ = window.with_webview(move |webview| {
+        use webkit2gtk::WebViewExt;
+        webview.inner().connect_web_process_terminated(move |_, reason| {
+            eprintln!("Main WebView terminated: {reason:?}");
+            queue_main_renderer_recovery(&app);
+        });
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn watch_main_renderer_exit(window: &WebviewWindow) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        },
+        ProcessFailedEventHandler,
+    };
+
+    let app = window.app_handle().clone();
+    // The COM event source owns the handler for this WebView's lifetime.
+    // Do not capture the controller in its callback or create a COM cycle.
+    if let Err(error) = window.with_webview(move |webview| {
+        let result = (|| -> Result<(), String> {
+            let core = unsafe { webview.controller().CoreWebView2() }.map_err(|e| e.to_string())?;
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                unsafe { args.ProcessFailedKind(&mut kind)? };
+                // A dead browser process cannot be repaired by navigation.
+                // GPU/utility process exits are handled by WebView2 itself.
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                    queue_main_recovery(&app, true);
+                } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    queue_main_renderer_recovery(&app);
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            unsafe { core.add_ProcessFailed(&handler, &mut token) }.map_err(|e| e.to_string())
+        })();
+        if let Err(error) = result {
+            eprintln!("WebView2 process failure subscription failed: {error}");
+        }
+    }) {
+        eprintln!("Unable to access WebView2 process failure subscription: {error}");
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn watch_main_renderer_exit(_window: &WebviewWindow) {}
+
 fn sync_open_stations(app: &AppHandle, active_station_id: Option<String>) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -240,6 +304,7 @@ pub fn create_embedded_main_window(app: &AppHandle, initial_url: Option<String>)
 
     let window = builder.build().map_err(|e| format!("window_build_failed:{e}"))?;
     enable_linux_media(&window);
+    watch_main_renderer_exit(&window);
 
     state.register_window(
         "main".to_string(),
@@ -286,6 +351,8 @@ pub async fn navigate_main_to_embedded(app: &AppHandle, origin: String) -> Resul
     Ok(())
 }
 
+/// Native renderer-exit events can arrive more than once for one failure;
+/// coalesce them and stop automatic recovery if the renderer keeps dying.
 fn claim_renderer_recovery(last: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
     if last.is_some_and(|previous| now.saturating_duration_since(previous).as_secs() < 60) {
         return false;
@@ -299,15 +366,19 @@ pub fn queue_main_renderer_recovery(app: &AppHandle) {
 }
 
 fn queue_main_recovery(app: &AppHandle, recreate: bool) {
-    let Some(state) = app.try_state::<AppState>() else { return; };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
     if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
         return;
     }
-    let allowed = state.last_renderer_recovery.lock()
+    let allowed = state
+        .last_renderer_recovery
+        .lock()
         .map(|mut last| claim_renderer_recovery(&mut last, std::time::Instant::now()))
         .unwrap_or(false);
     if !allowed {
-        eprintln!("Repeated main renderer termination; use tray recovery");
+        eprintln!("Repeated main renderer termination; use the tray to recover the main window");
         return;
     }
     let app = app.clone();
@@ -318,6 +389,8 @@ fn queue_main_recovery(app: &AppHandle, recreate: bool) {
     });
 }
 
+/// Reloads the main window against the running station. A renderer exit is
+/// not a backend failure: never restart the radio server from here.
 async fn reload_ready_main_after_renderer_exit(app: &AppHandle, recreate: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     if state.is_quitting.load(Ordering::SeqCst) || app.get_webview_window("main").is_none() {
@@ -327,8 +400,11 @@ async fn reload_ready_main_after_renderer_exit(app: &AppHandle, recreate: bool) 
     if info.get("status").and_then(Value::as_str) != Some("ready") {
         return Err("embedded_station_not_ready".to_string());
     }
-    let origin = info.get("webUrl").and_then(Value::as_str)
-        .ok_or_else(|| "station_origin_unavailable".to_string())?.to_string();
+    let origin = info
+        .get("webUrl")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "station_origin_unavailable".to_string())?
+        .to_string();
     if state.is_quitting.load(Ordering::SeqCst) {
         return Ok(());
     }
@@ -338,19 +414,20 @@ async fn reload_ready_main_after_renderer_exit(app: &AppHandle, recreate: bool) 
     navigate_main_to_embedded(app, origin).await
 }
 
-// Browser failure invalidates controls sharing the embedded data directory.
-// Close those controls, wait until their native handles and registrations have
-// gone away, then create the main window against the existing supervisor.
+// A browser-process failure invalidates every control sharing the embedded
+// data directory. Close those controls, wait until their native handles and
+// registrations are gone, then create the main window again against the
+// existing supervisor.
 async fn recreate_embedded_webviews(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let labels: Vec<String> = app.webview_windows().into_iter()
-        .filter_map(|(label, window)| {
-            let embedded = state.get_window_meta(&label).is_some_and(|meta| meta.kind != SenderKind::Remote);
-            if embedded || label == "main" {
-                Some((label, window))
-            } else {
-                None
-            }
+    let labels: Vec<String> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| {
+            label == "main"
+                || state
+                    .get_window_meta(label)
+                    .is_some_and(|meta| meta.kind != SenderKind::Remote)
         })
         .map(|(label, window)| window.destroy().map(|_| label).map_err(|e| e.to_string()))
         .collect::<Result<_, _>>()?;
@@ -358,7 +435,10 @@ async fn recreate_embedded_webviews(app: &AppHandle) -> Result<(), String> {
         if state.is_quitting.load(Ordering::SeqCst) {
             return Err("desktop_shutting_down".into());
         }
-        if labels.iter().all(|label| app.get_webview_window(label).is_none() && state.get_window_meta(label).is_none()) {
+        if labels
+            .iter()
+            .all(|label| app.get_webview_window(label).is_none() && state.get_window_meta(label).is_none())
+        {
             create_embedded_main_window(app, None)?;
             return Ok(());
         }
@@ -367,8 +447,8 @@ async fn recreate_embedded_webviews(app: &AppHandle) -> Result<(), String> {
     Err("webview_destroy_timeout".into())
 }
 
-// Explicit user recovery: reuse a healthy radio server, only start it again
-// when Supervisor reports an unavailable embedded station.
+/// Explicit recovery from the tray / app menu: reuse a healthy station and
+/// only start it again when the supervisor reports it unavailable.
 pub async fn recover_main_window(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut info = state.supervisor.get_json("/embedded/status").await?;
@@ -378,8 +458,11 @@ pub async fn recover_main_window(app: &AppHandle) -> Result<(), String> {
     if info.get("status").and_then(Value::as_str) != Some("ready") {
         return Err("embedded_station_not_ready".to_string());
     }
-    let origin = info.get("webUrl").and_then(Value::as_str)
-        .ok_or_else(|| "station_origin_unavailable".to_string())?.to_string();
+    let origin = info
+        .get("webUrl")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "station_origin_unavailable".to_string())?
+        .to_string();
     ensure_main_window_visible(app).await?;
     if navigate_main_to_embedded(app, origin.clone()).await.is_ok() {
         return Ok(());
@@ -845,7 +928,8 @@ fn attach_station_window_events(
                 state.note_station_focused(&label);
             }
         }
-        WindowEvent::CloseRequested { api, .. } => {
+        // macOS closes even the last window normally; ExitRequested keeps the app alive.
+        WindowEvent::CloseRequested { api, .. } if !cfg!(target_os = "macos") => {
             let Some(state) = app_clone.try_state::<AppState>() else {
                 return;
             };
@@ -864,6 +948,9 @@ fn attach_station_window_events(
             }
         }
         WindowEvent::Destroyed => {
+            if label == "main" {
+                tauri::async_runtime::spawn(crate::live_activity::send("stop".into()));
+            }
             if let Some(state) = app_clone.try_state::<AppState>() {
                 state.unregister_window(&label);
                 sync_open_stations(&app_clone, None);
@@ -903,22 +990,26 @@ async fn handle_close_behavior(app: &AppHandle, window_label: &str) {
         return;
     }
 
-    let is_zh = state.locale.starts_with("zh");
     let title = "TX-5DR";
-    let (message, bg_label, quit_label, cancel_label) = if is_zh {
-        (
+    let (message, bg_label, quit_label, cancel_label) = match AppLanguage::from_locale(&state.locale) {
+        AppLanguage::Zh => (
             "关闭主窗口时，是否隐藏到后台继续运行电台服务？",
             "隐藏到后台",
             "完全退出",
             "取消",
-        )
-    } else {
-        (
+        ),
+        AppLanguage::Ja => (
+            "メインウインドウを閉じても、TX-5DR をバックグラウンドで実行し続けますか？",
+            "バックグラウンドで実行",
+            "完全に終了",
+            "キャンセル",
+        ),
+        AppLanguage::En => (
             "Keep TX-5DR running in the background when closing the main window?",
             "Run in Background",
             "Quit Completely",
             "Cancel",
-        )
+        ),
     };
 
     let app_for_dialog = app.clone();
@@ -1000,7 +1091,7 @@ mod renderer_recovery_tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn duplicate_native_events_are_coalesced_across_platforms() {
+    fn duplicate_native_events_are_coalesced() {
         let now = Instant::now();
         let mut last = None;
         assert!(claim_renderer_recovery(&mut last, now));

@@ -8,6 +8,7 @@ import type { AudioSidecarStatusPayload } from '@tx5dr/contracts';
 import { AudioSidecarStatus } from '@tx5dr/contracts';
 import { RadioErrorHistoryModal } from './RadioErrorHistoryModal';
 import { RadioControlPanel } from './RadioControlPanel';
+import { RadioSplitStatusRow } from './RadioSplitStatusRow';
 import { RadioQuickControls } from '../../../radio-capability/RadioQuickControls';
 import { RadioControlPluginToolbar } from './RadioControlPluginToolbar';
 import { TunerCapabilitySurface } from '../../../radio-capability/components/TunerCapability';
@@ -33,6 +34,7 @@ import {
   filterDigitalFrequencyOptions,
   getPresetFrequencyOptionKey,
   resolveOperatingPresetMode,
+  resolveFrequencyMode,
   isAudioMonitorAvailableForInputSignal,
   resolveOperatingStateDisplayFrequency,
   shouldShowFakeFrequencyEntry,
@@ -46,7 +48,7 @@ import {
 } from '../../../realtime/realtimeConnectivity';
 import { resetOperatorsForOperatingStateChange } from '../../../utils/operatorReset';
 import { setRadioFrequencyWithIntent } from '../../../utils/radioFrequencyIntent';
-import { formatFrequencyMHz } from '../../../utils/frequencyMHz';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import {
   loadRealtimeAudioCodecPreference,
   saveRealtimeAudioCodecPreference,
@@ -59,6 +61,7 @@ import {
   type MonitorPlaybackBufferProfile,
 } from '../../../audio/monitorPlaybackBufferPreference';
 import { enumerateVoiceInputDevices, getVoiceInputDeviceId, saveVoiceInputDeviceId, type VoiceInputDevice } from '../../../audio/audioRuntime';
+import { holdCaptureAudioSession, releaseCaptureAudioSession } from '../../../utils/webAudioSession';
 import {
   SOFTWARE_SQUELCH_PREFERENCES,
   loadSoftwareSquelchPreference,
@@ -76,6 +79,7 @@ const FREQUENCY_SELECT_MAX_WIDTH_PX = 280;
 const MODE_SELECT_MIN_WIDTH_PX = 92;
 const MODE_SELECT_MAX_WIDTH_PX = 160;
 const CUSTOM_FREQUENCY_ACTION_KEY = '__custom__';
+const EDIT_FREQUENCY_PRESETS_ACTION_KEY = '__edit_frequency_presets__';
 const CURRENT_CUSTOM_FREQUENCY_KEY = '__custom_frequency__';
 const CUSTOM_BAND = 'custom';
 const VOICE_TX_BUFFER_PROFILES: VoiceTxBufferProfile[] = [
@@ -169,8 +173,15 @@ interface FrequencyOption {
   mode: string;
   radioMode?: string; // 电台调制模式，如 USB, LSB
 }
+const MICROPHONE_PERMISSION_PROBE_SESSION = 'microphone-permission-probe';
 const MAIN_SELECT_TRIGGER_CLASS = 'h-10 min-h-10 min-w-0 rounded-lg border-0 bg-transparent font-bold text-lg shadow-none transition-all duration-200 hover:bg-default/40';
 const MAIN_SELECT_POPOVER_CLASS = 'w-auto min-w-(--trigger-width)';
+// Compact rows for the frequency/mode lists: the HeroUI defaults (36px rows,
+// 4px gaps) made a full preset list fill the viewport.
+const MAIN_SELECT_LIST_CLASS = '[&>*+*]:mt-0.5';
+const MAIN_SELECT_ITEM_CLASS = 'min-h-8 py-1';
+/** The frequency list scrolls past this height instead of filling the viewport. */
+const FREQUENCY_SELECT_MAX_HEIGHT_PX = 360;
 
 /** Frequency/mode select indicator: never rotates (as before), shows a spinner while loading. */
 const MainSelectIndicator: React.FC<{ isLoading: boolean }> = ({ isLoading }) => (
@@ -597,6 +608,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
   const { operators } = useOperators();
   const radioConnection = useRadioConnectionState();
   const radioMode = useRadioModeState();
+  const frequencyMode = resolveFrequencyMode(radioMode.engineMode, radioMode.currentMode?.name);
   const { pttStatus, tuneToneStatus, voicePttLock, txFault } = usePTTState();
   const txFaultShown = txFault.active || (pttStatus.isTransmitting && pttStatus.phase === 'unknown');
   const { dispatch: radioDispatch } = useRadioActions();
@@ -608,6 +620,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
   const isOperator = useHasMinRole(UserRole.OPERATOR);
   const canUseAuthenticatedRest = !authState.authEnabled || Boolean(authState.jwt);
   const canSetFrequency = useCan('execute', 'RadioFrequency');
+  const canManageFrequencyPresets = useCan('update', 'SettingsFrequencyPresets');
   const canSwitchMode = useCan('execute', 'ModeSwitch');
   const canStartStopEngine = useCan('execute', 'Engine');
   const canControlRadio = useCan('execute', 'RadioControl');
@@ -716,6 +729,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
       let devices = await enumerateVoiceInputDevices();
       // Device labels are hidden until microphone permission has been granted.
       if (devices.length === 0 || devices.every((device) => !device.label)) {
+        holdCaptureAudioSession(MICROPHONE_PERMISSION_PROBE_SESSION);
         try {
           const permissionProbe = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
           permissionProbe.getTracks().forEach((track) => track.stop());
@@ -724,6 +738,9 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
           setVoiceInputDeviceError(error instanceof DOMException && error.name === 'NotAllowedError'
             ? t('voiceTx.microphonePermissionDenied')
             : t('voiceTx.microphoneUnavailable'));
+        } finally {
+          // The probe's capture must not leave monitor playback on the earpiece.
+          releaseCaptureAudioSession(MICROPHONE_PERMISSION_PROBE_SESSION);
         }
       }
       setVoiceInputDevices(devices);
@@ -760,6 +777,10 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
 
   // 自定义频率相关状态
   const [isCustomFrequencyModalOpen, setIsCustomFrequencyModalOpen] = useState(false);
+  useEffect(() => {
+    setIsCustomFrequencyModalOpen(false);
+    setSdrConfirmPending(null);
+  }, [frequencyMode, activeProfile?.id]);
   const [customFrequencyInput, setCustomFrequencyInput] = useState('');
   const [customFrequencyError, setCustomFrequencyError] = useState('');
   const [isSettingCustomFrequency, setIsSettingCustomFrequency] = useState(false);
@@ -1172,11 +1193,12 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
         return;
       }
 
-      setIsLoadingFrequencies(true);
+      if (requestId === requestSequence) setIsLoadingFrequencies(true);
 
       try {
         const response = await api.getPresetFrequencies();
 
+        if (requestId !== requestSequence) return;
         if (response.success && Array.isArray(response.presets)) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const frequencyOptions: FrequencyOption[] = response.presets.map((preset: any) => ({
@@ -1193,7 +1215,9 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
           logger.error('Failed to load frequencies: invalid response format', response);
         }
       } catch (error) {
-        logger.error('Failed to load preset frequencies:', error);
+        if (requestId === requestSequence) {
+          logger.error('Failed to load preset frequencies:', error);
+        }
       } finally {
         if (requestId === requestSequence) setIsLoadingFrequencies(false);
       }
@@ -1562,7 +1586,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
 
   // 处理自定义频率确认
   const handleCustomFrequencyConfirm = async () => {
-    if (!canWriteFrequency) return;
+    if (!canWriteFrequency || !frequencyMode) return;
 
     const result = parseFrequencyInput(customFrequencyInput);
     if (!result || result.error) {
@@ -1580,7 +1604,8 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
     try {
       const response = await setRadioFrequencyWithIntent({
         frequency: frequency,
-        mode: radioMode.currentMode?.name || 'FT8',
+        mode: frequencyMode,
+        expectedMode: frequencyMode,
         band: t('frequency.custom'),
         description: `${formatFrequencyDisplay(frequency)} MHz (${t('frequency.custom')})`
       });
@@ -1596,7 +1621,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
         setCurrentFrequency(String(frequency));
         setCustomFrequencyOption(buildCurrentCustomFrequencyOption(
           frequency,
-          radioMode.currentMode?.name || 'FT8',
+          frequencyMode,
           t('frequency.custom'),
         ));
 
@@ -1749,6 +1774,18 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
     const selectedFrequencyKey = Array.from(keys)[0] as string;
     if (!selectedFrequencyKey) return;
 
+    if (selectedFrequencyKey === EDIT_FREQUENCY_PRESETS_ACTION_KEY) {
+      if (canManageFrequencyPresets) {
+        window.dispatchEvent(new CustomEvent('openSettingsModal', {
+          detail: {
+            tab: 'frequency_presets',
+            ...(frequencyMode ? { frequencyPresetMode: frequencyMode } : {}),
+          },
+        }));
+      }
+      return;
+    }
+
     // 检查是否选择了自定义频率选项
     if (selectedFrequencyKey === CUSTOM_FREQUENCY_ACTION_KEY) {
       setIsCustomFrequencyModalOpen(true);
@@ -1777,6 +1814,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
   };
 
   const executeFrequencySwitch = async (selectedFrequency: FrequencyOption) => {
+    if (!frequencyMode || selectedFrequency.mode !== frequencyMode) return;
     if (!canWriteTargetFrequency(selectedFrequency.frequency)) return;
 
     try {
@@ -1784,12 +1822,11 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
       const params: Parameters<typeof setRadioFrequencyWithIntent>[0] = {
         frequency: selectedFrequency.frequency,
         mode: selectedFrequency.mode,
+        expectedMode: frequencyMode,
+        radioMode: selectedFrequency.radioMode,
         band: selectedFrequency.band,
         description: selectedFrequency.label
       };
-      if (selectedFrequency.radioMode) {
-        params.radioMode = selectedFrequency.radioMode;
-      }
 
       const response = await setRadioFrequencyWithIntent(params);
 
@@ -2353,6 +2390,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
                             <ListBox>
                               <ListBox.Item id="default" textValue={t('voiceTx.systemDefaultMicrophone')}>
                                 {t('voiceTx.systemDefaultMicrophone')}
+                                <ListBox.ItemIndicator />
                               </ListBox.Item>
                               {voiceInputDevices.map((device) => (
                                 <ListBox.Item
@@ -2361,6 +2399,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
                                   textValue={device.label || t('voiceTx.microphoneUnnamed')}
                                 >
                                   {device.label || t('voiceTx.microphoneUnnamed')}
+                                  <ListBox.ItemIndicator />
                                 </ListBox.Item>
                               ))}
                             </ListBox>
@@ -2701,7 +2740,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
               placeholder={radioMode.currentMode ? `${radioMode.currentMode.name} ${t('control.frequency')}` : t('control.frequency')}
               value={selectedFrequencyKey || null}
               aria-label={t('control.selectFrequency')}
-              isDisabled={!connection.state.isConnected || isLoadingFrequencies || !canWriteFrequency}
+              isDisabled={!connection.state.isConnected || isLoadingFrequencies || !canWriteFrequency || !frequencyMode}
               onChange={(key) => {
                 if (key != null) void handleFrequencyChange(new Set([key]));
               }}
@@ -2712,16 +2751,22 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
                 </Select.Value>
                 <MainSelectIndicator isLoading={isLoadingFrequencies} />
               </Select.Trigger>
-              <Select.Popover className={MAIN_SELECT_POPOVER_CLASS}>
-                <ListBox>
+              <Select.Popover className={MAIN_SELECT_POPOVER_CLASS} maxHeight={FREQUENCY_SELECT_MAX_HEIGHT_PX}>
+                <ListBox className={MAIN_SELECT_LIST_CLASS}>
                   {filteredFrequencies.map((frequency) => (
-                    <ListBox.Item key={frequency.key} id={frequency.key} textValue={frequency.label}>
+                    <ListBox.Item key={frequency.key} id={frequency.key} textValue={frequency.label} className={MAIN_SELECT_ITEM_CLASS}>
                       {frequency.label}
+                      <ListBox.ItemIndicator />
                     </ListBox.Item>
                   ))}
-                  <ListBox.Item id={CUSTOM_FREQUENCY_ACTION_KEY} textValue={t('frequency.customOption')} className="text-accent">
+                  <ListBox.Item id={CUSTOM_FREQUENCY_ACTION_KEY} textValue={t('frequency.customOption')} className={`${MAIN_SELECT_ITEM_CLASS} text-accent`}>
                     {t('frequency.customOption')}
                   </ListBox.Item>
+                  {canManageFrequencyPresets && (
+                    <ListBox.Item id={EDIT_FREQUENCY_PRESETS_ACTION_KEY} textValue={t('frequency.editPresetsOption')} className={`${MAIN_SELECT_ITEM_CLASS} text-accent`}>
+                      {t('frequency.editPresetsOption')}
+                    </ListBox.Item>
+                  )}
                 </ListBox>
               </Select.Popover>
             </Select>
@@ -2736,7 +2781,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
             <Tooltip delay={0}>
               <Tooltip.Trigger<'span'>
                 render={(props) => <span {...props} />}
-                className="flex items-center px-1 text-warning"
+                className="flex items-center px-1 text-warning-soft-foreground dark:text-warning"
                 role="status"
                 aria-label={frequencyConfirmationWarning}
               >
@@ -2764,14 +2809,16 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
                 <MainSelectIndicator isLoading={isLoadingModes} />
               </Select.Trigger>
               <Select.Popover className={MAIN_SELECT_POPOVER_CLASS}>
-                <ListBox>
+                <ListBox className={MAIN_SELECT_LIST_CLASS}>
                   {modeOptions.map((mode) => (
                     <ListBox.Item
                       key={mode.name}
                       id={mode.name}
                       textValue={getModeDisplayLabel(mode.name)}
+                      className={MAIN_SELECT_ITEM_CLASS}
                     >
                       {getModeDisplayLabel(mode.name)}
+                      <ListBox.ItemIndicator />
                     </ListBox.Item>
                   ))}
                 </ListBox>
@@ -2808,6 +2855,7 @@ export const RadioControl: React.FC<RadioControlProps> = ({ onOpenRadioSettings,
           </div>
         </div>
       </div>
+      {radioMode.engineMode === 'digital' && <RadioSplitStatusRow />}
 
       {/* SDR multi-user frequency switch confirmation */}
       <Modal.Backdrop

@@ -1,6 +1,7 @@
 {
   "name": "@tx5dr/shared-config",
-  "version": "1.0.12",
+  "version": "1.0.13",
+  "license": "GPL-3.0-only",
   "type": "module",
   "private": true,
   "exports": {
@@ -15,6 +16,7 @@
     "test": "echo 'No test needed for shared-config'"
   },
   "devDependencies": {
+    "@eslint/js": "8.57.1",
     "@typescript-eslint/eslint-plugin": "^6.21.0",
     "@typescript-eslint/parser": "^6.21.0",
     "eslint": "^8.57.1",

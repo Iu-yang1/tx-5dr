@@ -34,6 +34,15 @@ describe('locateLiveStation', () => {
 });
 
 describe('buildHeardStations', () => {
+  it('places only the known partial sender and preserves the unknown protocol type', () => {
+    const stations = buildHeardStations(slotPack([
+      frame('<...> JE3GUG PM74'), frame('JA7RL/04 <...> RR73'), frame('<...> BG5DRB 73'),
+    ]), new Set(['BG5DRB']));
+    expect(stations.map(station => station.decode)).toMatchObject([{
+      callsign: 'JE3GUG', messageType: 'unknown', targetCallsign: undefined, location: { precision: 'entity' },
+    }]);
+  });
+
   it('keeps heard stations once per slot and leaves out own and transmitted frames', () => {
     const stations = buildHeardStations(slotPack([
       frame('CQ JA1ABC PM95', { snr: -8 }),
@@ -49,6 +58,32 @@ describe('buildHeardStations', () => {
       .toMatchObject({ messageType: 'cq', snr: -5, location: { precision: 'grid' } });
     expect(stations.find(station => station.decode.callsign === 'DL1ABC')?.decode)
       .toMatchObject({ messageType: 'call', targetCallsign: 'BG5DRB' });
+  });
+
+  it('places the addressed station by its callsign, not by the grid the sender sends', () => {
+    const [station] = buildHeardStations(slotPack([frame('W1AW JA1ABC PM95')]), new Set(['BG5DRB']));
+    expect(station?.decode).toMatchObject({
+      callsign: 'JA1ABC',
+      targetCallsign: 'W1AW',
+      location: { precision: 'grid' },
+      targetLocation: { precision: 'entity' },
+    });
+    expect(station?.decode.targetLocation?.lng).toBeLessThan(-60);
+    expect(buildHeardStations(slotPack([frame('CQ JA1ABC PM95')]), new Set())[0]?.decode.targetLocation).toBeUndefined();
+  });
+
+  it('places the addressed station by the locator it last sent, looked up once per slot', () => {
+    const resolveGrid = vi.fn((callsign: string) => (callsign === 'W1AW' ? 'FN31' : undefined));
+    const stations = buildHeardStations(
+      slotPack([frame('W1AW JA1ABC PM95'), frame('W1AW JA2XYZ PM85'), frame('K1ABC JA3DEF PM74')]),
+      new Set(),
+      resolveGrid,
+    );
+    expect(stations[0]?.decode.targetLocation).toMatchObject({ precision: 'grid' });
+    expect(stations[0]?.decode.targetLocation?.lat).toBeCloseTo(41.5, 0);
+    // Not sent a locator lately: its entity.
+    expect(stations[2]?.decode.targetLocation).toMatchObject({ precision: 'entity' });
+    expect(resolveGrid).toHaveBeenCalledTimes(2);
   });
 });
 

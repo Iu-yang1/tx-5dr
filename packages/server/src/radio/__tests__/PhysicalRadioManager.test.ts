@@ -12,6 +12,8 @@ import { RadioError, RadioErrorCode, RadioErrorSeverity } from '../../utils/erro
 import { RadioConnectionFactory } from '../connections/RadioConnectionFactory.js';
 import { RadioConnectionState, RadioConnectionType } from '../connections/IRadioConnection.js';
 import { getHamlibRigMetadata } from '../connections/hamlib/HamlibMetadata.js';
+import type { RadioCapabilityManager } from '../RadioCapabilityManager.js';
+import type { CapabilityDefinition, RadioCapabilityBindings } from '../capabilities/types.js';
 
 vi.mock('../connections/hamlib/HamlibMetadata.js', () => ({ getHamlibRigMetadata: vi.fn(), listHamlibRigs: vi.fn().mockResolvedValue([]) }));
 
@@ -36,6 +38,7 @@ type TestRadioConnection = {
   getFrequency?: ReturnType<typeof vi.fn>;
   getMode?: ReturnType<typeof vi.fn>;
   setFrequency?: ReturnType<typeof vi.fn>;
+  writeAndReadDial?: ReturnType<typeof vi.fn>;
   setDdsFrequency?: ReturnType<typeof vi.fn>;
   setPTT?: ReturnType<typeof vi.fn>;
   setTuner?: ReturnType<typeof vi.fn>;
@@ -122,6 +125,102 @@ describe('PhysicalRadioManager', () => {
     await expect(manager.getMode()).rejects.toThrow(
       'get mode failed: Optional radio operation unavailable (getMode): Feature not available'
     );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not downgrade capabilities or reconnect when ICOM rejects a command', async () => {
+    const error = new RadioError({ code: RadioErrorCode.INVALID_OPERATION,
+      message: 'ICOM CI-V command rejected', userMessage: 'Radio rejected command',
+      severity: RadioErrorSeverity.WARNING,
+      context: { protocol: 'icom-wlan', commandRejected: true, operation: 'setMode' },
+    });
+    const setMode = vi.fn().mockRejectedValue(error);
+    asTestManager(manager).connection = { setMode };
+    await expect(manager.setMode('USB')).rejects.toThrow('command rejected');
+    expect(send).not.toHaveBeenCalled();
+    expect(manager.getCoreCapabilities().writeRadioMode).toBe(true);
+  });
+
+  it('waits for passive-session resource release before a subsequent session mutation', async () => {
+    const release = createDeferred<void>();
+    const disconnect = vi.fn().mockImplementation(() => release.promise);
+    const access = asTestManager(manager);
+    access.radioActor = null;
+    access.connection = { disconnect, off: vi.fn() };
+    (manager as unknown as { cleanupAfterDisconnect(): void }).cleanupAfterDisconnect();
+    let finished = false;
+    const stopped = manager.disconnect().then(() => { finished = true; });
+    await vi.waitFor(() => expect(disconnect).toHaveBeenCalledTimes(1));
+    expect(finished).toBe(false);
+    release.resolve();
+    await stopped;
+    expect(finished).toBe(true);
+  });
+
+  it('stops capability polling and frequency monitoring on a user-initiated disconnect', async () => {
+    vi.useFakeTimers();
+    try {
+      const readState = vi.fn(async () => ({ supported: true, availability: 'available' as const, value: 7 }));
+      const disposeBindings = vi.fn();
+      const pollingDefinition: CapabilityDefinition = {
+        id: 'level',
+        descriptor: {
+          id: 'level', category: 'audio', valueType: 'number', range: { min: 0, max: 100 },
+          readable: true, writable: false, updateMode: 'polling', pollIntervalMs: 10_000,
+          labelI18nKey: 'test.level', hasSurfaceControl: false,
+        },
+        probeSupport: async () => ({ supported: true, source: 'backend-declared' }),
+        readState,
+      };
+      const bindings: RadioCapabilityBindings = {
+        definitions: [pollingDefinition],
+        groups: [],
+        subscribe: () => disposeBindings,
+      };
+      const getFrequency = vi.fn().mockResolvedValue(14_074_000);
+      const connection = {
+        getType: vi.fn().mockReturnValue(RadioConnectionType.HAMLIB),
+        getCapabilityBindings: () => bindings,
+        isCriticalOperationActive: vi.fn().mockReturnValue(false),
+        getFrequency,
+        setKnownFrequency: vi.fn(),
+        disconnect: vi.fn().mockResolvedValue(undefined),
+        off: vi.fn(),
+      };
+      const testManager = asTestManager(manager);
+      testManager.radioActor = null;
+      testManager.connection = connection;
+      vi.spyOn(manager, 'isConnected').mockReturnValue(true);
+      // The real capability runtime, so its own connection reference and timers are exercised.
+      await (testManager.capabilityManager as unknown as RadioCapabilityManager).onConnected(connection as never);
+      testManager.startFrequencyMonitoring();
+
+      const initialCapabilityReads = readState.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(readState.mock.calls.length).toBeGreaterThan(initialCapabilityReads);
+      expect(getFrequency).toHaveBeenCalled();
+
+      await manager.disconnect('test complete');
+      const capabilityReads = readState.mock.calls.length;
+      const frequencyReads = getFrequency.mock.calls.length;
+
+      expect(connection.disconnect).toHaveBeenCalledTimes(1);
+      expect(disposeBindings).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readState).toHaveBeenCalledTimes(capabilityReads);
+      expect(getFrequency).toHaveBeenCalledTimes(frequencyReads);
+      expect(manager.getCapabilitySnapshot()).toEqual({ descriptors: [], capabilities: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a retired ICOM request error after the mutation gate has finished', () => {
+    asTestManager(manager).handleConnectionError(new RadioError({
+      code: RadioErrorCode.INVALID_STATE, message: 'radio session changed', userMessage: 'Radio session ended',
+      context: { protocol: 'icom-wlan', cancelled: true },
+    }));
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -262,6 +361,70 @@ describe('PhysicalRadioManager', () => {
       type: 'HEALTH_CHECK_FAILED',
       error,
     });
+  });
+
+  it('tolerates transient Hamlib frequency poll failures until the consecutive threshold', async () => {
+    const error = new Error('Hamlib getFrequency failed: Feature not available (-11)');
+    const getFrequency = vi.fn()
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(14_074_000)
+      .mockRejectedValue(error);
+    asTestManager(manager).connection = {
+      getType: vi.fn(() => RadioConnectionType.HAMLIB),
+      getFrequency,
+      setKnownFrequency: vi.fn(),
+    };
+    vi.spyOn(manager, 'isConnected').mockReturnValue(true);
+    const testManager = asTestManager(manager);
+
+    await testManager.checkFrequencyChange();
+    await testManager.checkFrequencyChange();
+    expect(send).not.toHaveBeenCalled();
+
+    // A successful read resets the streak.
+    await testManager.checkFrequencyChange();
+    await testManager.checkFrequencyChange();
+    await testManager.checkFrequencyChange();
+    expect(send).not.toHaveBeenCalled();
+
+    await testManager.checkFrequencyChange();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({ type: 'HEALTH_CHECK_FAILED', error });
+  });
+
+  it('escalates fatal Hamlib host errors from the frequency poll immediately', async () => {
+    const error = new RadioError({
+      code: RadioErrorCode.CONNECTION_LOST,
+      message: 'Hamlib host exited',
+      userMessage: 'Radio connection lost',
+      severity: RadioErrorSeverity.ERROR,
+      context: { hamlibHostFatal: true },
+    });
+    asTestManager(manager).connection = {
+      getType: vi.fn(() => RadioConnectionType.HAMLIB),
+      getFrequency: vi.fn().mockRejectedValue(error),
+      setKnownFrequency: vi.fn(),
+    };
+    vi.spyOn(manager, 'isConnected').mockReturnValue(true);
+
+    await asTestManager(manager).checkFrequencyChange();
+
+    expect(send).toHaveBeenCalledWith({ type: 'HEALTH_CHECK_FAILED', error });
+  });
+
+  it('keeps escalating ICOM WLAN frequency poll failures immediately', async () => {
+    const error = new Error('Get frequency returned null after 3 attempts over 4000ms');
+    asTestManager(manager).connection = {
+      getType: vi.fn(() => RadioConnectionType.ICOM_WLAN),
+      getFrequency: vi.fn().mockRejectedValue(error),
+      setKnownFrequency: vi.fn(),
+    };
+    vi.spyOn(manager, 'isConnected').mockReturnValue(true);
+
+    await asTestManager(manager).checkFrequencyChange();
+
+    expect(send).toHaveBeenCalledWith({ type: 'HEALTH_CHECK_FAILED', error });
   });
 
   it('stores diagnostic details for unsupported capabilities and preserves the first failure', async () => {
@@ -851,7 +1014,7 @@ describe('PhysicalRadioManager', () => {
     expect(getFrequency).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps legacy mode-write success for adapters without mode readback', async () => {
+  it('distinguishes an accepted mode command from a confirmed physical mode', async () => {
     const applyOperatingState = vi.fn().mockResolvedValue({
       frequencyApplied: false,
       modeApplied: true,
@@ -860,10 +1023,8 @@ describe('PhysicalRadioManager', () => {
 
     const result = await manager.applyOperatingState({ mode: 'USB' });
 
-    expect(result).toMatchObject({
-      modeApplied: true,
-      modeConfirmed: true,
-    });
+    expect(result.modeApplied).toBe(true);
+    expect(result.modeConfirmed).toBeUndefined();
   });
 
   it('preserves target-VFO-aware confirmation supplied by the connection', async () => {
@@ -1643,6 +1804,86 @@ describe('PhysicalRadioManager', () => {
     await manager.disconnect('test cleanup');
   });
 
+  describe('slow cold-start connections (#118)', () => {
+    function setupSlowBootstrap(testManager: PhysicalRadioManagerTestAccessor) {
+      const bootstrapGate = createDeferred<void>();
+      const connection: TestRadioConnection = {
+        on: vi.fn(),
+        off: vi.fn(),
+        connect: vi.fn().mockResolvedValue(undefined),
+        disconnect: vi.fn().mockResolvedValue(undefined),
+        isHealthy: vi.fn().mockReturnValue(true),
+        isCriticalOperationActive: vi.fn().mockReturnValue(false),
+        getType: vi.fn().mockReturnValue(RadioConnectionType.HAMLIB),
+        startBackgroundTasks: vi.fn(),
+        setPTT: vi.fn().mockResolvedValue(undefined),
+        setKnownFrequency: vi.fn(),
+        getTunerCapabilities: vi.fn().mockResolvedValue({ supported: false, hasSwitch: false, hasManualTune: false }),
+        applyOperatingState: vi.fn().mockResolvedValue({ frequencyApplied: true, modeApplied: true }),
+        getFrequency: vi.fn().mockResolvedValue(7074000),
+      };
+      vi.spyOn(RadioConnectionFactory, 'create').mockReturnValue(connection as never);
+      vi.spyOn(testManager.configManager, 'getLastEngineMode').mockReturnValue('digital');
+      vi.spyOn(testManager.configManager, 'getLastSelectedFrequency').mockReturnValue(null);
+      vi.spyOn(testManager.configManager, 'getLastVoiceFrequency').mockReturnValue(null);
+      // Capability probing on a slow CAT link is the long pole of a cold start.
+      vi.spyOn(testManager.capabilityManager, 'onConnected').mockImplementation(() => bootstrapGate.promise);
+      vi.spyOn(testManager, 'startFrequencyMonitoring').mockImplementation(() => undefined);
+      testManager.radioActor = null;
+      return { connection, bootstrapGate };
+    }
+
+    const config = { type: 'network', network: { host: '127.0.0.1', port: 4532 } } as HamlibConfig;
+
+    it('keeps waiting while bootstrap and capability probing take over 30 seconds', async () => {
+      vi.useFakeTimers();
+      try {
+        const { bootstrapGate } = setupSlowBootstrap(asTestManager(manager));
+        let settled = false;
+        const applying = manager.applyConfig(config).finally(() => { settled = true; });
+
+        await vi.advanceTimersByTimeAsync(62_000);
+        expect(settled).toBe(false);
+
+        bootstrapGate.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        await applying;
+        expect(manager.isConnected()).toBe(true);
+
+        await manager.disconnect('test cleanup');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('abandons a timed-out attempt instead of connecting after the caller gave up', async () => {
+      vi.useFakeTimers();
+      try {
+        const testManager = asTestManager(manager);
+        const { connection, bootstrapGate } = setupSlowBootstrap(testManager);
+        const connected = vi.fn();
+        manager.on('connected', connected);
+
+        const applying = manager.applyConfig(config);
+        const outcome = expect(applying).rejects.toThrow('waiting for connection timed out');
+        await vi.advanceTimersByTimeAsync(120_000);
+        await outcome;
+
+        // The radio answers late: the abandoned attempt must not come back as CONNECTED.
+        bootstrapGate.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.waitFor(() => expect(connection.disconnect).toHaveBeenCalled());
+
+        expect(connected).not.toHaveBeenCalled();
+        expect(connection.startBackgroundTasks).not.toHaveBeenCalled();
+        expect(manager.isConnected()).toBe(false);
+        expect(testManager.connection).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('runs capability bootstrap probes for ICOM WLAN connections', async () => {
     const order: string[] = [];
     const testManager = asTestManager(manager);
@@ -1817,8 +2058,8 @@ describe('PhysicalRadioManager', () => {
   describe('fake frequency public RX dial isolation', () => {
     it('keeps the logical RX dial visible without polling the shifted TX dial', async () => {
       const getFrequency = vi.fn().mockResolvedValue(7_074_436);
-      const setFrequency = vi.fn().mockResolvedValue(undefined);
-      asTestManager(manager).connection = { getFrequency, setFrequency, setKnownFrequency: vi.fn() };
+      const writeAndReadDial = vi.fn(async (target: number) => target);
+      asTestManager(manager).connection = { getFrequency, writeAndReadDial, setKnownFrequency: vi.fn() };
       asTestManager(manager).lastKnownFrequency = 7_074_000;
       const observed: number[] = [];
       manager.on('radioFrequencyChanged', (frequency) => observed.push(frequency));
@@ -1836,7 +2077,7 @@ describe('PhysicalRadioManager', () => {
       const getFrequency = vi.fn().mockReturnValue(read.promise);
       asTestManager(manager).connection = {
         getFrequency,
-        setFrequency: vi.fn().mockResolvedValue(undefined),
+        writeAndReadDial: vi.fn(async (target: number) => target),
         setKnownFrequency: vi.fn(),
       };
       asTestManager(manager).lastKnownFrequency = 7_074_000;
@@ -1858,7 +2099,7 @@ describe('PhysicalRadioManager', () => {
       asTestManager(manager).connection = {
         getType: vi.fn().mockReturnValue(RadioConnectionType.HAMLIB),
         getFrequency: vi.fn().mockReturnValue(read.promise),
-        setFrequency: vi.fn().mockResolvedValue(undefined),
+        writeAndReadDial: vi.fn(async (target: number) => target),
         setKnownFrequency: vi.fn(),
         isCriticalOperationActive: vi.fn().mockReturnValue(false),
       };
@@ -1879,10 +2120,10 @@ describe('PhysicalRadioManager', () => {
     });
 
     it('fences an ambiguous CAT offset failure until the saved RX dial is restored', async () => {
-      const setFrequency = vi.fn()
+      const writeAndReadDial = vi.fn()
         .mockRejectedValueOnce(new Error('CAT write timed out after sending'))
-        .mockResolvedValueOnce(undefined);
-      asTestManager(manager).connection = { setFrequency, setKnownFrequency: vi.fn() };
+        .mockResolvedValueOnce(7_074_000);
+      asTestManager(manager).connection = { writeAndReadDial, setKnownFrequency: vi.fn() };
       asTestManager(manager).lastKnownFrequency = 7_074_000;
 
       await expect(manager.setTxDialOffset(436)).resolves.toBe(false);
@@ -1890,8 +2131,8 @@ describe('PhysicalRadioManager', () => {
       await expect(manager.getFrequency()).resolves.toBe(7_074_000);
       await manager.clearTxDialOffset();
 
-      expect(setFrequency).toHaveBeenNthCalledWith(1, 7_074_436);
-      expect(setFrequency).toHaveBeenNthCalledWith(2, 7_074_000);
+      expect(writeAndReadDial).toHaveBeenNthCalledWith(1, 7_074_436);
+      expect(writeAndReadDial).toHaveBeenNthCalledWith(2, 7_074_000);
       expect(manager.isTxDialOffsetActive()).toBe(false);
     });
 
@@ -1900,7 +2141,7 @@ describe('PhysicalRadioManager', () => {
       const getFrequency = vi.fn().mockReturnValueOnce(read.promise).mockResolvedValue(7_074_000);
       asTestManager(manager).connection = {
         getFrequency,
-        setFrequency: vi.fn().mockResolvedValue(undefined),
+        writeAndReadDial: vi.fn(async (target: number) => target),
         setKnownFrequency: vi.fn(),
       };
       asTestManager(manager).lastKnownFrequency = 7_074_000;
@@ -1920,14 +2161,48 @@ describe('PhysicalRadioManager', () => {
   });
 
   describe('fake frequency TX dial offset', () => {
+    it('preserves the restore target when a dial shift takes effect but loses its acknowledgement', async () => {
+      let dial = 7_074_000;
+      const connection = {
+        writeAndReadDial: vi.fn(async (target: number) => {
+          dial = target;
+          if (target !== 7_074_000) throw new Error('reply lost after device write');
+          return dial;
+        }),
+      };
+      asTestManager(manager).connection = connection;
+      asTestManager(manager).lastKnownFrequency = dial;
+      await expect(manager.setTxDialOffset(681)).resolves.toBe(false);
+      expect(dial).toBe(7_074_681);
+      expect(manager.isTxDialOffsetActive()).toBe(true);
+      await expect(manager.setTxDialOffset(681)).resolves.toBe(false);
+      expect(connection.writeAndReadDial).toHaveBeenCalledTimes(1);
+      await manager.clearTxDialOffset();
+      expect(dial).toBe(7_074_000);
+      expect(connection.writeAndReadDial).toHaveBeenLastCalledWith(7_074_000);
+      expect(manager.isTxDialOffsetActive()).toBe(false);
+    });
+
+    it.each([null, 7_074_000])('rejects an unconfirmed shift (%s) until the RX dial is restored', async observation => {
+      const writeAndReadDial = vi.fn().mockResolvedValueOnce(observation).mockResolvedValueOnce(7_074_000);
+      asTestManager(manager).connection = { writeAndReadDial };
+      asTestManager(manager).lastKnownFrequency = 7_074_000;
+      await expect(manager.setTxDialOffset(681)).resolves.toBe(false);
+      expect(manager.isTxDialOffsetActive()).toBe(true);
+      await manager.clearTxDialOffset();
+      expect(writeAndReadDial.mock.calls).toEqual([[7_074_681], [7_074_000]]);
+      expect(manager.isTxDialOffsetActive()).toBe(false);
+    });
+
     it('suppresses connection frequency events while applying and restoring the TX offset', async () => {
       const connection = Object.assign(new EventEmitter(), {
         setKnownFrequency: vi.fn(),
       });
       const setFrequency = vi.fn(async (frequency: number) => {
         connection.emit('frequencyChanged', frequency);
+        return frequency;
       });
-      Object.assign(connection, { setFrequency });
+      Object.assign(connection, { writeAndReadDial: setFrequency });
       asTestManager(manager).connection = connection as unknown as TestRadioConnection;
       asTestManager(manager).lastKnownFrequency = 7074000;
       asTestManager(manager).setupConnectionEventForwarding();
@@ -1949,8 +2224,8 @@ describe('PhysicalRadioManager', () => {
     });
 
     it('applies the offset once and is idempotent for the same offset while active', async () => {
-      const setFrequency = vi.fn().mockResolvedValue(undefined);
-      asTestManager(manager).connection = { setFrequency };
+      const setFrequency = vi.fn(async (target: number) => target);
+      asTestManager(manager).connection = { writeAndReadDial: setFrequency };
       asTestManager(manager).lastKnownFrequency = 7074000;
 
       await expect(manager.setTxDialOffset(681)).resolves.toBe(true);
@@ -1963,21 +2238,21 @@ describe('PhysicalRadioManager', () => {
     });
 
     it('rejects a conflicting offset while one is already active (dial is locked)', async () => {
-      const setFrequency = vi.fn().mockResolvedValue(undefined);
-      asTestManager(manager).connection = { setFrequency };
+      const setFrequency = vi.fn(async (target: number) => target);
+      asTestManager(manager).connection = { writeAndReadDial: setFrequency };
       asTestManager(manager).lastKnownFrequency = 7074000;
 
       await expect(manager.setTxDialOffset(681)).resolves.toBe(true);
       // 不同 offset 被拒绝：dial 已为本次发射物理提交，不可中途改写
-      await expect(manager.setTxDialOffset(900)).resolves.toBe(true);
+      await expect(manager.setTxDialOffset(900)).resolves.toBe(false);
 
       expect(setFrequency).toHaveBeenCalledTimes(1);
       expect(setFrequency).toHaveBeenCalledWith(7074681);
     });
 
     it('restores the RX dial on clear and allows a fresh offset afterward', async () => {
-      const setFrequency = vi.fn().mockResolvedValue(undefined);
-      asTestManager(manager).connection = { setFrequency, setKnownFrequency: vi.fn() };
+      const setFrequency = vi.fn(async (target: number) => target);
+      asTestManager(manager).connection = { writeAndReadDial: setFrequency };
       asTestManager(manager).lastKnownFrequency = 7074000;
 
       await manager.setTxDialOffset(681);
@@ -1994,14 +2269,12 @@ describe('PhysicalRadioManager', () => {
     });
 
     it('keeps the dial guard after a failed restore so retry can repair the same offset', async () => {
-      const connectionSetFrequency = vi.fn().mockResolvedValue(undefined);
-      asTestManager(manager).connection = { setFrequency: connectionSetFrequency };
+      const restore = vi.fn().mockResolvedValueOnce(7074681).mockResolvedValueOnce(null).mockResolvedValueOnce(7074000);
+      asTestManager(manager).connection = { writeAndReadDial: restore };
       asTestManager(manager).lastKnownFrequency = 7074000;
 
       await expect(manager.setTxDialOffset(681)).resolves.toBe(true);
-      const restore = vi.spyOn(manager, 'setFrequency')
-        .mockResolvedValueOnce(false)
-        .mockResolvedValueOnce(true);
+      restore.mockClear();
 
       await expect(manager.clearTxDialOffset()).rejects.toThrow('Failed to restore RX dial');
       expect(manager.isTxDialOffsetActive()).toBe(true);
@@ -2019,7 +2292,7 @@ describe('PhysicalRadioManager', () => {
       const connection = Object.assign(new EventEmitter(), {
         setKnownFrequency: vi.fn(),
         isCriticalOperationActive: vi.fn().mockReturnValue(false),
-        setFrequency: vi.fn(async (frequency: number) => { radio.dial = frequency; }),
+        writeAndReadDial: vi.fn(async (frequency: number) => { radio.dial = frequency; return radio.dial; }),
         // A queued normal-priority read: it resolves with whatever the dial is
         // when the queue reaches it, after any critical write that jumped ahead.
         getFrequency: vi.fn(() => new Promise<number>((resolve) => {
@@ -2090,7 +2363,7 @@ describe('PhysicalRadioManager', () => {
 
       expect(manager.isTxDialOffsetActive()).toBe(false);
       await expect(manager.clearTxDialOffset()).resolves.toBeUndefined();
-      expect(connection.setFrequency).toHaveBeenCalledTimes(1);
+      expect(connection.writeAndReadDial).toHaveBeenCalledTimes(1);
     });
   });
 });

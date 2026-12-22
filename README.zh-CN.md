@@ -225,7 +225,7 @@ yarn package:deb     # 服务器 deb 包（需要 fpm）
 
 ```bash
 sudo apt-get install -y \
-  libasound2-dev libpulse-dev libhamlib-dev \
+  libasound2-dev libpulse-dev \
   build-essential python3-dev pkg-config \
   libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
 ```
@@ -289,3 +289,5 @@ TX-5DR 依赖多个原生 Node.js 扩展实现实时电台操作，其中大部�
 ## 许可证
 
 GNU General Public License v3.0 —— 详见 [LICENSE](LICENSE)。
+
+插件 SDK 相关的包以 MIT 协议发布，第三方插件可以自选许可证：`@tx5dr/plugin-api`、`create-tx5dr-plugin`、`@tx5dr/core`、`@tx5dr/contracts` 和 `@tx5dr/rigctld-server`，各包目录下附有各自的 `LICENSE` 文件。

@@ -1,11 +1,15 @@
 mod bridge_policy;
 mod commands;
+mod live_activity;
+mod locale;
 mod power;
 mod shortcuts;
 mod state;
 mod supervisor;
 mod tray;
 mod updater;
+#[cfg(target_os = "macos")]
+mod window_corners;
 mod windows;
 mod zoom;
 #[cfg(target_os = "macos")]
@@ -17,18 +21,13 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
+use crate::locale::detect_system_locale;
 use crate::shortcuts::{apply_shortcuts, unregister_all, ShortcutToggles};
 use crate::state::AppState;
 use crate::supervisor::SupervisorHandle;
 
 fn build_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
-}
-
-fn detect_system_locale() -> String {
-    std::env::var("LC_ALL")
-        .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_else(|_| "en-US".to_string())
 }
 
 pub async fn graceful_quit(app: &AppHandle, relaunch: bool) {
@@ -45,6 +44,7 @@ pub async fn graceful_quit(app: &AppHandle, relaunch: bool) {
     }
 
     unregister_all(app);
+    let _ = live_activity::send("stop".into()).await;
     for (_, win) in app.webview_windows() {
         let _ = win.destroy();
     }
@@ -83,6 +83,7 @@ pub fn run() {
             commands::bridge_fs_select_directory,
             commands::bridge_fs_save_file,
             commands::bridge_app_get_version,
+            commands::bridge_ft8_activity,
             commands::bridge_app_get_build_info,
             commands::bridge_memory_get_pressure,
             commands::bridge_app_quit,
@@ -233,6 +234,24 @@ pub fn run() {
                 }
             }
         }
+        // Entering or leaving full screen resizes the window and squares or
+        // rounds its corners; live resizing is deduplicated in window_corners.
+        #[cfg(target_os = "macos")]
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Resized(_),
+            ..
+        } => {
+            if let Some(window) = app_handle.get_webview_window(&label) {
+                window_corners::push(&window, false);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } => window_corners::forget(&label),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {
             has_visible_windows: false,

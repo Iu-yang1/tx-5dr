@@ -1,4 +1,3 @@
-import { formatFrequencyMHz } from '../../../utils/frequencyMHz';
 import { formatDecodedAfHz, formatDecodedDt, formatDecodedSnr } from './decodeValueFormat';
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback, useMemo } from 'react';
 import {
@@ -11,12 +10,13 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useDisplayNotificationSettings } from '../../../hooks/useDisplayNotificationSettings';
 import { type FrameTableCycleBackgrounds, getHighlightTypeLabels, HighlightType } from '../../../utils/displayNotificationSettings';
 import { useTranslation } from 'react-i18next';
+import { formatFrequencyMHz } from '@tx5dr/core';
 import { getBadgeColors, hexToRgba } from '../../../utils/colorUtils';
 import { FlagDisplay } from '../../common/FlagDisplay';
 import { ScrollToBottomButton } from '../../common/ScrollToBottomButton';
 import { CallsignInfoPopover } from './CallsignInfoPopover';
 import { getFrameGroupRenderRange } from './frameVirtualRange';
-import { BOTTOM_TOLERANCE_PX, TOP_TOLERANCE_PX, getBottomGroupSignature, movedAwayFromBottom, shouldShowScrollToBottomButton } from './framesTableAutoScroll';
+import { BOTTOM_TOLERANCE_PX, FOLLOW_COALESCE_MS, TOP_TOLERANCE_PX, getBottomGroupSignature, getPointerPauseRemaining, movedAwayFromBottom, shouldShowScrollToBottomButton } from './framesTableAutoScroll';
 import { calculateGridDistance, extractBaseCallsign, FT8MessageParser, type GridLocation } from '@tx5dr/core';
 import { FT8MessageType, type StrategyMessagePresentationBadge, type StrategyMessagePresentationProjection } from '@tx5dr/contracts';
 import { resolvePluginLabel } from '../../../utils/pluginLocales';
@@ -116,6 +116,7 @@ interface FramesTableProps {
   enableCallsignPopover?: boolean; // 是否启用呼号信息浮层（hover国旗区域弹出）
   scrollToBottomTrigger?: number; // 外部触发滚动到底部（递增时触发）
   showGroupHeader?: boolean; // 是否在周期组前显示轻量上下文标题
+  groupHeaderMessageCount?: boolean; // 左侧时隙标题显示该时隙的消息数
   shouldShowGroupHeader?: (group: FrameGroup, index: number, groups: FrameGroup[]) => boolean;
   groupHeaderBand?: string | null; // 当前波段，用于截图上下文
   groupHeaderMode?: string | null; // 当前模式名，如 "FT8"
@@ -291,11 +292,12 @@ const formatGroupHeaderTime = (startMs: number): string => {
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 };
 
-const formatGroupHeaderLabel = (
+export const formatGroupHeaderLabel = (
   group: FrameGroup,
   t: (key: string, options?: Record<string, string>) => string,
   band?: string | null,
   mode?: string | null,
+  includeMessageCount = false,
 ): string => {
   const timeLabel = formatGroupHeaderTime(group.startMs);
   const context = group.frequencyContext;
@@ -304,12 +306,20 @@ const formatGroupHeaderLabel = (
       ? `${formatFrequencyMHz(context.frequency)} MHz`
       : context.description;
     const parts = [frequencyLabel, context.band, context.mode, timeLabel].filter(Boolean);
-    return parts.length > 0
-      ? t('common:framesTable.startedAt', { context: parts.join(' · ') })
+    const contextLabel = parts.join(' · ');
+    if (includeMessageCount) {
+      const countLabel = t('common:framesTable.messageCount', { count: String(group.messages.length) });
+      return [contextLabel, countLabel].filter(Boolean).join(' · ');
+    }
+    return contextLabel
+      ? t('common:framesTable.startedAt', { context: contextLabel })
       : timeLabel;
   }
 
   const parts = [timeLabel, band, mode].filter(Boolean);
+  if (includeMessageCount) {
+    parts.push(t('common:framesTable.messageCount', { count: String(group.messages.length) }));
+  }
   return parts.join(' · ');
 };
 
@@ -559,7 +569,7 @@ const EMPTY_CALLSIGNS: string[] = [];
 
 // ─── 主组件 ─────────────────────────────────
 
-export const FramesTable: React.FC<FramesTableProps> = React.memo(({ groups, className = '', onRowDoubleClick, myCallsigns = EMPTY_CALLSIGNS, targetCallsigns = EMPTY_CALLSIGNS, targetCallsign = '', onMessageHover, showLogbookAnalysisVisuals = true, enableCallsignPopover = false, scrollToBottomTrigger, showGroupHeader = false, shouldShowGroupHeader: shouldShowGroupHeaderPredicate, groupHeaderBand = null, groupHeaderMode = null, queueCallsignOrder = EMPTY_QUEUE_CALLSIGN_ORDER, strategyName, strategyMessagePresentation, enableSorting = false, distanceOriginGrid }) => {
+export const FramesTable: React.FC<FramesTableProps> = React.memo(({ groups, className = '', onRowDoubleClick, myCallsigns = EMPTY_CALLSIGNS, targetCallsigns = EMPTY_CALLSIGNS, targetCallsign = '', onMessageHover, showLogbookAnalysisVisuals = true, enableCallsignPopover = false, scrollToBottomTrigger, showGroupHeader = false, groupHeaderMessageCount = false, shouldShowGroupHeader: shouldShowGroupHeaderPredicate, groupHeaderBand = null, groupHeaderMode = null, queueCallsignOrder = EMPTY_QUEUE_CALLSIGN_ORDER, strategyName, strategyMessagePresentation, enableSorting = false, distanceOriginGrid }) => {
   const { t, i18n } = useTranslation();
   const isZh = i18n.language === 'zh';
   const highlightTypeLabels = useMemo(() => getHighlightTypeLabels(t), [t]);
@@ -571,6 +581,7 @@ export const FramesTable: React.FC<FramesTableProps> = React.memo(({ groups, cla
   const previousBottomGroupSignatureRef = useRef('');
   const previousScrollTriggerRef = useRef(0);
   const followTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerActivityAtRef = useRef<number | null>(null);
   const [wasAtBottom, setWasAtBottom] = useState(true);
   const [isAtTop, setIsAtTop] = useState(true);
   const [isNarrow, setIsNarrow] = useState(false);
@@ -679,7 +690,9 @@ export const FramesTable: React.FC<FramesTableProps> = React.memo(({ groups, cla
     // While reading history, let the virtualizer anchor the visible rows.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = followBottomRef.current ? skipSizeAdjustment : undefined;
     previousScrollRef.current = position;
-    setWasAtBottom(remaining <= BOTTOM_TOLERANCE_PX);
+    // While following, a gap only means a follow is pending (coalescing or
+    // paused for pointer activity); the jump button would sit on the rows.
+    setWasAtBottom(remaining <= BOTTOM_TOLERANCE_PX || followBottomRef.current);
     setIsAtTop(top <= TOP_TOLERANCE_PX);
   }, [cancelFollow, virtualizer]);
 
@@ -697,11 +710,19 @@ export const FramesTable: React.FC<FramesTableProps> = React.memo(({ groups, cla
     if (!followBottomRef.current || followTimerRef.current !== null) return;
     // Keep the first deadline during a burst so the tail keeps moving under
     // sustained input. The scroll position and extent are read at execution.
-    followTimerRef.current = setTimeout(() => {
+    // Recent pointer movement means the reader is aiming at a row: hold the
+    // single pending timer until the pointer settles or leaves.
+    const runFollow = () => {
       followTimerRef.current = null;
+      const pause = getPointerPauseRemaining(pointerActivityAtRef.current, Date.now());
+      if (pause > 0) {
+        followTimerRef.current = setTimeout(runFollow, pause);
+        return;
+      }
       syncScrollPosition();
       if (followBottomRef.current && previousScrollRef.current.remaining > 1) scrollToBottom();
-    }, 80);
+    };
+    followTimerRef.current = setTimeout(runFollow, FOLLOW_COALESCE_MS);
   }, [scrollToBottom, syncScrollPosition]);
 
   const handleScrollToBottomClick = useCallback(() => {
@@ -773,6 +794,34 @@ export const FramesTable: React.FC<FramesTableProps> = React.memo(({ groups, cla
       cancelFollow();
     };
   }, [hasGroups, cancelFollow, scheduleFollow, syncScrollPosition]);
+
+  // Pointer activity is kept in a ref from passive native listeners: it never
+  // renders, and only the pending follow timer reads it.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const markActivity = () => {
+      pointerActivityAtRef.current = Date.now();
+    };
+    const handleLeave = (event: PointerEvent) => {
+      // Touch and pen pointers "leave" when lifted; keep their pause window.
+      if (event.pointerType === 'touch' || event.pointerType === 'pen') return;
+      pointerActivityAtRef.current = null;
+      if (followTimerRef.current !== null) {
+        cancelFollow();
+        scheduleFollow();
+      }
+    };
+    scroller.addEventListener('pointermove', markActivity, { passive: true });
+    scroller.addEventListener('pointerdown', markActivity, { passive: true });
+    scroller.addEventListener('pointerleave', handleLeave);
+    return () => {
+      scroller.removeEventListener('pointermove', markActivity);
+      scroller.removeEventListener('pointerdown', markActivity);
+      scroller.removeEventListener('pointerleave', handleLeave);
+      pointerActivityAtRef.current = null;
+    };
+  }, [hasGroups, cancelFollow, scheduleFollow]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -894,7 +943,7 @@ export const FramesTable: React.FC<FramesTableProps> = React.memo(({ groups, cla
                   <div className="pt-1">
                     {shouldShowGroupHeader && (!shouldShowGroupHeaderPredicate || shouldShowGroupHeaderPredicate(group, vItem.index, sortedGroups)) && (
                       <div className={`ml-1 truncate ${isNarrow ? 'px-2' : 'px-3'} pb-0.5 text-[10px] font-mono leading-4 tracking-[0.08em] text-muted/80`}>
-                        {formatGroupHeaderLabel(group, t, groupHeaderBand, groupHeaderMode)}
+                        {formatGroupHeaderLabel(group, t, groupHeaderBand, groupHeaderMode, groupHeaderMessageCount)}
                       </div>
                     )}
 

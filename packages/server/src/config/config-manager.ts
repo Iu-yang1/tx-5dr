@@ -1,4 +1,5 @@
 import type { EngineMode } from '@tx5dr/contracts';
+import { FrequencyManager } from '../radio/FrequencyManager.js';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // ConfigManager - 配置合并和动态类型需要使用any
 
@@ -16,6 +17,7 @@ import {
   N1MMInterfaceConfigSchema,
   type N1MMInterfaceConfig,
   CWDecoderConfigSchema,
+  cwTargetMaxHz,
   EngineModeSchema,
   RttyConfigSchema,
   type RealtimeTransportPolicy,
@@ -60,7 +62,7 @@ import {
   type ProfileVolumeGainSlot,
   type RuntimeState,
 } from './RuntimeStateManager.js';
-import { formatFrequencyMHz } from '../utils/frequencyMHz.js';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('ConfigManager');
 
@@ -172,6 +174,7 @@ export interface AppConfig {
   nativeDecodePreferences?: NativeDecodePreferencesState;
   /** Custom frequency presets (null/undefined = use built-in defaults for every supported preset mode) */
   customFrequencyPresets?: PresetFrequency[] | null;
+  frequencyPresetVersion?: number;
   /** Last used engine mode ('digital' or 'voice'). Restored on startup. */
   lastEngineMode?: EngineMode;
   /** Last used digital sub-mode name ('FT8' or 'FT4'). Restored on startup within digital mode. */
@@ -568,6 +571,17 @@ export class ConfigManager {
     const configData = `${JSON.stringify(parsedConfig, null, 2)}\n`;
     let migrated = migrateMaximumDecoderDefaults(parsedConfig);
     if (migrated) logger.info('Applied one-time maximum decoder defaults migration V1');
+
+    // Upgrade stored catalogs once, not on every read: deleting the last CW
+    // entry in a customized catalog must survive restart.
+    if (parsedConfig.frequencyPresetVersion === undefined && parsedConfig.customFrequencyPresets?.length) {
+      const presets: PresetFrequency[] = parsedConfig.customFrequencyPresets;
+      if (!presets.some(preset => preset.mode === 'CW')) {
+        parsedConfig.customFrequencyPresets = [...presets, ...FrequencyManager.CW_PRESETS];
+      }
+      parsedConfig.frequencyPresetVersion = 1;
+      migrated = true;
+    }
 
     // 检测并迁移旧版 radio 配置格式（扁平 → 嵌套对象）
     if (parsedConfig.radio && this.needsRadioFormatMigration(parsedConfig.radio)) {
@@ -1420,6 +1434,7 @@ export class ConfigManager {
       }),
       enabled: false,
     };
+    next.targetFreqHz = Math.min(next.targetFreqHz, cwTargetMaxHz(next.rxSideband));
     this.config.cwDecoder = next;
     await this.saveConfig();
     return next;
@@ -1803,14 +1818,31 @@ export class ConfigManager {
   /**
    * 获取 PSKReporter 配置
    */
-  getPSKReporterConfig(): PSKReporterConfig {
-    return {
-      ...this.config.pskreporter,
-      stats: {
-        ...this.config.pskreporter.stats,
-        ...(this.getRuntimeValue('pskreporterStats') ?? {}),
-      },
+  getPSKReporterConfig(now = Date.now()): PSKReporterConfig {
+    const date = new Date(now);
+    const reportDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const stats = {
+      ...this.config.pskreporter.stats,
+      ...this.getRuntimeValue('pskreporterStats'),
     };
+    // Undated legacy counters accumulated across days and cannot be recovered.
+    if (stats.reportDate !== reportDate) {
+      stats.reportDate = reportDate;
+      stats.todayReportCount = 0;
+    }
+    return { ...this.config.pskreporter, stats };
+  }
+
+  async recordPSKReporterSuccess(count: number, lastReportTime: number): Promise<void> {
+    const { stats } = this.getPSKReporterConfig(lastReportTime);
+    await this.setRuntimeValue('pskreporterStats', {
+      ...stats,
+      lastReportTime,
+      todayReportCount: stats.todayReportCount + count,
+      totalReportCount: stats.totalReportCount + count,
+      consecutiveFailures: 0,
+      lastError: undefined,
+    });
   }
 
   /**
@@ -2051,6 +2083,7 @@ export class ConfigManager {
 
   async updateCustomFrequencyPresets(presets: PresetFrequency[]): Promise<void> {
     this.config.customFrequencyPresets = presets;
+    this.config.frequencyPresetVersion ??= 1;
     await this.saveConfig();
   }
 

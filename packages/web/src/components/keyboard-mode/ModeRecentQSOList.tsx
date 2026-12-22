@@ -2,9 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { useConnection, useOperators, useCurrentOperatorId } from '../../store/radioStore';
 import { useTranslation } from 'react-i18next';
 import { createLogger } from '../../utils/logger';
-import { formatFrequencyMHz } from '../../utils/frequencyMHz';
 import { api, getDisplayMode } from '@tx5dr/core';
 import type { DigitalRadioEngineEvents, QSORecord } from '@tx5dr/contracts';
+import { formatFrequencyMHz } from '@tx5dr/core';
 
 const logger = createLogger('ModeRecentQSOList');
 
