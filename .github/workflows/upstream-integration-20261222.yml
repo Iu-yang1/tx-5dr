@@ -4,7 +4,8 @@ on:
     branches: [automation/upstream-20261222]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  actions: write
 concurrency:
   group: tx5dr-upstream-20261222
   cancel-in-progress: false
@@ -39,8 +40,47 @@ jobs:
           cat "$RUNNER_TEMP/integration/conflicts.txt"
           printf 'Conflict files: %s\n' "$(wc -l < "$RUNNER_TEMP/integration/conflicts.txt")" >> "$GITHUB_STEP_SUMMARY"
           test -f .git/MERGE_HEAD
+          test ! -s "$RUNNER_TEMP/integration/conflicts.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: upstream-merge-audit
           path: ${{ runner.temp }}/integration
           retention-days: 14
+      - name: Prepare versioned candidate on the draft PR
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,re,pathlib,subprocess
+          paths=['package.json'] + ['packages/'+p+'/package.json' for p in ['builtin-plugins','client-tools','desktop-supervisor','tauri-app','server','shared-config','web']] + ['packages/tauri-app/src-tauri/tauri.conf.json','packages/server/src/generated/buildInfo.json']
+          for p in paths:
+              f=pathlib.Path(p); s=f.read_text(); d=json.loads(s)
+              assert d['version']=='1.0.12', (p,d['version'])
+              f.write_text(re.sub(r'("version"\s*:\s*")1\.0\.12(")',r'\g<1>1.0.13\2',s,count=1))
+          for p in ['packages/tauri-app/src-tauri/Cargo.toml','packages/tauri-app/src-tauri/Cargo.lock']:
+              f=pathlib.Path(p); s=f.read_text()
+              s,n=re.subn(r'(name = "tx5dr-app"\nversion = ")1\.0\.12(")',r'\g<1>1.0.13\2',s,count=1); assert n==1
+              f.write_text(s); paths.append(p)
+          p='scripts/host-version.mjs'; f=pathlib.Path(p); s=f.read_text(); assert "HOST_BASE_VERSION = '1.0.12'" in s
+          f.write_text(s.replace("HOST_BASE_VERSION = '1.0.12'","HOST_BASE_VERSION = '1.0.13'")); paths.append(p)
+          p='release-notes/1.0.13.md'; f=pathlib.Path(p); f.write_text('# TX-5DR v1.0.13\n\n- Synchronize upstream through 9177a60035fa891c38a6dc756ae7643a1527315c.\n- Integrate radio operating-state and split changes, CW audio, FT8RS hash hints, audio recovery, LiveMap and desktop changes with fork native MFSK, JTTY and N1MM functionality.\n- Retain fork release versioning; bundled Plugin SDK follows upstream.\n'); paths.append(p)
+          subprocess.check_call(['git','add','--',*paths])
+          PY
+          node scripts/check-version-consistency.mjs
+          git diff --cached --check
+          test -z "$(git ls-files -u)"
+          git commit -m "Merge upstream 9177a60 and prepare TX-5DR v1.0.13"
+          git merge-base --is-ancestor fbd10266e7d5314a895bd509ddd5b85dcf702a24 HEAD
+          git merge-base --is-ancestor 9177a60035fa891c38a6dc756ae7643a1527315c HEAD
+          git show -s --format='%H %P'
+      - name: Push only the draft PR branch and request non-publishing CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = fbd10266e7d5314a895bd509ddd5b85dcf702a24
+          test "$(git ls-remote origin refs/heads/integration/upstream-20261222 | cut -f1)" = 9177a60035fa891c38a6dc756ae7643a1527315c
+          git push origin HEAD:refs/heads/integration/upstream-20261222
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref integration/upstream-20261222 -f ref="$(git rev-parse HEAD)" -f publish=false
