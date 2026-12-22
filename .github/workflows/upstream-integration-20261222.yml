@@ -1,27 +1,80 @@
-name: Cancel obsolete upstream integration runs
+name: Gate and publish TX-5DR v1.0.13
 on:
   push:
     branches: [automation/upstream-20261222]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
   actions: write
+concurrency:
+  group: tx5dr-v1.0.13-gated-promotion
+  cancel-in-progress: false
 jobs:
-  cleanup:
+  gate:
     runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ddf2e5131fe9d6e63799a5a1d8f2fb80e1b2c96c
+      BASE: fbd10266e7d5314a895bd509ddd5b85dcf702a24
+      TAG: v1.0.13
+      PR: '92'
     steps:
-      - name: Cancel only superseded candidates
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CURRENT: ddf2e5131fe9d6e63799a5a1d8f2fb80e1b2c96c
+      - name: Await all source, native and full candidate packaging checks
+        shell: bash
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/integration/upstream-20261222" --jq .object.sha)" = "$CURRENT"
-          for id in 51021602478 51021147244 51020917966 51019839122 51019757281; do
-            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
-            test "$(jq -r .head_branch <<< "$info")" = integration/upstream-20261222
-            test "$(jq -r .head_sha <<< "$info")" != "$CURRENT"
-            if [ "$(jq -r .status <<< "$info")" != completed ]; then
-              gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel"
-            fi
+          for attempt in $(seq 1 90); do
+            pending=0
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/integration/upstream-20261222" --jq .object.sha)" = "$CANDIDATE"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$BASE"
+            for id in 51022098189 51022098143 51022098094 51022098119 51022098139 51022098089 51022098140 51022098186 51022098144 51022385808; do
+              data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+              test "$(jq -r .head_sha <<< "$data")" = "$CANDIDATE"
+              status=$(jq -r .status <<< "$data"); result=$(jq -r .conclusion <<< "$data")
+              echo "$id $status $result"
+              if [ "$status" != completed ]; then
+                pending=1
+              elif [ "$result" != success ]; then
+                echo "Required check $id did not pass; stopping before merge." >&2
+                exit 1
+              fi
+            done
+            if [ "$pending" = 0 ]; then exit 0; fi
+            sleep 60
           done
+          echo "Required checks still pending; no merge or publication performed." >&2
+          exit 1
+      - name: Verify immutable candidate and merge the pull request
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          test "$(jq -r .head.sha <<< "$pr")" = "$CANDIDATE"
+          test "$(jq -r .base.sha <<< "$pr")" = "$BASE"
+          test "$(jq -r .base.ref <<< "$pr")" = main
+          test "$(jq -r .state <<< "$pr")" = open
+          test "$(jq -r .merged <<< "$pr")" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$BASE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$CANDIDATE" --jq .content | base64 -d | jq -r .version)" = "${TAG#v}"
+          # Refuse to overwrite an existing release tag.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/tmp/tx5dr-tag 2>/tmp/tx5dr-tag-error; then
+            echo "Tag already exists; refusing to overwrite" >&2; exit 1
+          fi
+          grep -q '404' /tmp/tx5dr-tag-error
+          if [ "$(jq -r .draft <<< "$pr")" = true ]; then gh pr ready "$PR" --repo "$GITHUB_REPOSITORY"; fi
+          result=$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" -f sha="$CANDIDATE" -f merge_method=merge)
+          test "$(jq -r .merged <<< "$result")" = true
+          merged=$(jq -r .sha <<< "$result")
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$merged"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$merged" --jq .tree.sha)" = "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$CANDIDATE" --jq .tree.sha)"
+          echo "MERGED=$merged" >> "$GITHUB_ENV"
+      - name: Tag the verified main commit and dispatch stable release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$MERGED"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$MERGED"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$MERGED"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f ref="refs/tags/$TAG" -f publish=true
